@@ -9,6 +9,7 @@ import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.application.TaskApplicationService;
 import com.bms.task.application.MyTaskApplicationService;
 import com.bms.task.domain.ReviewType;
+import com.bms.task.domain.TaskReviewOptions;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.domain.TaskReviewerAssignment;
 import com.bms.review.domain.ReviewRole;
@@ -66,7 +67,7 @@ public class TaskController {
     }
 
     @GetMapping("/{taskId}/files/latest")
-    @Operation(summary = "查询任务各文件类型最新文件", description = "按 fileCategory 分组返回各文件类型最新版本的文件列表，key 为 PCB_REVIEW=PCB评审、SCHEMATIC_REVIEW=原理图评审、PCB_PROCESS_REVIEW=工艺评审、PCB_STRUCTURE_REVIEW=结构评审；无文件的类别以空列表返回")
+    @Operation(summary = "查询任务各文件类型最新文件", description = "按 fileCategory 分组返回各文件类型最新版本的文件列表，key 为 PCB_REVIEW=PCB评审、SCHEMATIC_REVIEW=原理图评审、PCB_PROCESS_REVIEW=工艺评审、PCB_STRUCTURE_REVIEW=结构工程师结构文件、PCB_STRUCTURE_DESIGNER_REVIEW=PCB设计者结构文件；无文件的类别以空列表返回")
     ApiResponse<Map<FileCategory, List<TaskLatestFileService.TaskFileView>>> listLatestFiles(
             @Parameter(description = "评审任务 ID", required = true) @PathVariable long taskId,
             @Parameter(description = "当前用户工号", required = true) @NotBlank @RequestHeader("userId") String employeeNo,
@@ -99,7 +100,7 @@ public class TaskController {
             @RequestParam(required = false) @Parameter(description = "项目编号，支持模糊匹配") String projectNo,
             @RequestParam(required = false) @Parameter(description = "项目名称，支持模糊匹配") String projectName,
             @RequestParam(name = "designerId", required = false) @Parameter(description = "设计者工号，精确匹配") String designerId,
-            @RequestParam(required = false) @Parameter(description = "评审类型：PCB 或 SCHEMATIC") ReviewType reviewType,
+            @RequestParam(required = false) @Parameter(description = "评审类型：PCB、SCHEMATIC 或 ECN；ECN 按变更任务筛选") ReviewType reviewType,
             @RequestParam(required = false) @Parameter(description = "任务状态，可传多个同名参数；PENDING_FINISH 表示待结束，FINISHED 表示已结束") List<TaskStatus> statuses,
             @RequestParam(name = "pageNum", defaultValue = "1") @Parameter(description = "页码，从 1 开始") Integer pageNum,
             @RequestParam(defaultValue = "20") @Parameter(description = "每页条数，最大 100") Integer pageSize,
@@ -137,7 +138,8 @@ public class TaskController {
         return ApiResponse.ok(taskService.updateTaskBasicInfo(taskId,
                 new TaskApplicationService.UpdateTaskCommand(request.projectNo(), request.projectName(), request.files(), request.reviewRoles(),
                         request.reviewerAssignments() == null ? null : request.reviewerAssignments().stream()
-                                .map(item -> new TaskReviewerAssignment(item.reviewRole(), item.reviewerEmployeeNos())).toList(), request.expertLeaderEmployeeNo()), employeeNo),
+                                .map(item -> new TaskReviewerAssignment(item.reviewRole(), item.reviewerEmployeeNos())).toList(), request.expertLeaderEmployeeNo(), request.ecnReviewType(), request.changeReason(),
+                        request.processCcEmployeeNos(), request.structureCcEmployeeNos()), employeeNo),
                 getTraceId(servletRequest));
     }
 
@@ -188,7 +190,7 @@ public class TaskController {
     }
 
     private TaskApplicationService.CreateTaskCommand toTaskCommand(CreateTaskRequest request, String employeeNo, String userName) {
-        if (request.reviewType() == ReviewType.SCHEMATIC
+        if (request.reviewType().workflowType(request.ecnReviewType()) == ReviewType.SCHEMATIC
                 && (request.expertLeaderEmployeeNo() == null || request.expertLeaderEmployeeNo().isBlank())) {
             throw new IllegalArgumentException("原理图评审必须选择硬件部开发经理并传入其工号");
         }
@@ -204,7 +206,8 @@ public class TaskController {
                         .map(assignment -> new TaskReviewerAssignment(assignment.reviewRole(), whitelistApplicationService
                                 .findByRoleAndEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.reviewRole()), assignment.reviewerEmployeeNos()).stream()
                                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList())).toList(),
-                request.reviewDescription());
+                request.reviewDescription(), new TaskReviewOptions(request.ecnReviewType(), request.changeReason(),
+                        request.processCcEmployeeNos(), request.structureCcEmployeeNos()));
     }
 
     /**
@@ -217,7 +220,7 @@ public class TaskController {
 
     @Schema(description = "创建评审任务草稿请求")
     record CreateTaskRequest(
-            @Schema(description = "评审类型：PCB 表示 PCB 评审，SCHEMATIC 表示原理图评审", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewType reviewType,
+            @Schema(description = "评审类型：PCB 表示 PCB 评审，SCHEMATIC 表示原理图评审，ECN 表示变更评审（需通过 ecnReviewType 选择具体流程）", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewType reviewType,
             @Schema(description = "任务名称", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String taskName,
             @Schema(description = "项目编号") String projectNo,
             @Schema(description = "项目名称，可不传") String projectName,
@@ -228,8 +231,12 @@ public class TaskController {
             @Schema(description = "原理图组长的企业工号；必须具备 SCHEMATIC-LEADER 角色，原理图互检单待分配任务仅归属于该人员。PCB 任务不需要传，默认使用当前登录设计者", example = "10002") String expertLeaderEmployeeNo,
             @Schema(description = "评审角色，可多选；PCB 仅支持硬件、EMC、PCB、工艺、结构，原理图仅支持硬件、EMC", requiredMode = Schema.RequiredMode.REQUIRED) List<ReviewRole> reviewRoles,
             @Schema(description = "创建时分配的白名单专家；原理图只需分配 EMC 评审专家，硬件评审专家由硬件部开发经理在互检结束后分配") List<@Valid ReviewerAssignmentRequest> reviewerAssignments,
-            @Schema(description = "评审描述，可不传") String reviewDescription,
-            @Schema(description = "前端调用文件上传接口后返回的文件 UUID 列表；后端按 UUID 读取并保存文件元数据，同一任务不可重复传入相同 UUID") List<@NotBlank String> files) { }
+            @Schema(description = "评审描述，非必填；支持 HTML 富文本字符串，包括段落、样式、链接及图片 URL。后端原样保存并返回；请通过 JSON 序列化传递字符串，不传编辑器 JSON 对象", example = "<p>请重点检查<strong>电源布局</strong>。</p>") String reviewDescription,
+            @Schema(description = "前端调用文件上传接口后返回的文件 UUID 列表；后端按 UUID 读取并保存文件元数据，同一任务不可重复传入相同 UUID") List<@NotBlank String> files,
+            @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
+            @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
+            @Schema(description = "工艺邮件抄送人工号数组，从现有白名单选择；提交时勾选工艺评审则至少选择一人，适用于任务后续所有邮件") List<@NotBlank String> processCcEmployeeNos,
+            @Schema(description = "结构邮件抄送人工号数组，从现有白名单选择；提交时勾选结构评审则至少选择一人，替代自动抄送结构领导，适用于任务后续所有邮件") List<@NotBlank String> structureCcEmployeeNos) { }
 
     @Schema(description = "一个评审角色及其已选专家")
     record ReviewerAssignmentRequest(
@@ -243,5 +250,9 @@ public class TaskController {
             @Schema(description = "更新后的初始文件 UUID 列表，可包含当前任务旧文件及新上传文件；为空时保留现有文件") List<@NotBlank String> files,
             @Schema(description = "评审角色，不传保留原值") List<ReviewRole> reviewRoles,
             @Schema(description = "专家分配，不传保留原值") List<@Valid ReviewerAssignmentRequest> reviewerAssignments,
-            @Schema(description = "专家组长或硬件部开发经理工号，不传保留原值") String expertLeaderEmployeeNo) { }
+            @Schema(description = "专家组长或硬件部开发经理工号，不传保留原值") String expertLeaderEmployeeNo,
+            @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
+            @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
+            @Schema(description = "工艺邮件抄送人工号数组，从现有白名单选择；提交时勾选工艺评审则至少选择一人，适用于任务后续所有邮件") List<@NotBlank String> processCcEmployeeNos,
+            @Schema(description = "结构邮件抄送人工号数组，从现有白名单选择；提交时勾选结构评审则至少选择一人，替代自动抄送结构领导，适用于任务后续所有邮件") List<@NotBlank String> structureCcEmployeeNos) { }
 }

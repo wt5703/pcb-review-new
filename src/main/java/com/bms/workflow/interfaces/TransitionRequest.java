@@ -21,7 +21,7 @@ public class TransitionRequest {
     private List<WorkflowAction> actions = new ArrayList<>();
     @Schema(description = "流转意见或说明")
     private String comment;
-    @Schema(description = "随本次动作分配的评审人员企业工号；使用多个 reviewerEmployeeNos 表单字段传递。需要分配人员的动作至少传一名，支持多人。")
+    @Schema(description = "随本次动作分配的人员工号。SUBMIT_STRUCTURE_SELF_CHECK 单选结构组长，ASSIGN_STRUCTURE_MUTUAL_REVIEWER 单选结构互检人，均须来自 STRUCTURE_EXPERT 白名单；其他互检分配动作支持多人，以多个同名 reviewerEmployeeNos 表单字段传递。")
     private List<String> reviewerEmployeeNos = new ArrayList<>();
     @Schema(description = "原理图硬件部开发经理分配的评审角色及专家；仅 START_SCHEMATIC_EXPERT_REVIEW 使用。通过 reviewerAssignments[i].reviewRole、reviewerAssignments[i].reviewerEmployeeNos 传递")
     @Valid

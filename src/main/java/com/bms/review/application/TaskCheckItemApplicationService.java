@@ -34,6 +34,18 @@ import java.util.LinkedHashSet;
  */
 @Service
 public class TaskCheckItemApplicationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private record CheckContext(String scene, String owner, int round, String templateType) { }
+    private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name()); }
+    private List<TaskCheckItemRecord> records(long taskId, CheckContext context) {
+        return "MAIN".equals(context.scene()) ? taskCheckItemMapper.findByTaskId(taskId)
+                : taskCheckItemMapper.findByScene(taskId, context.scene(), context.owner(), context.round());
+    }
+    private void setContext(TaskCheckItemRecord item, CheckContext context) {
+        item.setCheckScene(context.scene()); item.setCheckerEmployeeNo(context.owner()); item.setBranchRound(context.round());
+    }
+
     private final ReviewTaskMapper taskMapper;
     private final CheckItemTemplateMapper templateMapper;
     private final TaskCheckItemMapper taskCheckItemMapper;
@@ -54,17 +66,39 @@ public class TaskCheckItemApplicationService {
 
     @Transactional
     public List<CheckItemCategoryView> list(long taskId) {
+        return list(taskId, com.bms.review.domain.CheckScene.MAIN, null, null);
+    }
+
+    @Transactional
+    public List<CheckItemCategoryView> list(long taskId, com.bms.review.domain.CheckScene scene, String owner, Integer round) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskExists(taskId);
-        List<TaskCheckItemRecord> records = taskCheckItemMapper.findByTaskId(taskId);
-        if (!records.isEmpty() && !isFinished(task)) {
-            synchronizeLatestTemplate(task, records);
-            records = taskCheckItemMapper.findByTaskId(taskId);
+        if (task.workflowReviewType() == null) return List.of(); // 尚未选择具体流程的 ECN 草稿无对应模板。
+        CheckContext context = mainContext(task);
+        boolean historical = false;
+        if (scene != null && scene != com.bms.review.domain.CheckScene.MAIN) {
+            var branch = branches.find(taskId, scene == com.bms.review.domain.CheckScene.PROCESS_SELF ? "PROCESS" : "STRUCTURE");
+            if (branch == null) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "对应评审分支尚未开启");
+            historical = round != null && round < branch.getRoundNo();
+            if (historical) {
+                if (round < 1 || taskCheckItemMapper.findByScene(taskId, scene.name(), owner, round).isEmpty())
+                    throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "该人员对应轮次的历史检查单不存在");
+            } else {
+                branches.requireScene(task, scene, owner, false);
+                if (round != null && round != branch.getRoundNo()) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "检查单轮次不正确");
+            }
+            context = new CheckContext(scene.name(), owner, historical ? round : branch.getRoundNo(),
+                    scene == com.bms.review.domain.CheckScene.PROCESS_SELF ? "PROCESS" : "STRUCTURE");
+        }
+        List<TaskCheckItemRecord> records = records(taskId, context);
+        if (!records.isEmpty() && !isFinished(task) && !historical) {
+            synchronizeLatestTemplate(task, records, context);
+            records = records(taskId, context);
         }
         List<CheckItemTemplateRecord> templates;
-        if (records.isEmpty() && !isFinished(task)) {
-            templates = materializeTemplate(task);
-            records = taskCheckItemMapper.findByTaskId(taskId);
+        if (records.isEmpty() && !isFinished(task) && !historical) {
+            templates = materializeTemplate(task, context);
+            records = records(taskId, context);
         } else {
             templates = records.isEmpty() ? List.of()
                     : templateMapper.findSnapshotByIds(records.stream().map(TaskCheckItemRecord::getItemId).distinct().toList());
@@ -82,7 +116,7 @@ public class TaskCheckItemApplicationService {
         boolean twoLevels = views.stream().anyMatch(view -> !view.items().isEmpty())
                 && views.stream().flatMap(view -> view.items().stream()).allMatch(item -> item.items().isEmpty());
         if (!twoLevels) return views;
-        CheckItemTemplateRecord root = firstRoot(templateMapper.findEnabledByReviewType(task.getReviewType()));
+        CheckItemTemplateRecord root = firstRoot(templateMapper.findEnabledByReviewType(context.templateType()));
         if (root == null) root = firstRoot(templateMapper.findAll(null));
         if (root == null) return views;
         List<CheckItemListItemView> categories = views.stream().map(view -> new CheckItemListItemView(
@@ -113,13 +147,13 @@ public class TaskCheckItemApplicationService {
         if (isFinished(task)) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已结束任务不允许修改检查项");
         }
-        taskProcessorAuthorizationService.requireCurrentTaskProcessor(taskId, operatorEmployeeNo);
 
         // 2. 仅定位任务已经生成的检查项快照，防止模板修改影响本次保存。
         TaskCheckItemRecord record = taskCheckItemMapper.findByTaskIdAndId(taskId, itemId);
         if (record == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务");
         }
+        requireWriter(task, record, operatorEmployeeNo);
         requireLeafCheckItem(record);
         validateCommand(command);
 
@@ -167,7 +201,6 @@ public class TaskCheckItemApplicationService {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskExists(taskId);
         if (isFinished(task)) { throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前任务状态不允许修改检查项"); }
-        taskProcessorAuthorizationService.requireCurrentTaskProcessor(taskId, operatorEmployeeNo);
         if (commands == null || commands.isEmpty()) { throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检单至少需要提交一条检查项结果"); }
 
         // 2. 先逐项校验归属和重复提交；任一项失败会由事务整体回滚。
@@ -177,6 +210,7 @@ public class TaskCheckItemApplicationService {
             if (!duplicateGuard.add(command.itemId())) { throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检单中存在重复检查项：" + command.itemId()); }
             TaskCheckItemRecord record = taskCheckItemMapper.findByTaskIdAndId(taskId, command.itemId());
             if (record == null) { throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务"); }
+            requireWriter(task, record, operatorEmployeeNo);
             requireLeafCheckItem(record);
             if (!draft) {
                 validateResult(command.result(), command.comment());
@@ -208,8 +242,8 @@ public class TaskCheckItemApplicationService {
     }
 
     /** 同一模板 ID 复用任务记录；新模板 ID 新增，绝不按名称迁移结论。 */
-    private void synchronizeLatestTemplate(ReviewTaskRecord task, List<TaskCheckItemRecord> existing) {
-        List<CheckItemTemplateRecord> latest = templateMapper.findEnabledByReviewType(task.getReviewType());
+    private void synchronizeLatestTemplate(ReviewTaskRecord task, List<TaskCheckItemRecord> existing, CheckContext context) {
+        List<CheckItemTemplateRecord> latest = templateMapper.findEnabledByReviewType(context.templateType());
         Map<Long, TaskCheckItemRecord> byTemplate = existing.stream().collect(java.util.stream.Collectors.toMap(TaskCheckItemRecord::getItemId, item -> item));
         Map<Long, TaskCheckItemRecord> byId = existing.stream().collect(java.util.stream.Collectors.toMap(TaskCheckItemRecord::getId, item -> item));
         java.util.Set<Long> retained = new java.util.HashSet<>();
@@ -226,6 +260,7 @@ public class TaskCheckItemApplicationService {
             TaskCheckItemRecord item = byTemplate.get(template.getId());
             if (item == null) {
                 item = new TaskCheckItemRecord();
+                setContext(item, context);
                 item.setId(taskCheckItemMapper.nextId());
                 item.setTaskId(task.getId());
                 item.setItemId(template.getId());
@@ -248,18 +283,21 @@ public class TaskCheckItemApplicationService {
     }
 
     /** 首次访问生成任务快照。 */
-    private List<CheckItemTemplateRecord> materializeTemplate(ReviewTaskRecord task) {
-        List<CheckItemTemplateRecord> templates = templateMapper.findEnabledByReviewType(task.getReviewType());
+    private List<CheckItemTemplateRecord> materializeTemplate(ReviewTaskRecord task) { return materializeTemplate(task, mainContext(task)); }
+
+    private List<CheckItemTemplateRecord> materializeTemplate(ReviewTaskRecord task, CheckContext context) {
+        List<CheckItemTemplateRecord> templates = templateMapper.findEnabledByReviewType(context.templateType());
         Map<Long, List<CheckItemTemplateRecord>> childrenByParentId = templates.stream().filter(item -> item.getParentId() != null)
                 .collect(java.util.stream.Collectors.groupingBy(CheckItemTemplateRecord::getParentId));
         templates.stream().filter(item -> item.getParentId() == null)
-                .forEach(root -> materializeSnapshot(task.getId(), root, null, childrenByParentId));
+                .forEach(root -> materializeSnapshot(task.getId(), root, null, childrenByParentId, context));
         return templates;
     }
 
     private void materializeSnapshot(long taskId, CheckItemTemplateRecord template, Long parentId,
-                                     Map<Long, List<CheckItemTemplateRecord>> childrenByParentId) {
+                                     Map<Long, List<CheckItemTemplateRecord>> childrenByParentId, CheckContext context) {
         TaskCheckItemRecord item = new TaskCheckItemRecord();
+        setContext(item, context);
         item.setId(taskCheckItemMapper.nextId());
         item.setTaskId(taskId);
         item.setItemId(template.getId());
@@ -268,7 +306,7 @@ public class TaskCheckItemApplicationService {
         item.setStatus(CheckItemStatus.PENDING.name());
         taskCheckItemMapper.insert(item);
         childrenByParentId.getOrDefault(template.getId(), List.of())
-                .forEach(child -> materializeSnapshot(taskId, child, item.getId(), childrenByParentId));
+                .forEach(child -> materializeSnapshot(taskId, child, item.getId(), childrenByParentId, context));
     }
 
     private ReviewTaskRecord requireTaskExists(long taskId) {
@@ -293,6 +331,22 @@ public class TaskCheckItemApplicationService {
         return CheckItemView.from(record, opinion, itemName, raisedByName);
     }
 
+    private void requireWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
+        if ("MAIN".equals(item.getCheckScene())) {
+            if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))
+                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "工艺结构阶段请使用对应的自检/互检检查单");
+            taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);
+        } else branches.requireCheckWriter(task, item, operator);
+    }
+
+    private OpinionSourceType opinionSource(TaskCheckItemRecord item) {
+        return switch (com.bms.review.domain.CheckScene.valueOf(item.getCheckScene())) {
+            case PROCESS_SELF -> OpinionSourceType.PCB_PROCESS_REVIEW;
+            case STRUCTURE_MUTUAL -> OpinionSourceType.PCB_STRUCTURE_REVIEW;
+            default -> OpinionSourceType.MUTUAL_CHECK_ITEM;
+        };
+    }
+
     private void requireLeafCheckItem(TaskCheckItemRecord record) {
         if (record.getParentId() == null || taskCheckItemMapper.hasChildren(record.getTaskId(), record.getId())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检类别不能直接提交，必须提交其下检查项");
@@ -308,6 +362,7 @@ public class TaskCheckItemApplicationService {
 
     private ReviewOpinionRecord createOrUpdateMutualOpinion(long taskId, TaskCheckItemRecord item, String comment, String richText,
                                                             String operatorEmployeeNo, String operatorName, boolean draft) {
+        if ("STRUCTURE_SELF".equals(item.getCheckScene())) return null;
         // comment 是问题描述，必须保留前端传入的纯文本；richText 仅保存富文本内容。
         // 未传富文本时才以 comment 作为富文本回显的兜底值，不能反向覆盖 comment。
         String opinionComment = normalizeText(comment);
@@ -315,10 +370,10 @@ public class TaskCheckItemApplicationService {
         if (!draft && opinionRichText.isBlank()) {
             opinionRichText = opinionComment;
         }
-        ReviewOpinionRecord opinion = opinionMapper.findActiveMutualCheckItemOpinion(taskId, item.getId(), OpinionSourceType.MUTUAL_CHECK_ITEM);
+        ReviewOpinionRecord opinion = opinionMapper.findActiveMutualCheckItemOpinion(taskId, item.getId(), opinionSource(item));
         if (opinion == null) {
             opinion = new ReviewOpinionRecord(); opinion.setId(opinionMapper.nextOpinionId()); opinion.setTaskId(taskId);
-            opinion.setSourceType(OpinionSourceType.MUTUAL_CHECK_ITEM); opinion.setSourceItemId(item.getId()); opinion.setSeverity(OpinionSeverity.GENERAL);
+            opinion.setSourceType(opinionSource(item)); opinion.setSourceItemId(item.getId()); opinion.setSeverity(OpinionSeverity.GENERAL);
             opinion.setComment(opinionComment); opinion.setRichText(opinionRichText); opinion.setRaisedByEmployeeNo(operatorEmployeeNo); opinion.setRaisedByName(operatorName);
             opinion.setDraft(draft);
             opinion.setStatus(OpinionStatus.PENDING_REPLY.name()); opinionMapper.insert(opinion);
@@ -347,7 +402,8 @@ public class TaskCheckItemApplicationService {
      * 此处直接更新关联互检意见，意见总览会将其纳入 confirmedPass 统计。
      */
     private void confirmMutualOpinionWhenCheckPass(long taskId, TaskCheckItemRecord item, boolean draft) {
-        ReviewOpinionRecord opinion = opinionMapper.findActiveMutualCheckItemOpinion(taskId, item.getId(), OpinionSourceType.MUTUAL_CHECK_ITEM);
+        if ("STRUCTURE_SELF".equals(item.getCheckScene())) return;
+        ReviewOpinionRecord opinion = opinionMapper.findActiveMutualCheckItemOpinion(taskId, item.getId(), opinionSource(item));
         if (opinion == null) {
             return;
         }

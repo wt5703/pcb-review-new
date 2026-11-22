@@ -40,6 +40,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldExportOneSheetPerRoleAndOneRowPerReply() throws Exception {
         ReviewTaskRecord task = new ReviewTaskRecord();
+        task.setReviewType("PCB");
         task.setId(101L); task.setProjectName("BMS"); task.setDesignName("控制板"); task.setStatus("FINISHED");
         task.setReviewerAssignments("EMC_EXPERT:BMS010;STRUCTURE_EXPERT:BMS011");
         ReviewOpinionRecord emcOpinion = opinion(1L, OpinionSourceType.PCB_REVIEW, "BMS010", "王工", OpinionSeverity.SERIOUS,
@@ -93,6 +94,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldUseProjectNameAndSchematicReviewTypeForExportFileName() {
         ReviewTaskRecord task = new ReviewTaskRecord();
+        task.setReviewType("PCB");
         task.setId(102L);
         task.setProjectName("某某某项目");
         task.setDesignName("主控原理图");
@@ -115,6 +117,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldExportConfirmedNoOpinionSubmission() throws Exception {
         ReviewTaskRecord pcbTask = new ReviewTaskRecord();
+        pcbTask.setReviewType("PCB");
         pcbTask.setId(103L);
         pcbTask.setProjectName("PCB任务");
         pcbTask.setStatus("FINISHED");
@@ -140,6 +143,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldExportSchematicConfirmedNoOpinionSubmission() throws Exception {
         ReviewTaskRecord task = new ReviewTaskRecord();
+        task.setReviewType("PCB");
         task.setId(104L);
         task.setProjectName("原理图任务");
         task.setDesignName("主控原理图");
@@ -172,6 +176,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldCreateEmptySheetForEveryConfiguredPcbReviewRole() throws Exception {
         ReviewTaskRecord task = new ReviewTaskRecord();
+        task.setReviewType("PCB");
         task.setId(106L);
         task.setProjectName("PCB任务");
         task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT,PCB_EXPERT,STRUCTURE_EXPERT,PROCESS_EXPERT");
@@ -194,6 +199,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     @Test
     void shouldMapPcbReviewOpinionToHardwareReviewByWhitelistRole() throws Exception {
         ReviewTaskRecord task = new ReviewTaskRecord();
+        task.setReviewType("PCB");
         task.setId(105L);
         task.setProjectName("PCB任务");
         task.setStatus("FINISHED");

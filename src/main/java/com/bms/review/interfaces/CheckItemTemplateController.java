@@ -3,7 +3,7 @@ package com.bms.review.interfaces;
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
 import com.bms.review.application.CheckItemTemplateApplicationService;
-import com.bms.task.domain.ReviewType;
+import com.bms.review.domain.CheckTemplateType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -47,7 +47,7 @@ public class CheckItemTemplateController {
     @GetMapping("/existence")
     @Operation(summary = "检查互检单模板是否存在", description = "导入 Excel 前调用。exists=true 时，页面须经用户确认后才可在导入接口传 confirmed=true 替换旧模板。")
     ApiResponse<CheckItemTemplateApplicationService.TemplateExistenceView> checkExistence(
-            @Parameter(description = "模板所属评审类型：PCB 或 SCHEMATIC", required = true) @RequestParam @NotNull ReviewType reviewType,
+            @Parameter(description = "模板所属评审类型：PCB、SCHEMATIC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(templateApplicationService.checkExistence(reviewType), traceId(servletRequest));
     }
@@ -55,7 +55,7 @@ public class CheckItemTemplateController {
     @PostMapping(value = "/import", consumes = "multipart/form-data")
     @Operation(summary = "Excel 批量导入互检检查项模板", description = "导入前先调用 existence 接口。存在旧模板时，只有 confirmed=true 才会逻辑停用旧模板并导入新模板；未确认会返回提示，不会改变旧模板。工作表名作为一级分类，空工作表保留空分类。导入会跳过“...”等占位检查项，并自动移除行首展示序号，例如“8.检查内容”会保存为“检查内容”。")
     ApiResponse<CheckItemTemplateApplicationService.ImportResult> importWorkbook(@RequestPart("file") MultipartFile file,
-                                                                                 @RequestParam("reviewType") @NotNull ReviewType reviewType,
+                                                                                 @RequestParam("reviewType") @NotNull CheckTemplateType reviewType,
                                                                                  @RequestParam(value = "confirmed", defaultValue = "false") boolean confirmed,
                                                                                  HttpServletRequest servletRequest) throws IOException {
         return ApiResponse.ok(templateApplicationService.importWorkbook(file.getBytes(), reviewType, confirmed), traceId(servletRequest));
@@ -64,7 +64,7 @@ public class CheckItemTemplateController {
     @GetMapping
     @Operation(summary = "查询互检检查项模板", description = "返回原理图或PCB评审的互检单模板")
     ApiResponse<CheckItemTemplateApplicationService.TemplateListView> get(
-            @Parameter(description = "模板所属评审类型：PCB 或 SCHEMATIC", required = true) @RequestParam @NotNull ReviewType reviewType,
+            @Parameter(description = "模板所属评审类型：PCB、SCHEMATIC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(templateApplicationService.get(reviewType), traceId(servletRequest));
     }
@@ -136,7 +136,7 @@ public class CheckItemTemplateController {
     @Schema(description = "新增检查项类别请求")
     record CreateTemplateRequest(
             @Schema(description = "Sheet 顶级检查项 ID，作为新增大类的父级；须启用且与评审类型一致", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull Long topLevelCheckItemId,
-            @Schema(description = "适用评审类型", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewType reviewType,
+            @Schema(description = "适用评审类型", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull CheckTemplateType reviewType,
             @Schema(description = "检查项大类名称", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String categoryName,
             @Schema(description = "该大类包含的检查项子类；可不传或传空数组，提交顺序即展示顺序") List<@Valid TemplateItemRequest> items) {
     }

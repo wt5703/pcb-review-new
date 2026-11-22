@@ -29,7 +29,7 @@ class UpgradeMigrationTest {
         for (String table : List.of("review_file", "opinion_reply", "opinion_confirmation", "notification_send_record", "task_archive_snapshot")) {
             jdbc.execute("CREATE TABLE " + table + " (id BIGINT PRIMARY KEY)");
         }
-        jdbc.execute("CREATE TABLE review_task (id BIGINT PRIMARY KEY, assigned_reviewer_employee_nos VARCHAR(2000))");
+        jdbc.execute("CREATE TABLE review_task (id BIGINT PRIMARY KEY, assigned_reviewer_employee_nos VARCHAR(2000), review_description VARCHAR(2000))");
         jdbc.execute("CREATE TABLE review_opinion (id BIGINT PRIMARY KEY, task_id BIGINT NOT NULL, source_type VARCHAR(64) NOT NULL, raised_by_employee_no VARCHAR(64) NOT NULL, opinion_status VARCHAR(64) NOT NULL, is_draft BOOLEAN NOT NULL DEFAULT FALSE, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         jdbc.execute("CREATE TABLE task_flow_record (id BIGINT PRIMARY KEY)");
         jdbc.execute("CREATE TABLE check_item_template (id BIGINT PRIMARY KEY, item_name VARCHAR(200) NOT NULL)");
@@ -37,7 +37,7 @@ class UpgradeMigrationTest {
         jdbc.execute("CREATE TABLE reviewer_whitelist (id BIGINT PRIMARY KEY, deleted BOOLEAN NOT NULL DEFAULT FALSE)");
         jdbc.execute("CREATE TABLE reviewer_whitelist_role (id BIGINT PRIMARY KEY, deleted BOOLEAN NOT NULL DEFAULT FALSE)");
         jdbc.execute("CREATE TABLE task_check_item (id BIGINT PRIMARY KEY, task_id BIGINT NOT NULL, item_id BIGINT NOT NULL, UNIQUE KEY uk_task_check_item(task_id,item_id))");
-        jdbc.update("INSERT INTO review_task VALUES (1,'BMS001')");
+        jdbc.update("INSERT INTO review_task (id,assigned_reviewer_employee_nos) VALUES (1,'BMS001')");
         jdbc.update("INSERT INTO reviewer_whitelist VALUES (1,FALSE),(2,TRUE)");
         jdbc.update("INSERT INTO reviewer_whitelist_role VALUES (1,FALSE),(2,TRUE)");
         jdbc.update("INSERT INTO task_check_item VALUES (1,1,10)");
@@ -57,7 +57,7 @@ class UpgradeMigrationTest {
     @Test
     void upgradesAllTablesAndAllowsNewRowsAfterLogicalDeletion() {
         migrate();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND column_name='delete_status'", Integer.class)).isEqualTo(14);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND column_name='delete_status'", Integer.class)).isEqualTo(15);
         assertThat(jdbc.queryForList("SELECT delete_status FROM reviewer_whitelist ORDER BY id", Integer.class)).containsExactly(0, 1);
         assertThat(jdbc.queryForList("SELECT delete_status FROM reviewer_whitelist_role ORDER BY id", Integer.class)).containsExactly(0, 1);
         assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='task_flow_record'", String.class))
@@ -67,6 +67,7 @@ class UpgradeMigrationTest {
         jdbc.update("INSERT INTO check_item_template (id,item_name) VALUES (1,?)", "检查".repeat(500));
         assertThat(jdbc.queryForObject("SELECT LENGTH(item_name) FROM check_item_template WHERE id=1", Integer.class)).isEqualTo(1000);
 
+        jdbc.update("INSERT INTO review_submission(task_id,source_type,reviewer_employee_no) VALUES (1,'PCB_REVIEW','BMS002')");
         assertThatThrownBy(() -> jdbc.update("INSERT INTO review_submission(task_id,source_type,reviewer_employee_no) VALUES (1,'PCB_REVIEW','BMS002')"))
                 .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
         jdbc.update("UPDATE review_submission SET delete_status=1 WHERE task_id=1");
@@ -78,14 +79,44 @@ class UpgradeMigrationTest {
     }
 
     @Test
-    void backfillsOnlyClosedReviewsRemovedFromActiveAssignments() {
+    void doesNotInferExplicitReviewCompletionFromClosedOpinions() {
         migrate();
         assertThat(jdbc.queryForList("SELECT CONCAT(source_type, ':', reviewer_employee_no) FROM review_submission ORDER BY reviewer_employee_no", String.class))
-                .containsExactly("PCB_REVIEW:BMS002", "MUTUAL_CHECK_ITEM:BMS004");
+                .isEmpty(); // 意见通过不等于点击评审完成，当前升级脚本不自动补齐完成记录。
+        assertThat(jdbc.queryForObject("SELECT optional_workflow_version FROM review_task WHERE id=1", Integer.class)).isEqualTo(1);
+        jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(2,1,10,'STRUCTURE_SELF','E1',1)");
+        jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(3,1,10,'STRUCTURE_MUTUAL','E2',1)");
+        jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(4,1,10,'STRUCTURE_SELF','E1',2)");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_check_item", Integer.class)).isEqualTo(4);
+    }
+
+    @Test
+    void expandsDescriptionAndAddsEcnAndCopyFieldsOnAnAlreadyUpgradedDatabase() throws Exception {
+        jdbc.update("UPDATE review_task SET review_description='<p>历史描述</p>' WHERE id=1");
+        // 已执行旧升级的库仅运行本次追加部分，与部署说明保持一致。
+        String script = java.nio.file.Files.readString(java.nio.file.Path.of("docs/database/upgrade.sql"));
+        String marker = "-- 2026-11-20：评审描述";
+        assertThat(script).contains(marker);
+        var migration = new ResourceDatabasePopulator(new org.springframework.core.io.ByteArrayResource(
+                script.substring(script.indexOf(marker), script.indexOf("-- 2026-11-21：")).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        migration.setSqlScriptEncoding("UTF-8");
+        migration.execute(dataSource);
+        assertThat(jdbc.queryForObject("SELECT review_description FROM review_task WHERE id=1", String.class)).isEqualTo("<p>历史描述</p>");
+        String html = "<p>长篇评审描述</p>".repeat(6000);
+        jdbc.update("UPDATE review_task SET review_description=?, ecn_review_type='PCB', change_reason='变更原因', process_cc_employee_nos='P1', structure_cc_employee_nos='S1' WHERE id=1", html);
+        assertThat(jdbc.queryForObject("SELECT review_description FROM review_task WHERE id=1", String.class)).isEqualTo(html);
+        assertThat(jdbc.queryForObject("SELECT change_reason FROM review_task WHERE id=1", String.class)).isEqualTo("变更原因");
     }
 
     private void migrate() {
-        var migration = new ResourceDatabasePopulator(new FileSystemResource("docs/database/upgrade.sql"));
+        // H2 不支持 MySQL 的一条 ALTER 多个动作；仅在测试中拆分等价动作，不改生产 SQL 的合并写法。
+        String sql;
+        try { sql = java.nio.file.Files.readString(java.nio.file.Path.of("docs/database/upgrade.sql")); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        var pattern = java.util.regex.Pattern.compile("(?is)ALTER TABLE (\\w+)\\s+([^;]+);");
+        sql = pattern.matcher(sql).replaceAll(match -> java.util.regex.Matcher.quoteReplacement(
+                "ALTER TABLE " + match.group(1) + " " + match.group(2).replaceAll(",\\s*(?=(?:ADD|DROP|MODIFY)\\s)", ";\nALTER TABLE " + match.group(1) + " ") + ";"));
+        var migration = new ResourceDatabasePopulator(new org.springframework.core.io.ByteArrayResource(sql.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         migration.setSqlScriptEncoding("UTF-8");
         migration.execute(dataSource);
     }

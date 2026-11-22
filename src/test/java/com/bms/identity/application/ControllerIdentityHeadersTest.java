@@ -19,7 +19,7 @@ class ControllerIdentityHeadersTest {
     @Test
     void controllerMethodsRequireOnlyIdentityHeadersUsedByTheirBusiness() throws Exception {
         Set<String> noIdentity = Set.of(
-                "DictionaryController.taskOptions", "WorkflowController.listAssignableReviewers",
+                "DictionaryController.taskOptions", "DictionaryController.pcbBranchOptions", "WorkflowController.branches", "WorkflowController.listAssignableReviewers",
                 "WorkflowController.listMutualCheckReviewers", "ReviewerWhitelistController.list",
                 "ReviewerWhitelistController.people", "CheckItemTemplateController.checkExistence",
                 "TaskController.list", "TaskController.detail", "TaskController.listFlowRecords",

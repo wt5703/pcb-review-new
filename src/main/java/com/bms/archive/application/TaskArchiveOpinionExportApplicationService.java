@@ -89,7 +89,7 @@ public class TaskArchiveOpinionExportApplicationService {
         ReviewTaskRecord task = requireFinishedTask(taskId);
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             List<ReviewRole> configuredRoles = configuredReviewRoles(task);
-            if (ReviewType.SCHEMATIC.name().equals(task.getReviewType())) {
+            if (task.workflowReviewType() == ReviewType.SCHEMATIC) {
                 exportSchematicRows(task, configuredRoles).forEach((role, rows) ->
                         createSchematicSheet(workbook, sheetName(role), task, rows));
             } else {
@@ -461,7 +461,7 @@ public class TaskArchiveOpinionExportApplicationService {
     /** 导出名称仅包含项目名称、评审类型和用途，不拼接设计名称或编码参数。 */
     private String fileName(ReviewTaskRecord task) {
         String projectName = safeFilePart(task.getProjectName(), "未命名项目");
-        String reviewTypeName = ReviewType.SCHEMATIC.name().equals(task.getReviewType()) ? "原理图评审" : "PCB评审";
+        String reviewTypeName = task.workflowReviewType() == ReviewType.SCHEMATIC ? "原理图评审" : "PCB评审";
         return projectName + reviewTypeName + "检查表.xlsx";
     }
 

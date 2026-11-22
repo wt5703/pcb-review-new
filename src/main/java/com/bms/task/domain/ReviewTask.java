@@ -29,6 +29,7 @@ public final class ReviewTask {
     private final List<ReviewRole> reviewRoles;
     private final List<TaskReviewerAssignment> reviewerAssignments;
     private final String reviewDescription;
+    private final TaskReviewOptions reviewOptions;
     private final List<Long> initialFileIds = new ArrayList<>();
     private TaskStatus status = TaskStatus.DRAFT;
 
@@ -36,6 +37,14 @@ public final class ReviewTask {
                        String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
                        String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
                        List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
+        this(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
+                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, TaskReviewOptions.EMPTY);
+    }
+
+    private ReviewTask(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
+                       String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
+                       String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
+                       List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription, TaskReviewOptions reviewOptions) {
         this.id = id;
         this.reviewType = Objects.requireNonNull(reviewType);
         this.taskName = requireText(taskName, "任务名称不能为空");
@@ -52,6 +61,7 @@ public final class ReviewTask {
         if (this.reviewRoles.isEmpty()) { throw new IllegalArgumentException("评审角色不能为空"); }
         this.reviewerAssignments = List.copyOf(reviewerAssignments == null ? List.of() : reviewerAssignments);
         this.reviewDescription = reviewDescription;
+        this.reviewOptions = Objects.requireNonNull(reviewOptions);
     }
 
     public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectName,
@@ -75,6 +85,14 @@ public final class ReviewTask {
                                    List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
         return new ReviewTask(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
                 expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription);
+    }
+
+    public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName,
+                                   String designerEmployeeNo, String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
+                                   String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
+                                   List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription, TaskReviewOptions reviewOptions) {
+        return new ReviewTask(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
+                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, reviewOptions);
     }
 
     /**
@@ -117,6 +135,18 @@ public final class ReviewTask {
         return task;
     }
 
+    public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
+                                     String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
+                                     String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
+                                     List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription,
+                                     TaskStatus status, List<Long> initialFileIds, TaskReviewOptions reviewOptions) {
+        ReviewTask task = new ReviewTask(Objects.requireNonNull(id), reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
+                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, reviewOptions);
+        task.initialFileIds.addAll(initialFileIds);
+        task.status = status;
+        return task;
+    }
+
     public void setPcbType(String pcbType) {
         ensureEditable();
         this.pcbType = pcbType;
@@ -134,13 +164,14 @@ public final class ReviewTask {
         if (!status.isPendingSubmission()) {
             throw new IllegalStateException("当前任务不允许提交");
         }
+        reviewOptions.validateSubmission(reviewType, reviewRoles);
         if (initialFileIds.isEmpty()) {
             throw new IllegalStateException("提交任务前必须关联初始设计文件");
         }
-        if (reviewType == ReviewType.PCB && (pcbType == null || pcbType.isBlank())) {
+        if (workflowReviewType() == ReviewType.PCB && (pcbType == null || pcbType.isBlank())) {
             throw new IllegalStateException("PCB评审任务必须填写PCB类型");
         }
-        status = reviewType == ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
+        status = workflowReviewType() == ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
     }
 
     public void moveTo(TaskStatus targetStatus) {
@@ -177,6 +208,8 @@ public final class ReviewTask {
 
     public Long id() { return id; }
     public ReviewType reviewType() { return reviewType; }
+    public ReviewType workflowReviewType() { return reviewType.workflowType(reviewOptions.ecnReviewType()); }
+    public TaskReviewOptions reviewOptions() { return reviewOptions; }
     public String taskName() { return taskName; }
     public String projectNo() { return projectNo; }
     public String projectName() { return projectName; }

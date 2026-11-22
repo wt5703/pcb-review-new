@@ -51,6 +51,12 @@ public interface ReviewOpinionMapper {
             + "opinion_status AS status, created_at AS createdAt FROM review_opinion WHERE delete_status=0 AND id=#{id}")
     ReviewOpinionRecord findById(long id);
 
+    /** 先锁任务再调用本查询：读取最新意见状态，避免同一事务缓存或并发答复重复提交。 */
+    @org.apache.ibatis.annotations.Options(useCache = false, flushCache = org.apache.ibatis.annotations.Options.FlushCachePolicy.TRUE)
+    @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
+            + "opinion_status AS status, created_at AS createdAt FROM review_opinion WHERE delete_status=0 AND id=#{id} FOR UPDATE")
+    ReviewOpinionRecord findByIdForUpdate(long id);
+
     @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
             + "opinion_status AS status, created_at AS createdAt, updated_at AS updatedAt FROM review_opinion WHERE delete_status=0 AND task_id=#{taskId} ORDER BY id")
     List<ReviewOpinionRecord> findByTaskId(long taskId);

@@ -15,27 +15,27 @@ public interface ReviewFileMapper {
     @Select("SELECT COALESCE(MAX(id), 0) + 1 FROM review_file")
     long nextId();
 
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, "
             + "file_id AS fileId, file_name AS fileName, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, "
             + "is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage FROM review_file WHERE delete_status=0 AND id=#{id}")
     ReviewFileRecord findById(long id);
 
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, "
             + "file_id AS fileId, file_name AS fileName, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, "
             + "is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage FROM review_file WHERE delete_status=0 AND file_id=#{fileId}")
     ReviewFileRecord findByFileId(String fileId);
 
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
             + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND is_latest=TRUE ORDER BY id")
     java.util.List<ReviewFileRecord> findLatestByTaskId(long taskId);
 
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
             + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} ORDER BY uploaded_at DESC, id DESC")
     java.util.List<ReviewFileRecord> findByTaskId(long taskId);
 
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
             + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND file_category=#{fileCategory} AND is_latest=TRUE ORDER BY uploaded_at DESC, id DESC")
     java.util.List<ReviewFileRecord> findLatestByTaskIdAndCategory(long taskId, String fileCategory);
@@ -65,7 +65,7 @@ public interface ReviewFileMapper {
     int unbindFromTask(long taskId, String fileId);
 
     /** 取消最新版本后，用该类别最近的历史版本恢复为当前有效文件。 */
-    @Select("SELECT id, task_id AS taskId, file_category AS fileCategory, file_id AS fileId, file_name AS fileName, "
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_id AS fileId, file_name AS fileName, "
             + "file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, "
             + "uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
             + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND file_category=#{fileCategory} AND is_latest=FALSE "
@@ -75,8 +75,8 @@ public interface ReviewFileMapper {
     @Update("UPDATE review_file SET is_latest=TRUE WHERE delete_status=0 AND id=#{id} AND task_id=#{taskId}")
     int markAsLatest(long taskId, long id);
 
-    @Insert("INSERT INTO review_file (id, task_id, file_category, file_name, file_format, file_size, md5, "
-            + "file_id, resource_path, is_latest, uploaded_by_employee_no, uploaded_stage) VALUES (#{id}, #{taskId}, #{fileCategory}, #{fileName}, #{fileFormat}, "
+    @Insert("INSERT INTO review_file (branch_round, branch_step, id, task_id, file_category, file_name, file_format, file_size, md5, "
+            + "file_id, resource_path, is_latest, uploaded_by_employee_no, uploaded_stage) VALUES (#{branchRound}, #{branchStep}, #{id}, #{taskId}, #{fileCategory}, #{fileName}, #{fileFormat}, "
             + "#{fileSize}, #{md5}, #{fileId}, #{resourcePath}, #{latest}, #{uploadedByEmployeeNo}, #{uploadedStage})")
     int insert(ReviewFileRecord record);
 }

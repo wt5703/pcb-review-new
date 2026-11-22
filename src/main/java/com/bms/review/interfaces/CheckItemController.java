@@ -45,8 +45,15 @@ public class CheckItemController {
 
     @GetMapping
     @Operation(summary = "查询任务互检单详情", description = "按工作表、类别、检查项三级返回，子节点位于 items。历史两级数据包装到对应评审类型的第一个启用顶级模板下；无对应类型时取全部启用模板的第一个顶级节点，按 sortNo、id 排序。包装层 ID 为模板 ID，原大类及小类仍为任务检查项 ID，不修改历史快照。")
-    ApiResponse<List<TaskCheckItemApplicationService.CheckItemCategoryView>> list(@PathVariable long taskId, HttpServletRequest servletRequest) {
-        return ApiResponse.ok(taskCheckItemApplicationService.list(taskId), traceId(servletRequest));
+    ApiResponse<List<TaskCheckItemApplicationService.CheckItemCategoryView>> list(@PathVariable long taskId,
+            @io.swagger.v3.oas.annotations.Parameter(description="检查场景：MAIN 原互检；PROCESS_SELF 工艺自检；STRUCTURE_SELF 结构自检；STRUCTURE_MUTUAL 结构互检")
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="MAIN") com.bms.review.domain.CheckScene checkScene,
+            @io.swagger.v3.oas.annotations.Parameter(description="检查结果所属人员工号，工艺/结构场景必填；MAIN 场景忽略。所有人均可只读查看")
+            @org.springframework.web.bind.annotation.RequestParam(required=false) String checkerEmployeeNo,
+            @io.swagger.v3.oas.annotations.Parameter(description="可选历史轮次；默认当前轮次，历史轮次仅可读")
+            @org.springframework.web.bind.annotation.RequestParam(required=false) Integer branchRound,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(taskCheckItemApplicationService.list(taskId, checkScene, checkerEmployeeNo, branchRound), traceId(servletRequest));
     }
 
     @PutMapping("/{itemId}")

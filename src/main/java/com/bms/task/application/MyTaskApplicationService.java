@@ -30,6 +30,9 @@ import java.time.LocalDateTime;
  */
 @Service
 public class MyTaskApplicationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.bms.workflow.application.PcbBranchApplicationService branches;
+
     private final ReviewTaskMapper taskMapper;
     private final TaskAssignmentAccessMapper assignmentAccessMapper;
     private final ReviewOpinionMapper opinionMapper;
@@ -76,6 +79,10 @@ public class MyTaskApplicationService {
             }
             addDesignerWorkflowSubmissionAction(task, operatorEmployeeNo, taskActions);
             addManagementAction(task, operatorEmployeeNo, taskActions);
+            if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
+                taskActions.remove(MyTaskAction.REVIEW);
+                taskActions.addAll(branches.actions(task, operatorEmployeeNo));
+            }
             if (!taskActions.isEmpty()) {
                 actions.put(task.getId(), taskActions);
             }
@@ -166,9 +173,9 @@ public class MyTaskApplicationService {
             return;
         }
         TaskStatus status = TaskStatus.valueOf(task.getStatus());
-        if ((ReviewType.SCHEMATIC.name().equals(task.getReviewType())
+        if ((task.workflowReviewType() == ReviewType.SCHEMATIC
                 && (status == TaskStatus.MUTUAL_CHECK_REVIEWING || status == TaskStatus.SCHEMATIC_REVIEWING))
-                || (ReviewType.PCB.name().equals(task.getReviewType())
+                || (task.workflowReviewType() == ReviewType.PCB
                 && (status == TaskStatus.PCB_EXPERT_REVIEWING || status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
                 || status==TaskStatus.MUTUAL_CHECK_REVIEWING))) {
             actions.add(MyTaskAction.SUBMIT_WORKFLOW);
@@ -195,7 +202,7 @@ public class MyTaskApplicationService {
         if (reviewerWhitelistApplicationService.hasSystemRole(employeeNo, SystemRole.HARDWARE_MANAGER)) {
             return true;
         }
-        if (ReviewType.PCB.name().equals(task.getReviewType())) {
+        if (task.workflowReviewType() == ReviewType.PCB) {
             return reviewerWhitelistApplicationService.hasSystemRole(employeeNo, SystemRole.PCB_LEADER);
         }
         return employeeNo.equals(task.getExpertLeaderEmployeeNo())
@@ -206,7 +213,7 @@ public class MyTaskApplicationService {
         if (TaskStatus.valueOf(task.getStatus()) != TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT) {
             return false;
         }
-        if (ReviewType.PCB.name().equals(task.getReviewType())) {
+        if (task.workflowReviewType() == ReviewType.PCB) {
             return reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.PCB_LEADER);
         }
         return operatorEmployeeNo.equals(task.getExpertLeaderEmployeeNo())
@@ -214,7 +221,7 @@ public class MyTaskApplicationService {
     }
 
     private boolean isHardwareExpertAssignmentOwner(ReviewTaskRecord task, String operatorEmployeeNo) {
-        return ReviewType.SCHEMATIC.name().equals(task.getReviewType())
+        return task.workflowReviewType() == ReviewType.SCHEMATIC
                 && TaskStatus.valueOf(task.getStatus()) == TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT
                 && reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.HARDWARE_MANAGER);
     }
@@ -224,11 +231,16 @@ public class MyTaskApplicationService {
                              List<ReviewRole> reviewRoles, List<TaskApplicationService.ReviewerAssignmentView> reviewerAssignments,
                              @Schema(description = "互检单实际分配人员，字段与任务列表 mutualCheckReviewers 一致，包含工号、姓名和部门")
                              List<TaskApplicationService.ReviewerView> mutualCheckReviewers,
-                             String reviewDescription, TaskStatus status, List<MyTaskAction> actions,
+                             @Schema(description = "评审描述，HTML 富文本字符串，原样返回保存的内容；未填写时可为空") String reviewDescription,
+                             TaskStatus status, List<MyTaskAction> actions,
                              @Schema(description = "任务创建时间，格式 yyyy-MM-dd HH:mm:ss", example = "2026-10-19 15:30:00")
                              @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime createdTime,
                              @Schema(description = "设计者操作，与任务列表一致：WITHDRAW 撤回、TERMINATE 终止、NONE 无操作")
-                             TaskApplicationService.DesignerAction designerAction) {
+                             TaskApplicationService.DesignerAction designerAction,
+                             @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC") ReviewType ecnReviewType,
+                             @Schema(description = "ECN 单选变更原因") String changeReason,
+                             @Schema(description = "工艺邮件抄送人工号") List<String> processCcEmployeeNos,
+                             @Schema(description = "结构邮件抄送人工号") List<String> structureCcEmployeeNos) {
         static MyTaskView from(ReviewTaskRecord record, String designerName, String expertLeaderName,
                                List<TaskApplicationService.ReviewerAssignmentView> reviewerAssignments,
                                List<TaskApplicationService.ReviewerView> mutualCheckReviewers,
@@ -240,7 +252,8 @@ public class MyTaskApplicationService {
                     record.getExpertLeaderEmployeeNo(), expertLeaderName, reviewRoles, List.copyOf(reviewerAssignments),
                     List.copyOf(mutualCheckReviewers), record.getReviewDescription(), TaskStatus.valueOf(record.getStatus()),
                     List.copyOf(actions), record.getCreatedAt(), TaskApplicationService.DesignerAction.forStatus(
-                            ReviewType.valueOf(record.getReviewType()), TaskStatus.valueOf(record.getStatus()), record.isHasReviewOpinions()));
+                            record.workflowReviewType(), TaskStatus.valueOf(record.getStatus()), record.isHasReviewOpinions()),
+                    record.reviewOptions().ecnReviewType(), record.getChangeReason(), record.reviewOptions().processCcEmployeeNos(), record.reviewOptions().structureCcEmployeeNos());
         }
     }
 

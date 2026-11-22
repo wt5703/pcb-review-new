@@ -6,6 +6,12 @@ package com.bms.workflow.domain;
  * @description 枚举任务流程域允许执行的状态推进动作；动作名称表达业务语义，避免在接口或应用服务中散落状态字符串。
  */
 public enum WorkflowAction {
+    SUBMIT_STRUCTURE_SELF_CHECK("提交结构自检并选择组长"),
+    ASSIGN_STRUCTURE_MUTUAL_REVIEWER("分配结构互检人员"),
+    COMPLETE_PROCESS_REVIEW("完成工艺评审"),
+    COMPLETE_STRUCTURE_MUTUAL_REVIEW("完成结构互检评审"),
+    UPLOAD_STRUCTURE_DESIGNER_FILE("PCB设计者上传结构终版"),
+    COMPLETE_STRUCTURE_REVIEW("结构工程师上传终版并结束结构评审"),
     CREATE("创建任务"),
     START_PCB_STRUCTURE_REVIEW("开启结构评审"),
     START_PCB_PROCESS_REVIEW("开启工艺评审"),

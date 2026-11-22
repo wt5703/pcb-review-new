@@ -10,6 +10,8 @@ import com.bms.identity.domain.Permission;
 public enum FileCategory {
     PCB_REVIEW(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE),
     PCB_PROCESS_REVIEW(Permission.UPLOAD_PROCESS_FILE, Permission.DOWNLOAD_PROCESS_FILE),
+    /** PCB设计者在结构意见全部通过后上传的结构文件，与结构工程师文件分别保留最新批次。 */
+    PCB_STRUCTURE_DESIGNER_REVIEW(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
     PCB_STRUCTURE_REVIEW(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
     SCHEMATIC_REVIEW(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE);
 

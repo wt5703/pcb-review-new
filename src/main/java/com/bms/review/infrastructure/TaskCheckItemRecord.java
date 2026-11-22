@@ -6,6 +6,16 @@ package com.bms.review.infrastructure;
  * @description 映射任务内互检检查项实例，只关联检查项模板 ID，保存检查结论、说明和富文本；检查项名称由模板表查询。
  */
 public class TaskCheckItemRecord {
+    private String checkScene = "MAIN";
+    private String checkerEmployeeNo = "";
+    private int branchRound;
+    public String getCheckScene() { return checkScene; }
+    public void setCheckScene(String value) { checkScene = value; }
+    public String getCheckerEmployeeNo() { return checkerEmployeeNo; }
+    public void setCheckerEmployeeNo(String value) { checkerEmployeeNo = value; }
+    public int getBranchRound() { return branchRound; }
+    public void setBranchRound(int value) { branchRound = value; }
+
     private Long id;
     private Long taskId;
     private Long itemId;

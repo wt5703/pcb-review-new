@@ -43,7 +43,7 @@ class LogicalDeletionIntegrationTest {
     @Test
     void everyBusinessTableHasNonNullZeroDefaultDeletionStatus() {
         var tables = jdbc.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'", String.class);
-        assertThat(tables).hasSize(14);
+        assertThat(tables).hasSize(15);
         for (String table : tables) {
             var columns = jdbc.queryForList("SELECT column_default, is_nullable, data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='delete_status'", table);
             assertThat(columns).as(table).hasSize(1);
@@ -67,13 +67,14 @@ class LogicalDeletionIntegrationTest {
         jdbc.update("INSERT INTO outbox_event (id,event_type,aggregate_type,aggregate_id,payload,event_status) VALUES (99108,'REVIEW_MAIL','REVIEW_TASK',99100,'{}','PENDING')");
         jdbc.update("INSERT INTO notification_send_record (outbox_event_id,task_id,event_type,template_code,delivery_status) VALUES (99108,99100,'REVIEW_MAIL','PCB_TASK_CREATED','FAILED')");
         jdbc.update("INSERT INTO task_archive_snapshot (task_id,file_snapshot) VALUES (99100,'[]')");
+        jdbc.update("INSERT INTO pcb_review_branch(task_id,branch_type,branch_status) VALUES(99100,'STRUCTURE','SELF_CHECK')");
         var originalTask = taskMapper.findById(99100L);
         var originalOpinion = opinions.findById(99101L);
 
         tasks.deleteTask(99100L, "D");
 
         assertThat(jdbc.queryForObject("SELECT delete_status FROM review_task WHERE id=99100", Integer.class)).isEqualTo(1);
-        for (String table : List.of("review_opinion", "review_submission", "review_file", "task_check_item", "task_flow_record", "notification_send_record", "task_archive_snapshot")) {
+        for (String table : List.of("review_opinion", "review_submission", "review_file", "task_check_item", "task_flow_record", "notification_send_record", "task_archive_snapshot", "pcb_review_branch")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE task_id=99100 AND delete_status=1", Integer.class)).as(table).isEqualTo(1);
         }
         assertThat(jdbc.queryForObject("SELECT delete_status FROM opinion_reply WHERE id=99102", Integer.class)).isEqualTo(1);

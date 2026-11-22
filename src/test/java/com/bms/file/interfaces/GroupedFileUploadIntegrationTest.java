@@ -47,13 +47,14 @@ class GroupedFileUploadIntegrationTest {
         mvc.perform(get("/tasks/9901/files/latest").header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isMap())
-                .andExpect(jsonPath("$.data.length()").value(4))
+                .andExpect(jsonPath("$.data.length()").value(5))
                 .andExpect(jsonPath("$.data.PCB_REVIEW[*].fileName").value(org.hamcrest.Matchers.containsInAnyOrder("a.pcb", "b.pdf")))
                 .andExpect(jsonPath("$.data.PCB_REVIEW[*].fileCategory").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PCB_REVIEW"))))
                 .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW.length()").value(1))
                 .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW[0].fileName").value("c.zip"))
                 .andExpect(jsonPath("$.data.PCB_PROCESS_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty());
+                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty())
+                .andExpect(jsonPath("$.data.PCB_STRUCTURE_DESIGNER_REVIEW").isEmpty());
         long id = files.findLatestByTaskId(9901L).get(0).getId();
         mvc.perform(post("/files/download").param("fileId", Long.toString(id)).header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk());
@@ -74,7 +75,7 @@ class GroupedFileUploadIntegrationTest {
         mvc.perform(get("/tasks/9901/files/latest").header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isMap())
-                .andExpect(jsonPath("$.data.length()").value(4))
+                .andExpect(jsonPath("$.data.length()").value(5))
                 .andExpect(jsonPath("$.data.PCB_REVIEW").isArray())
                 .andExpect(jsonPath("$.data.PCB_REVIEW").isEmpty())
                 .andExpect(jsonPath("$.data.PCB_PROCESS_REVIEW").isArray())
@@ -82,7 +83,8 @@ class GroupedFileUploadIntegrationTest {
                 .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW").isArray())
                 .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW").isEmpty())
                 .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isArray())
-                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty());
+                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty())
+                .andExpect(jsonPath("$.data.PCB_STRUCTURE_DESIGNER_REVIEW").isEmpty());
     }
 
     @Test

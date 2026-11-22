@@ -8,6 +8,13 @@ import java.time.LocalDateTime;
  * @description 与 review_file 表对应的文件持久化记录，保存 PCB 文件标识、资源路径和文件元数据，不保存文件二进制内容。
  */
 public class ReviewFileRecord {
+    private int branchRound;
+    private String branchStep;
+    public int getBranchRound() { return branchRound; }
+    public void setBranchRound(int value) { branchRound=value; }
+    public String getBranchStep() { return branchStep; }
+    public void setBranchStep(String value) { branchStep=value; }
+
     private Long id;
     private Long taskId;
     private String fileCategory;

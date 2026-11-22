@@ -9,8 +9,17 @@ import java.time.LocalDateTime;
  * @description 与 review_task 表字段一一对应的数据记录对象，仅负责任务聚合的数据库读写映射，不包含领域状态流转行为。
  */
 public class ReviewTaskRecord {
+    private int optionalWorkflowVersion = 1;
+    public int getOptionalWorkflowVersion() { return optionalWorkflowVersion; }
+    public void setOptionalWorkflowVersion(int value) { optionalWorkflowVersion = value; }
+    public boolean usesPcbBranches() { return optionalWorkflowVersion >= 2 && workflowReviewType() == com.bms.task.domain.ReviewType.PCB; }
+
     private Long id;
     private String reviewType;
+    private String ecnReviewType;
+    private String changeReason;
+    private String processCcEmployeeNos;
+    private String structureCcEmployeeNos;
     private String taskName;
     private String projectNo;
     private String projectName;
@@ -38,6 +47,22 @@ public class ReviewTaskRecord {
     public void setId(Long id) { this.id = id; }
     public String getReviewType() { return reviewType; }
     public void setReviewType(String reviewType) { this.reviewType = reviewType; }
+    public String getEcnReviewType() { return ecnReviewType; }
+    public void setEcnReviewType(String value) { this.ecnReviewType = value; }
+    public String getChangeReason() { return changeReason; }
+    public void setChangeReason(String value) { this.changeReason = value; }
+    public String getProcessCcEmployeeNos() { return processCcEmployeeNos; }
+    public void setProcessCcEmployeeNos(String value) { this.processCcEmployeeNos = value; }
+    public String getStructureCcEmployeeNos() { return structureCcEmployeeNos; }
+    public void setStructureCcEmployeeNos(String value) { this.structureCcEmployeeNos = value; }
+    public com.bms.task.domain.TaskReviewOptions reviewOptions() {
+        return new com.bms.task.domain.TaskReviewOptions(ecnReviewType == null ? null : com.bms.task.domain.ReviewType.valueOf(ecnReviewType), changeReason,
+                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(processCcEmployeeNos),
+                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(structureCcEmployeeNos));
+    }
+    public com.bms.task.domain.ReviewType workflowReviewType() {
+        return com.bms.task.domain.ReviewType.valueOf(reviewType).workflowType(reviewOptions().ecnReviewType());
+    }
     public String getTaskName() { return taskName; }
     public void setTaskName(String taskName) { this.taskName = taskName; }
     public String getProjectNo() { return projectNo; }

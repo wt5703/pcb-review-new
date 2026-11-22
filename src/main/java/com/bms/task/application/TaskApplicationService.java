@@ -9,6 +9,7 @@ import com.bms.identity.domain.SystemRole;
 import com.bms.notification.application.ReviewMailNotificationApplicationService;
 import com.bms.task.domain.ReviewTask;
 import com.bms.task.domain.ReviewType;
+import com.bms.task.domain.TaskReviewOptions;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
@@ -104,7 +105,12 @@ public class TaskApplicationService {
         requireDesignerPermission(task.designerEmployeeNo(), operatorEmployeeNo, "提交");
         TaskStatus fromStatus = task.status();
         addInitialFiles(task, initialFileIds);
-        task.submit();
+        validateCopyRecipients(task.reviewOptions());
+        try {
+            task.submit();
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, exception.getMessage());
+        }
         ReviewTaskRecord persistedTask = persistSubmittedTask(task);
         activateReviewersAtTaskSubmission(task);
         recordTaskSubmission(task, fromStatus, operatorEmployeeNo);
@@ -171,7 +177,11 @@ public class TaskApplicationService {
                 before.designerEmployeeNo(), before.designerName(), before.designName(), before.pcbType(), before.expectedCompletedDate(),
                 leaderNo, reviewerWhitelistApplicationService.findDisplayNameOrDefault(leaderNo, before.expertLeaderName()),
                 command.reviewRoles() == null ? before.reviewRoles() : command.reviewRoles(),
-                command.reviewerAssignments() == null ? before.reviewerAssignments() : command.reviewerAssignments(), before.reviewDescription());
+                command.reviewerAssignments() == null ? before.reviewerAssignments() : command.reviewerAssignments(), before.reviewDescription(),
+                new TaskReviewOptions(command.ecnReviewType() == null ? before.reviewOptions().ecnReviewType() : command.ecnReviewType(),
+                        command.changeReason() == null ? before.reviewOptions().changeReason() : command.changeReason(),
+                        command.processCcEmployeeNos() == null ? before.reviewOptions().processCcEmployeeNos() : command.processCcEmployeeNos(),
+                        command.structureCcEmployeeNos() == null ? before.reviewOptions().structureCcEmployeeNos() : command.structureCcEmployeeNos()));
         updateDraftTask(taskId, update, operatorEmployeeNo);
         fileApplicationService.replaceInitialFiles(taskId, command.files(), operatorEmployeeNo);
         return submitTask(taskId, List.of(), operatorEmployeeNo,
@@ -203,6 +213,7 @@ public class TaskApplicationService {
         taskMapper.deleteTaskOpinions(taskId);
         taskMapper.deleteTaskReviewSubmissions(taskId);
         taskMapper.deleteTaskCheckItems(taskId);
+        taskMapper.deleteTaskBranches(taskId);
         taskMapper.deleteTaskFileRecords(taskId);
         taskMapper.deleteTaskFlowRecords(taskId);
         taskMapper.deleteTaskArchive(taskId);
@@ -215,10 +226,12 @@ public class TaskApplicationService {
         requireDesignerPermission(command.designerEmployeeNo(), operatorEmployeeNo, "创建");
         validateReviewerAssignments(command);
         validateSchematicLeader(command);
+        validateCopyRecipients(command.reviewOptions());
         ReviewTask task = ReviewTask.draft(null, command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
                 command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
-                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription());
+                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
         ReviewTaskRecord record = toTaskRecord(task);
+        record.setOptionalWorkflowVersion(2);
         if (taskMapper.insert(record) != 1 || record.getId() == null) {
             throw new BusinessException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "保存评审任务失败");
         }
@@ -238,10 +251,12 @@ public class TaskApplicationService {
         }
         validateReviewerAssignments(command);
         validateSchematicLeader(command);
+        validateCopyRecipients(command.reviewOptions());
         ReviewTask updated = ReviewTask.draft(taskId, command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
                 command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
-                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription());
-        if (current == TaskStatus.PENDING_INITIATION && updated.reviewType() != ReviewType.valueOf(existing.getReviewType())) {
+                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
+        if (current == TaskStatus.PENDING_INITIATION && (updated.reviewType() != ReviewType.valueOf(existing.getReviewType())
+                || updated.workflowReviewType() != existing.workflowReviewType())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "待发起任务不能变更评审类型");
         }
         updated.moveTo(current);
@@ -379,7 +394,7 @@ public class TaskApplicationService {
         record.setComment("提交评审任务");
         record.setFromStatus(fromStatus.name());
         record.setToStatus(task.status().name());
-        record.setNextOperatorEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewType() == ReviewType.PCB
+        record.setNextOperatorEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.workflowReviewType() == ReviewType.PCB
                 ? reviewerEmployeeNosToActivateAtSubmission(task) : List.of(task.expertLeaderEmployeeNo())));
         flowMapper.insert(record);
     }
@@ -419,7 +434,7 @@ public class TaskApplicationService {
 
     private TaskStatus legacyTargetStatus(ReviewTaskRecord task, TaskFlowRecord record) {
         return switch (record.getAction()) {
-            case "CREATE" -> ReviewType.PCB.name().equals(task.getReviewType())
+            case "CREATE" -> task.workflowReviewType() == ReviewType.PCB
                     ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
             case "START_PCB_PROCESS_REVIEW", "START_PCB_STRUCTURE_REVIEW", "START_PCB_PROCESS_STRUCTURE_REVIEW" -> TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
             case "START_PCB_MATUAL_ASSIGNMENT" -> TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
@@ -450,13 +465,14 @@ public class TaskApplicationService {
      * 硬件专家由硬件部开发经理在互检结束后分配。
      */
     private void validateReviewerAssignments(CreateTaskCommand command) {
-        Set<ReviewRole> allowedRoles = command.reviewType() == ReviewType.PCB
+        if (command.workflowReviewType() == null) return; // ECN 草稿可暂未选择具体流程，提交时必填。
+        Set<ReviewRole> allowedRoles = command.workflowReviewType() == ReviewType.PCB
                 ? EnumSet.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.PCB_EXPERT,
                 ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT)
                 : EnumSet.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT);
         List<ReviewRole> roles = command.reviewRoles() == null ? List.of() : command.reviewRoles();
         if (roles.isEmpty() || roles.stream().anyMatch(role -> !allowedRoles.contains(role))) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, command.reviewType() == ReviewType.PCB
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, command.workflowReviewType() == ReviewType.PCB
                     ? "PCB 任务仅可选择硬件、EMC、PCB、工艺、结构评审角色"
                     : "原理图任务仅可选择硬件、EMC 评审角色");
         }
@@ -467,7 +483,7 @@ public class TaskApplicationService {
         Map<ReviewRole, List<String>> reviewersByRole = assignments.stream().collect(Collectors.toMap(
                 TaskReviewerAssignment::reviewRole, TaskReviewerAssignment::reviewerEmployeeNos,
                 (left, right) -> { throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一评审角色只能选择一组专家"); }));
-        Set<ReviewRole> rolesAssignedByHardwareManager = command.reviewType() == ReviewType.SCHEMATIC
+        Set<ReviewRole> rolesAssignedByHardwareManager = command.workflowReviewType() == ReviewType.SCHEMATIC
                 ? EnumSet.of(ReviewRole.HARDWARE_EXPERT) : Set.of();
         if (reviewersByRole.keySet().stream().anyMatch(rolesAssignedByHardwareManager::contains)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "原理图任务的硬件评审人员由硬件部开发经理在互检结束后分配");
@@ -478,6 +494,10 @@ public class TaskApplicationService {
         if (!reviewersByRole.keySet().equals(rolesRequiringCreationAssignment)
                 || reviewersByRole.values().stream().anyMatch(List::isEmpty)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每个已勾选的评审角色都必须选择至少一名专家");
+        }
+        if (reviewersByRole.containsKey(ReviewRole.STRUCTURE_EXPERT)
+                && reviewersByRole.get(ReviewRole.STRUCTURE_EXPERT).size() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构评审只允许选择一名结构工程师");
         }
         for (ReviewRole role : rolesRequiringCreationAssignment) {
             Set<String> whitelistEmployeeNos = reviewerWhitelistApplicationService.listAssignableUsers(
@@ -492,7 +512,7 @@ public class TaskApplicationService {
 
     /** 原理图互检单待分配任务只归属于任务指定的原理图组长。 */
     private void validateSchematicLeader(CreateTaskCommand command) {
-        if (command.reviewType() != ReviewType.SCHEMATIC) {
+        if (command.workflowReviewType() != ReviewType.SCHEMATIC) {
             return;
         }
         if (!reviewerWhitelistApplicationService.hasSystemRole(command.expertLeaderEmployeeNo(), SystemRole.SCHEMATIC_LEADER)) {
@@ -500,13 +520,34 @@ public class TaskApplicationService {
         }
     }
 
+    private void validateCopyRecipients(TaskReviewOptions options) {
+        java.util.stream.Stream.concat(options.processCcEmployeeNos().stream(), options.structureCcEmployeeNos().stream()).distinct()
+                .forEach(employeeNo -> {
+                    var person = reviewerWhitelistApplicationService.findByEmployeeNo(employeeNo);
+                    if (person.email() == null || person.email().isBlank()) {
+                        throw new BusinessException(ErrorCode.VALIDATION_ERROR, "所选抄送人未配置邮箱：" + person.displayName());
+                    }
+                });
+    }
+
     public record CreateTaskCommand(ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo, String designerName,
                                     String designName, String pcbType, LocalDate expectedCompletedDate, String expertLeaderEmployeeNo,
                                     String expertLeaderName, List<ReviewRole> reviewRoles,
-                                    List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
+                                    List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription, TaskReviewOptions reviewOptions) {
         public CreateTaskCommand {
+            reviewOptions = reviewOptions == null ? TaskReviewOptions.EMPTY : reviewOptions;
+            if (reviewType != ReviewType.ECN) {
+                reviewOptions = new TaskReviewOptions(null, null, reviewOptions.processCcEmployeeNos(), reviewOptions.structureCcEmployeeNos());
+            }
             reviewRoles = reviewRoles == null ? List.of() : List.copyOf(reviewRoles);
             reviewerAssignments = reviewerAssignments == null ? List.of() : List.copyOf(reviewerAssignments);
+        }
+        public ReviewType workflowReviewType() { return reviewType.workflowType(reviewOptions.ecnReviewType()); }
+        public CreateTaskCommand(ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo, String designerName,
+                                 String designName, String pcbType, LocalDate expectedCompletedDate, String expertLeaderEmployeeNo,
+                                 String expertLeaderName, List<ReviewRole> reviewRoles, List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
+            this(reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType, expectedCompletedDate,
+                    expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, TaskReviewOptions.EMPTY);
         }
         public CreateTaskCommand(ReviewType reviewType, String taskName, String projectName, String designerEmployeeNo, String designerName,
                                  String designName, String pcbType, LocalDate expectedCompletedDate, String expertLeaderEmployeeNo,
@@ -528,7 +569,12 @@ public class TaskApplicationService {
     }
 
     public record UpdateTaskCommand(String projectNo, String projectName, List<String> files,
-                                    List<ReviewRole> reviewRoles, List<TaskReviewerAssignment> reviewerAssignments, String expertLeaderEmployeeNo) {
+                                    List<ReviewRole> reviewRoles, List<TaskReviewerAssignment> reviewerAssignments, String expertLeaderEmployeeNo,
+                                    ReviewType ecnReviewType, String changeReason, List<String> processCcEmployeeNos, List<String> structureCcEmployeeNos) {
+        public UpdateTaskCommand(String projectNo, String projectName, List<String> files,
+                                 List<ReviewRole> reviewRoles, List<TaskReviewerAssignment> reviewerAssignments, String expertLeaderEmployeeNo) {
+            this(projectNo, projectName, files, reviewRoles, reviewerAssignments, expertLeaderEmployeeNo, null, null, null, null);
+        }
         public UpdateTaskCommand(String projectNo, String projectName, List<String> files) {
             this(projectNo, projectName, files, null, null, null);
         }
@@ -539,7 +585,8 @@ public class TaskApplicationService {
 
     public record TaskView(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo, String designerName,
                            String designName, String pcbType, LocalDate expectedCompletedDate, String expertLeaderEmployeeNo, String expertLeaderName,
-                           List<ReviewRole> reviewRoles, List<ReviewerAssignmentView> reviewerAssignments, String reviewDescription, String status,
+                           List<ReviewRole> reviewRoles, List<ReviewerAssignmentView> reviewerAssignments,
+                           @Schema(description = "评审描述，HTML 富文本字符串，原样返回保存的内容；未填写时可为空") String reviewDescription, String status,
                            @Schema(description = "互检单实际分配人员，包含工号和姓名；任务完成后仍保留用于追溯") List<ReviewerView> mutualCheckReviewers,
                            List<TaskFlowRecordView> flowRecords,
                            @Schema(description = "任务创建日期，格式 yyyy-MM-dd", example = "2026-10-19")
@@ -548,7 +595,11 @@ public class TaskApplicationService {
                            @JsonInclude(JsonInclude.Include.NON_NULL) @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") java.time.LocalDateTime createdTime,
                            @Schema(description = "任务关联文件，仅任务详情返回；包含文件名称、文件类型、文件 UUID 和上传时间") List<TaskFileView> files,
                            @Schema(description = "列表中的设计者操作：WITHDRAW 可撤回，TERMINATE 可终止，NONE 无操作")
-                           @JsonInclude(JsonInclude.Include.NON_NULL) DesignerAction designerAction) {
+                           @JsonInclude(JsonInclude.Include.NON_NULL) DesignerAction designerAction,
+                           @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC；普通任务为空") ReviewType ecnReviewType,
+                           @Schema(description = "ECN 单选变更原因") String changeReason,
+                           @Schema(description = "任务指定的工艺邮件抄送人工号，用于编辑回显") List<String> processCcEmployeeNos,
+                           @Schema(description = "任务指定的结构邮件抄送人工号，用于编辑回显") List<String> structureCcEmployeeNos) {
         static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords) {
             return from(task, designerName, expertLeaderName, flowRecords, (LocalDate) null);
         }
@@ -592,7 +643,8 @@ public class TaskApplicationService {
                     task.reviewRoles(), task.reviewerAssignments().stream()
                     .map(assignment -> ReviewerAssignmentView.from(assignment, reviewerProfiles)).toList(),
                     task.reviewDescription(), task.status().name(), List.copyOf(mutualCheckReviewers), List.copyOf(flowRecords), createdDate, createdTime,
-                    List.copyOf(files), designerAction);
+                    List.copyOf(files), designerAction, task.reviewOptions().ecnReviewType(), task.reviewOptions().changeReason(),
+                    task.reviewOptions().processCcEmployeeNos(), task.reviewOptions().structureCcEmployeeNos());
         }
     }
 
@@ -600,7 +652,7 @@ public class TaskApplicationService {
         WITHDRAW, TERMINATE, NONE;
 
         static DesignerAction forTask(ReviewTask task, boolean hasReviewOpinions) {
-            return forStatus(task.reviewType(), task.status(), hasReviewOpinions);
+            return forStatus(task.workflowReviewType(), task.status(), hasReviewOpinions);
         }
 
         static DesignerAction forStatus(ReviewType reviewType, TaskStatus status, boolean hasReviewOpinions) {
@@ -747,6 +799,10 @@ public class TaskApplicationService {
         ReviewTaskRecord record = new ReviewTaskRecord();
         record.setId(task.id());
         record.setReviewType(task.reviewType().name());
+        record.setEcnReviewType(task.reviewOptions().ecnReviewType() == null ? null : task.reviewOptions().ecnReviewType().name());
+        record.setChangeReason(task.reviewOptions().changeReason());
+        record.setProcessCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().processCcEmployeeNos()));
+        record.setStructureCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().structureCcEmployeeNos()));
         record.setTaskName(task.taskName());
         record.setProjectNo(task.projectNo());
         record.setProjectName(task.projectName());
@@ -780,7 +836,7 @@ public class TaskApplicationService {
                 record.getDesignName(), record.getPcbType(), record.getExpectedCompletedDate() == null ? LocalDate.now() : record.getExpectedCompletedDate(),
                 record.getExpertLeaderEmployeeNo() == null ? record.getDesignerEmployeeNo() : record.getExpertLeaderEmployeeNo(),
                 record.getExpertLeaderName() == null || record.getExpertLeaderName().isBlank() ? record.getExpertLeaderEmployeeNo() : record.getExpertLeaderName(),
-                roles, reviewerAssignments, record.getReviewDescription(), TaskStatus.valueOf(record.getStatus()), fileIds);
+                roles, reviewerAssignments, record.getReviewDescription(), TaskStatus.valueOf(record.getStatus()), fileIds, record.reviewOptions());
     }
 
     private List<Long> parseInitialFileIds(String persistedFileIds) {
@@ -799,7 +855,7 @@ public class TaskApplicationService {
     }
 
     private List<String> reviewerEmployeeNosToActivateAtSubmission(ReviewTask task) {
-        if (task.reviewType() != ReviewType.PCB) {
+        if (task.workflowReviewType() != ReviewType.PCB) {
             return List.of();
         }
         List<String> employeeNos = task.reviewerAssignments().stream()
@@ -824,6 +880,10 @@ public class TaskApplicationService {
     /** 将允许编辑的表单字段复制到已有草稿记录，当前待办人员始终清空。 */
     private void copyDraftTaskDetails(ReviewTask task, ReviewTaskRecord target) {
         target.setReviewType(task.reviewType().name());
+        target.setEcnReviewType(task.reviewOptions().ecnReviewType() == null ? null : task.reviewOptions().ecnReviewType().name());
+        target.setChangeReason(task.reviewOptions().changeReason());
+        target.setProcessCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().processCcEmployeeNos()));
+        target.setStructureCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().structureCcEmployeeNos()));
         target.setTaskName(task.taskName());
         target.setProjectNo(task.projectNo());
         target.setProjectName(task.projectName());

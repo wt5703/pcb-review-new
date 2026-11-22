@@ -33,11 +33,20 @@ final class WorkflowTransitionRequestMapper {
             return withoutReviewerAssignments(request);
         }
         return switch (request.getActions().get(0)) {
+            case SUBMIT_STRUCTURE_SELF_CHECK, ASSIGN_STRUCTURE_MUTUAL_REVIEWER -> withStructureReviewer(request);
             case START_SCHEMATIC_EXPERT_REVIEW -> withSchematicExperts(request);
             case START_PCB_MATUAL_REVIEW -> withMutualCheckReviewers(request, ReviewerWhitelistRole.PCB_MUTUAL_CHECK);
             case START_SCHEMATIC_MATUAL_REVIEW -> withMutualCheckReviewers(request, ReviewerWhitelistRole.SCHEMATIC_MUTUAL_CHECK);
             default -> withoutReviewerAssignments(request);
         };
+    }
+
+    private TransitionBatchCommand withStructureReviewer(TransitionRequest request) {
+        if (!request.getReviewerAssignments().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构分支使用 reviewerEmployeeNos 单选人员");
+        }
+        // 保留原列表，单人约束、白名单和自检/互检人员不可相同的规则由分支服务统一校验。
+        return new TransitionBatchCommand(request.getActions(), request.getComment(), request.getReviewerEmployeeNos());
     }
 
     private TransitionBatchCommand withSchematicExperts(TransitionRequest request) {

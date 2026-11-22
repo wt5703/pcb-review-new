@@ -1,1 +1,2 @@
+DROP TABLE IF EXISTS pcb_review_branch;
 DROP ALL OBJECTS;

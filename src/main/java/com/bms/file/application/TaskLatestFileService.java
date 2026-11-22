@@ -40,7 +40,7 @@ public class TaskLatestFileService {
             grouped.put(category, latestByCategory.get(category).stream().map(file -> {
                 var profile = profiles.get(file.uploadedByEmployeeNo());
                 return new TaskFileView(file.id(), file.fileId(), file.fileName(), file.category(), file.uploadedAt(),
-                        file.uploadedByEmployeeNo(), profile == null ? file.uploadedByEmployeeNo() : profile.displayName(), file.uploadedStage());
+                        file.uploadedByEmployeeNo(), profile == null ? file.uploadedByEmployeeNo() : profile.displayName(), file.uploadedStage(), file.branchRound(), file.branchStep());
             }).toList());
         }
         return grouped;
@@ -51,9 +51,11 @@ public class TaskLatestFileService {
             @Schema(description = "任务文件记录主键，下载接口使用此 ID") Long id,
             @Schema(description = "资源服务文件 UUID") String fileId,
             @Schema(description = "文件名称，包含扩展名") String fileName,
-            @Schema(description = "文件类型：PCB_REVIEW PCB评审、PCB_PROCESS_REVIEW 工艺评审、PCB_STRUCTURE_REVIEW 结构评审、SCHEMATIC_REVIEW 原理图评审") FileCategory fileCategory,
+            @Schema(description = "文件类型：PCB_REVIEW PCB评审、PCB_PROCESS_REVIEW 工艺评审、PCB_STRUCTURE_REVIEW 结构工程师文件、PCB_STRUCTURE_DESIGNER_REVIEW PCB设计者结构文件、SCHEMATIC_REVIEW 原理图评审") FileCategory fileCategory,
             @Schema(description = "文件上传时间", example = "2026-11-16 10:30:00") @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime uploadedAt,
             @Schema(description = "上传者工号") String uploadedByEmployeeNo,
             @Schema(description = "上传者姓名，用户中心无资料时回退为工号") String uploadedByName,
-            @Schema(description = "上传时所在任务阶段编码") String uploadedStage) { }
+            @Schema(description = "上传时所在任务阶段编码") String uploadedStage,
+            @Schema(description="结构分支评审轮次，非分支或旧文件为0") int branchRound,
+            @Schema(description="上传时结构步骤：SELF_CHECK 初始文件，PENDING_DESIGNER_FILE PCB设计者终版，PENDING_ENGINEER_FILE 结构工程师终版；其他文件为空") String branchStep) { }
 }

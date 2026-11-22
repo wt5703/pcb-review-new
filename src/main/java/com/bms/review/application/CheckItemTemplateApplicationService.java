@@ -4,7 +4,7 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
 import com.bms.review.infrastructure.CheckItemTemplateRecord;
-import com.bms.task.domain.ReviewType;
+import com.bms.review.domain.CheckTemplateType;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -45,8 +45,21 @@ public class CheckItemTemplateApplicationService {
         this.templateMapper = templateMapper;
     }
 
+    public TemplateExistenceView checkExistence(com.bms.task.domain.ReviewType type) { return checkExistence(CheckTemplateType.valueOf(type.name())); }
+    public TemplateListView get(com.bms.task.domain.ReviewType type) { return get(CheckTemplateType.valueOf(type.name())); }
+    public ImportResult importWorkbook(byte[] bytes, com.bms.task.domain.ReviewType type) { return importWorkbook(bytes, CheckTemplateType.valueOf(type.name()), false); }
+    @Transactional
+    public ImportResult importWorkbook(byte[] bytes, com.bms.task.domain.ReviewType type, boolean confirmed) { return importWorkbook(bytes, CheckTemplateType.valueOf(type.name()), confirmed); }
+
+    private void requireConcreteTemplateType(CheckTemplateType reviewType) {
+        if (reviewType == CheckTemplateType.ECN) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "ECN 共用 PCB 或原理图模板，请选择具体流程类型");
+        }
+    }
+
     /** 导入前供页面判断是否需要提示用户确认替换当前模板。 */
-    public TemplateExistenceView checkExistence(ReviewType reviewType) {
+    public TemplateExistenceView checkExistence(CheckTemplateType reviewType) {
+        requireConcreteTemplateType(reviewType);
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "查询互检单模板时必须选择任务类型");
         }
@@ -57,7 +70,7 @@ public class CheckItemTemplateApplicationService {
     }
 
     /** 兼容应用层已有调用：未显式确认时绝不替换已有模板。 */
-    public ImportResult importWorkbook(byte[] workbookBytes, ReviewType reviewType) {
+    public ImportResult importWorkbook(byte[] workbookBytes, CheckTemplateType reviewType) {
         return importWorkbook(workbookBytes, reviewType, false);
     }
 
@@ -67,7 +80,8 @@ public class CheckItemTemplateApplicationService {
      * PCB 检查项同时会保留 .xlsx 单元格内嵌的示例图片。
      */
     @Transactional
-    public ImportResult importWorkbook(byte[] workbookBytes, ReviewType reviewType, boolean confirmed) {
+    public ImportResult importWorkbook(byte[] workbookBytes, CheckTemplateType reviewType, boolean confirmed) {
+        requireConcreteTemplateType(reviewType);
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "导入互检单模板时必须选择任务类型");
         }
@@ -75,7 +89,7 @@ public class CheckItemTemplateApplicationService {
         // 先由存在性接口提示前端；这里仍保留校验，避免并发或绕过页面确认时误覆盖模板。
         if (!existingTemplates.isEmpty() && !confirmed) {
             throw new BusinessException(ErrorCode.DUPLICATE_REQUEST,
-                    (reviewType == ReviewType.PCB ? "PCB" : "原理图") + "互检单模板已存在，请确认后重新导入");
+                    reviewType.displayName() + "互检单模板已存在，请确认后重新导入");
         }
         List<ImportSheet> sheets = readSheets(workbookBytes, reviewType);
         int replacedCount = existingTemplates.isEmpty() ? 0 : templateMapper.disableEnabledByReviewType(reviewType.name());
@@ -101,7 +115,8 @@ public class CheckItemTemplateApplicationService {
     /**
      * 每种评审类型仅维护一套互检单模板；层级关系只由 parentId 表达。
      */
-    public TemplateListView get(ReviewType reviewType) {
+    public TemplateListView get(CheckTemplateType reviewType) {
+        requireConcreteTemplateType(reviewType);
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "查询互检单模板时必须选择任务类型");
         }
@@ -127,6 +142,7 @@ public class CheckItemTemplateApplicationService {
 
     @Transactional
     public TemplateCategoryView create(CreateCategoryCommand command) {
+        requireConcreteTemplateType(command.reviewType());
         requireName(command.categoryName(), "检查项大类名称");
         List<CreateItemCommand> requestedItems = command.items() == null ? List.of() : command.items();
         requireDistinctChildItemNames(requestedItems.stream().map(CreateItemCommand::itemName).toList());
@@ -171,7 +187,7 @@ public class CheckItemTemplateApplicationService {
                 .filter(record -> Objects.equals(record.getParentId(), categoryId))
                 .map(CheckItemTemplateRecord::getSortNo).filter(Objects::nonNull)
                 .max(Integer::compareTo).map(value -> value + 1).orElse(1);
-        CheckItemTemplateRecord item = newTemplate(ReviewType.valueOf(category.getReviewType()), categoryId, itemName, sortNo, true);
+        CheckItemTemplateRecord item = newTemplate(CheckTemplateType.valueOf(category.getReviewType()), categoryId, itemName, sortNo, true);
         templateMapper.insert(item);
         return TemplateView.from(item);
     }
@@ -205,7 +221,7 @@ public class CheckItemTemplateApplicationService {
             requireName(item.itemName(), "检查项名称");
             CheckItemTemplateRecord child;
             if (item.itemId() == null) {
-                child = newTemplate(ReviewType.valueOf(target.getReviewType()), target.getId(), item.itemName(), index + 1, true);
+                child = newTemplate(CheckTemplateType.valueOf(target.getReviewType()), target.getId(), item.itemName(), index + 1, true);
                 templateMapper.insert(child);
             } else {
                 child = templateMapper.findById(item.itemId());
@@ -319,7 +335,7 @@ public class CheckItemTemplateApplicationService {
         return parent != null && parent.getParentId() == null;
     }
 
-    private List<ImportSheet> readSheets(byte[] workbookBytes, ReviewType reviewType) {
+    private List<ImportSheet> readSheets(byte[] workbookBytes, CheckTemplateType reviewType) {
         if (workbookBytes == null || workbookBytes.length == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "导入文件不能为空");
         }
@@ -344,7 +360,7 @@ public class CheckItemTemplateApplicationService {
         }
     }
 
-    private List<ImportCategory> readCategories(Sheet sheet, ReviewType reviewType) {
+    private List<ImportCategory> readCategories(Sheet sheet, CheckTemplateType reviewType) {
         DataFormatter formatter = new DataFormatter();
         if (java.util.stream.StreamSupport.stream(sheet.spliterator(), false).allMatch(row -> isBlankRow(row, formatter))) {
             return List.of();
@@ -393,9 +409,9 @@ public class CheckItemTemplateApplicationService {
         return categories.values().stream().map(ImportCategoryBuilder::toValue).toList();
     }
 
-    private ImportColumns readHeaders(Sheet sheet, ReviewType reviewType) {
-        String categoryHeader = reviewType == ReviewType.PCB ? "类别" : "检查项类别";
-        String itemHeader = reviewType == ReviewType.PCB ? "检查项" : "检查内容";
+    private ImportColumns readHeaders(Sheet sheet, CheckTemplateType reviewType) {
+        String categoryHeader = reviewType != CheckTemplateType.SCHEMATIC ? "类别" : "检查项类别";
+        String itemHeader = reviewType != CheckTemplateType.SCHEMATIC ? "检查项" : "检查内容";
         DataFormatter formatter = new DataFormatter();
         for (int rowIndex = sheet.getFirstRowNum(); rowIndex <= Math.min(sheet.getLastRowNum(), sheet.getFirstRowNum() + 30); rowIndex++) {
             Row header = sheet.getRow(rowIndex);
@@ -405,15 +421,15 @@ public class CheckItemTemplateApplicationService {
                 headers.put(formatter.formatCellValue(header.getCell(cellIndex)).trim(), cellIndex);
             }
             if (headers.containsKey(categoryHeader) && headers.containsKey(itemHeader)) {
-                return new ImportColumns(rowIndex, headers.get(categoryHeader), headers.get(itemHeader), reviewType == ReviewType.PCB);
+                return new ImportColumns(rowIndex, headers.get(categoryHeader), headers.get(itemHeader), reviewType != CheckTemplateType.SCHEMATIC);
             }
             // 兼容历史上按 PCB 列名维护、但选择了原理图类型的通用模板；新原理图模板优先使用专属列名。
-            if (reviewType == ReviewType.SCHEMATIC && headers.containsKey("类别") && headers.containsKey("检查项")) {
+            if (reviewType == CheckTemplateType.SCHEMATIC && headers.containsKey("类别") && headers.containsKey("检查项")) {
                 return new ImportColumns(rowIndex, headers.get("类别"), headers.get("检查项"), true);
             }
         }
-        throw new BusinessException(ErrorCode.VALIDATION_ERROR, reviewType == ReviewType.PCB
-                ? "未找到 PCB 模板表头；需要“类别、检查项”列"
+        throw new BusinessException(ErrorCode.VALIDATION_ERROR, reviewType != CheckTemplateType.SCHEMATIC
+                ? "未找到" + reviewType.displayName() + "模板表头；需要“类别、检查项”列"
                 : "未找到原理图模板表头；需要“检查项类别、检查内容”列");
     }
 
@@ -489,17 +505,17 @@ public class CheckItemTemplateApplicationService {
         return itemName != null && itemName.replaceAll("[\\s.。…]+", "").isBlank();
     }
 
-    private int nextCategorySort(ReviewType reviewType, long parentId) {
+    private int nextCategorySort(CheckTemplateType reviewType, long parentId) {
         List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.name());
         return (records == null ? List.<CheckItemTemplateRecord>of() : records).stream().filter(record -> Objects.equals(record.getParentId(), parentId))
                 .map(CheckItemTemplateRecord::getSortNo).filter(Objects::nonNull).max(Integer::compareTo).map(value -> value + 1).orElse(1);
     }
 
-    private CheckItemTemplateRecord newTemplate(ReviewType reviewType, Long parentId, String itemName, int sortNo, boolean enabled) {
+    private CheckItemTemplateRecord newTemplate(CheckTemplateType reviewType, Long parentId, String itemName, int sortNo, boolean enabled) {
         return newTemplate(reviewType, parentId, itemName, null, sortNo, enabled);
     }
 
-    private CheckItemTemplateRecord newTemplate(ReviewType reviewType, Long parentId, String itemName,
+    private CheckItemTemplateRecord newTemplate(CheckTemplateType reviewType, Long parentId, String itemName,
                                                 String itemRichText, int sortNo, boolean enabled) {
         CheckItemTemplateRecord record = new CheckItemTemplateRecord();
         record.setId(templateMapper.nextId());
@@ -517,7 +533,11 @@ public class CheckItemTemplateApplicationService {
         if (value == null || value.isBlank()) throw new BusinessException(ErrorCode.VALIDATION_ERROR, fieldName + "不能为空");
     }
 
-    public record CreateCategoryCommand(ReviewType reviewType, Long topLevelCheckItemId, String categoryName, List<CreateItemCommand> items) { }
+    public record CreateCategoryCommand(CheckTemplateType reviewType, Long topLevelCheckItemId, String categoryName, List<CreateItemCommand> items) {
+        public CreateCategoryCommand(com.bms.task.domain.ReviewType type, Long root, String name, List<CreateItemCommand> items) {
+            this(type == null ? null : CheckTemplateType.valueOf(type.name()), root, name, items);
+        }
+    }
     public record CreateItemCommand(String itemName) { }
     public record UpdateTemplateCommand(long itemId, String itemName, List<UpdateItemCommand> items,
                                         List<Long> deletedItemIds) { }
@@ -525,18 +545,18 @@ public class CheckItemTemplateApplicationService {
     public enum DeleteTargetCategory { CATEGORY, ITEM }
     public record ImportResult(int totalRows, int createdCount, int replacedCount) { }
 
-    public record TemplateView(Long id, ReviewType reviewType, Long parentId, String itemName, String itemRichText, int sortNo) {
+    public record TemplateView(Long id, CheckTemplateType reviewType, Long parentId, String itemName, String itemRichText, int sortNo) {
         static TemplateView from(CheckItemTemplateRecord record) {
-            return new TemplateView(record.getId(), ReviewType.valueOf(record.getReviewType()), record.getParentId(), record.getItemName(), record.getItemRichText(), record.getSortNo());
+            return new TemplateView(record.getId(), CheckTemplateType.valueOf(record.getReviewType()), record.getParentId(), record.getItemName(), record.getItemRichText(), record.getSortNo());
         }
     }
     public record TemplateCategoryView(TemplateView category, List<TemplateView> items) { }
     /** 统一修改接口的返回模型；小类修改时 items 为空，大类修改时返回本次处理的子项。 */
     public record TemplateUpdateView(TemplateView item, List<TemplateView> items) { }
     /** 某一种评审类型的唯一互检单模板。 */
-    public record TemplateListView(ReviewType reviewType, List<TemplateListCategoryView> categories) { }
+    public record TemplateListView(CheckTemplateType reviewType, List<TemplateListCategoryView> categories) { }
     /** 当前类型的启用模板是否存在，以及该模板包含的大类和子项数量。 */
-    public record TemplateExistenceView(ReviewType reviewType, boolean exists, int categoryCount, int itemCount) { }
+    public record TemplateExistenceView(CheckTemplateType reviewType, boolean exists, int categoryCount, int itemCount) { }
     public record TemplateListCategoryView(TemplateListItemView category, List<TemplateListItemView> items) { }
     public record TemplateListItemView(Long id, String itemName, String itemRichText, int sortNo,
                                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)

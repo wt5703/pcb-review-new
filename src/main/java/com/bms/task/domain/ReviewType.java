@@ -3,11 +3,18 @@ package com.bms.task.domain;
 /**
  * @author 王涛
  * @date 2026-09-11
- * @description 区分 PCB 与原理图两类评审任务，为提交字段校验、人员分配方式及后续流程编排提供明确的业务分支依据。
+ * @description 区分 PCB、原理图及 ECN 变更任务；ECN 根据用户选择复用 PCB 或原理图流程。
  */
 
 
 public enum ReviewType {
     PCB,
-    SCHEMATIC
+    SCHEMATIC,
+    ECN;
+
+    /** ECN 的任务类型保持独立，业务流程使用其选定的 PCB 或原理图类型；未完成选择的草稿返回 null。 */
+    public ReviewType workflowType(ReviewType ecnReviewType) {
+        if (ecnReviewType == ECN) throw new IllegalArgumentException("ECN 的具体流程只能选择 PCB 或 SCHEMATIC");
+        return this == ECN ? ecnReviewType : this;
+    }
 }

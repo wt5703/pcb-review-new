@@ -2,9 +2,14 @@
 -- 每张表的索引均内嵌在对应 CREATE TABLE 语句中，避免将建表和索引拆成独立 SQL 块。
 
 CREATE TABLE review_task (
+    optional_workflow_version INT NOT NULL DEFAULT 1 COMMENT '1历史流程，2独立工艺结构分支',
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     review_type VARCHAR(32) NOT NULL,
+    ecn_review_type VARCHAR(32) COMMENT 'ECN 变更实际复用的评审流程：PCB 或 SCHEMATIC；普通任务为空',
+    change_reason TEXT COMMENT 'ECN 单选变更原因，提交 ECN 任务时必填；选项尚未固定',
+    process_cc_employee_nos TEXT COMMENT '任务指定的工艺邮件抄送人工号，逗号分隔',
+    structure_cc_employee_nos TEXT COMMENT '任务指定的结构邮件抄送人工号，逗号分隔',
     task_name VARCHAR(200) NOT NULL,
     project_no VARCHAR(100) NOT NULL DEFAULT '',
     project_name VARCHAR(200) NOT NULL,
@@ -21,7 +26,7 @@ CREATE TABLE review_task (
     reviewer_assignments VARCHAR(4000) NOT NULL DEFAULT '',
     assigned_reviewer_employee_nos VARCHAR(2000) NOT NULL DEFAULT '',
     mutual_check_reviewer_employee_nos VARCHAR(2000) NOT NULL DEFAULT '',
-    review_description VARCHAR(2000),
+    review_description MEDIUMTEXT COMMENT '评审描述，可为空；保存 HTML 富文本字符串',
     version BIGINT NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -62,6 +67,8 @@ CREATE TABLE review_submission (
 ) COMMENT='评审完成记录；重新开启阶段时逻辑删除旧记录，重新完成时新增';
 
 CREATE TABLE review_file (
+    branch_round INT NOT NULL DEFAULT 0 COMMENT '结构分支轮次，非分支文件为0',
+    branch_step VARCHAR(40) COMMENT 'SELF_CHECK初始结构文件，PENDING_DESIGNER_FILE设计者终版，PENDING_ENGINEER_FILE工程师终版',
     id BIGINT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     file_id VARCHAR(64) NOT NULL UNIQUE,
@@ -122,6 +129,9 @@ CREATE TABLE check_item_template (
 ) COMMENT='检查项模板表';
 
 CREATE TABLE task_check_item (
+    check_scene VARCHAR(32) NOT NULL DEFAULT 'MAIN',
+    checker_employee_no VARCHAR(64) NOT NULL DEFAULT '',
+    branch_round INT NOT NULL DEFAULT 0,
     id BIGINT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     task_id BIGINT NOT NULL,
@@ -135,7 +145,7 @@ CREATE TABLE task_check_item (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     active_item_id BIGINT GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN item_id ELSE NULL END),
-    UNIQUE KEY uk_task_check_item (task_id, active_item_id),
+    UNIQUE KEY uk_task_check_item (task_id, check_scene, checker_employee_no, branch_round, active_item_id),
     INDEX idx_task_check_item_task (task_id, sort_no),
     INDEX idx_task_check_item_parent (task_id, parent_id, sort_no)
 ) COMMENT='任务检查项实例表';
@@ -229,3 +239,18 @@ CREATE TABLE reviewer_whitelist_role (
     UNIQUE KEY uk_whitelist_role_employee (employee_no, review_role),
     INDEX idx_whitelist_role_role_employee (review_role, employee_no)
 ) COMMENT='白名单人员评审角色表';
+
+CREATE TABLE pcb_review_branch (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0未删除，1已删除',
+    task_id BIGINT NOT NULL,
+    branch_type VARCHAR(16) NOT NULL COMMENT 'PROCESS 工艺，STRUCTURE 结构',
+    round_no INT NOT NULL DEFAULT 1 COMMENT '退回后重新评审的轮次',
+    branch_status VARCHAR(40) NOT NULL,
+    engineer_employee_no VARCHAR(64),
+    leader_employee_no VARCHAR(64),
+    reviewer_employee_no VARCHAR(64),
+    initial_files_uploaded BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_pcb_review_branch(task_id, branch_type)
+) COMMENT='PCB工艺结构分支当前进度';

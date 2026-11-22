@@ -11,6 +11,7 @@ import com.bms.review.infrastructure.ReviewerWhitelistMapper;
 import com.bms.review.infrastructure.ReviewerWhitelistRecord;
 import com.bms.task.domain.ReviewTask;
 import com.bms.task.domain.ReviewType;
+import com.bms.task.domain.TaskReviewOptions;
 import com.bms.task.domain.TaskReviewerAssignment;
 import com.bms.task.domain.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskRecord;
@@ -57,14 +58,14 @@ public class ReviewMailNotificationApplicationService {
     /** 任务提交后通知 PCB 首阶段实际分配的 PCB/EMC 专家；原理图任务通知其硬件部开发经理。 */
     public void enqueueTaskCreated(ReviewTask task) {
         List<TaskReviewerAssignment> assignments = assignments(task.reviewerAssignments(), task.expertLeaderEmployeeNo(), task.reviewRoles());
-        if (task.reviewType() == ReviewType.PCB) {
+        if (task.workflowReviewType() == ReviewType.PCB) {
             List<TaskReviewerAssignment> receivers = filter(assignments,
                     assignment -> isPcbInitialReviewRole(assignment.reviewRole()));
-            enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.PCB_TASK_CREATED, task.taskName(), receivers,
+            enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.PCB_TASK_CREATED, task.taskName(), task.reviewOptions(), receivers,
                     initialAttachments(task.initialFileIds(), FileCategory.PCB_REVIEW), Map.of("projectName", task.projectName()));
             return;
         }
-        enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.taskName(), assignments,
+        enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.taskName(), task.reviewOptions(), assignments,
                 initialAttachments(task.initialFileIds(), FileCategory.SCHEMATIC_REVIEW), Map.of("projectName", task.projectName()));
     }
 
@@ -83,16 +84,16 @@ public class ReviewMailNotificationApplicationService {
         Map<String, String> variables = Map.of("projectName", task.getProjectName(), "resubmissionNotice", resubmitted
                 ? "本任务已撤回并重新发起，专家分配已调整。请以本次通知及系统中的最新任务信息为准，重新开展评审。" : "");
         List<TaskReviewerAssignment> assignments = assignments(task);
-        ReviewType reviewType = ReviewType.valueOf(task.getReviewType());
+        ReviewType reviewType = task.workflowReviewType();
         if (reviewType == ReviewType.PCB) {
             List<TaskReviewerAssignment> receivers = filter(assignments,
                     assignment -> isPcbInitialReviewRole(assignment.reviewRole()));
-            enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_CREATED, task.getTaskName(), receivers,
+            enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_CREATED, task.getTaskName(), task.reviewOptions(), receivers,
                     initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.PCB_REVIEW),
                     variables);
             return;
         }
-        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), assignments,
+        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), task.reviewOptions(), assignments,
                 initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.SCHEMATIC_REVIEW),
                 variables);
     }
@@ -110,7 +111,7 @@ public class ReviewMailNotificationApplicationService {
         List<TaskReviewerAssignment> receivers = filter(assignments(task), assignment -> (hasProcess && assignment.reviewRole() == ReviewRole.PROCESS_EXPERT)
                 || (hasStructure && assignment.reviewRole() == ReviewRole.STRUCTURE_EXPERT));
         String reviewName = hasProcess && hasStructure ? "工艺评审与结构评审" : hasProcess ? "工艺评审" : "结构评审";
-        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_OPTIONAL_REVIEW, task.getTaskName(), receivers,
+        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_OPTIONAL_REVIEW, task.getTaskName(), task.reviewOptions(), receivers,
                 latestAttachments(task.getId(), categories), Map.of("projectName", task.getProjectName(), "reviewName", reviewName));
     }
 
@@ -122,28 +123,28 @@ public class ReviewMailNotificationApplicationService {
         if (attachments.isEmpty()) {
             attachments = initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.SCHEMATIC_REVIEW);
         }
-        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), receivers,
+        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), task.reviewOptions(), receivers,
                 attachments,
                 Map.of("projectName", task.getProjectName()));
     }
 
     /** 任务结束后发送当前任务中实际分配人员所需的终版文件。 */
     public void enqueueTaskFinished(ReviewTaskRecord task) {
-        ReviewType reviewType = ReviewType.valueOf(task.getReviewType());
+        ReviewType reviewType = task.workflowReviewType();
         if (reviewType == ReviewType.PCB) {
             List<TaskReviewerAssignment> hardwareReceivers = filter(assignments(task),
                     assignment -> assignment.reviewRole() == ReviewRole.PCB_EXPERT
                             || assignment.reviewRole() == ReviewRole.HARDWARE_EXPERT);
-            enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_FINISHED, task.getTaskName(), hardwareReceivers,
+            enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_FINISHED, task.getTaskName(), task.reviewOptions(), hardwareReceivers,
                     latestAttachments(task.getId(), List.of(FileCategory.PCB_REVIEW)), Map.of("projectName", task.getProjectName()));
             return;
         }
-        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_FINISHED, task.getTaskName(), assignments(task),
+        enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_FINISHED, task.getTaskName(), task.reviewOptions(), assignments(task),
                 latestAttachments(task.getId(), List.of(FileCategory.SCHEMATIC_REVIEW)), Map.of("projectName", task.getProjectName()));
     }
 
     /** 所有评审邮件的标题统一使用所属任务名称。 */
-    private void enqueue(java.util.Set<ReviewRole> taskRoles, long taskId, ReviewMailType type, String taskName, List<TaskReviewerAssignment> assignments,
+    private void enqueue(java.util.Set<ReviewRole> taskRoles, long taskId, ReviewMailType type, String taskName, TaskReviewOptions options, List<TaskReviewerAssignment> assignments,
                          List<MailMessage.MailAttachment> attachments, Map<String, String> variables) {
         List<MailMessage.MailRecipient> recipients = recipients(assignments);
         if (recipients.isEmpty()) {
@@ -155,7 +156,7 @@ public class ReviewMailNotificationApplicationService {
         templateVariables.put("recipientNames", recipientNames(recipients));
         templateVariables.put("greeting", recipients.size() == 1 ? "您好" : "你们好");
         String content = mailTemplateService.render(type, templateVariables);
-        MailMessage message = new MailMessage(type.name(), taskName, content, recipients, carbonCopies(type, taskRoles, recipients), attachments);
+        MailMessage message = new MailMessage(type.name(), taskName, content, recipients, carbonCopies(type, taskRoles, options, recipients), attachments);
         try {
             outboxEventMapper.insert(new OutboxEventRecord(REVIEW_MAIL_EVENT, "REVIEW_TASK", taskId,
                     objectMapper.writeValueAsString(message), "PENDING"));
@@ -167,14 +168,13 @@ public class ReviewMailNotificationApplicationService {
 
     /**
      * 需要抄送的评审邮件查询白名单中 BMS 硬件开发部人员的邮箱。
-     * 根据整个任务的角色追加 EMC、结构部门领导，并从抄送中排除实际收件人。
+     * 根据整个任务的角色追加 EMC 领导和用户指定的工艺、结构抄送人，并从抄送中排除实际收件人。
      */
-    private List<MailMessage.MailRecipient> carbonCopies(ReviewMailType type, java.util.Set<ReviewRole> taskRoles,
+    private List<MailMessage.MailRecipient> carbonCopies(ReviewMailType type, java.util.Set<ReviewRole> taskRoles, TaskReviewOptions options,
                                                        List<MailMessage.MailRecipient> recipients) {
         boolean hasEmc = taskRoles.contains(ReviewRole.EMC_EXPERT);
         java.util.Set<String> leaderRoles = new java.util.LinkedHashSet<>();
         if (hasEmc) leaderRoles.add("EMC-LEADER");
-        if (taskRoles.contains(ReviewRole.STRUCTURE_EXPERT)) leaderRoles.add("STRUCTURE-LEADER");
         Map<String, MailMessage.MailRecipient> copies = new LinkedHashMap<>();
         if (hasEmc || type != ReviewMailType.PCB_OPTIONAL_REVIEW) {
             whitelistMapper.findActiveByDepartmentName(HARDWARE_DEPARTMENT).stream()
@@ -189,6 +189,13 @@ public class ReviewMailNotificationApplicationService {
                 .filter(person -> person.getEmail() != null && !person.getEmail().isBlank())
                 .forEach(person -> copies.putIfAbsent(emailKey(person.getEmail()),
                         new MailMessage.MailRecipient(person.getDisplayName(), person.getEmail().trim())));
+        }
+        List<String> selected = options.ccEmployeeNos(List.copyOf(taskRoles));
+        if (!selected.isEmpty()) {
+            whitelistMapper.findActiveByEmployeeNos(selected).stream()
+                    .filter(person -> person.getEmail() != null && !person.getEmail().isBlank())
+                    .forEach(person -> copies.putIfAbsent(emailKey(person.getEmail()),
+                            new MailMessage.MailRecipient(person.getDisplayName(), person.getEmail().trim())));
         }
         recipients.forEach(recipient -> copies.remove(emailKey(recipient.email())));
         return List.copyOf(copies.values());

@@ -45,7 +45,7 @@ public class FileController {
     @Operation(summary = "上传文件", description = "上传文件统一调用该接口 创建任务的时候上传文件，此时taskId可不传")
     ApiResponse<UploadFileView> upload(@RequestPart("file") MultipartFile multipartFile,
                                        @RequestParam(required = false) Long taskId,
-                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB_REVIEW，PCB工艺评审=PCB_PROCESS_REVIEW，PCB结构评审=PCB_STRUCTURE_REVIEW，原理图评审=SCHEMATIC_REVIEW", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
+                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB_REVIEW，PCB工艺评审=PCB_PROCESS_REVIEW，结构工程师结构文件=PCB_STRUCTURE_REVIEW，PCB设计者结构文件=PCB_STRUCTURE_DESIGNER_REVIEW，原理图评审=SCHEMATIC_REVIEW", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
                                        @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         if (taskId == null) {
             FileApplicationService.UploadedFileView uploaded = fileApplicationService.uploadPendingInitialFile(multipartFile, fileCategory, employeeNo);
@@ -111,7 +111,7 @@ public class FileController {
     }
 
     @GetMapping("/files/latest")
-    @Operation(summary = "查询任务当前节点的最新文件", description = "按任务和文件类别查询当前有效文件；类别仅支持四类 FileCategory。")
+    @Operation(summary = "查询任务当前节点的最新文件", description = "按任务和文件类别查询当前有效文件；类别仅支持FileCategory 枚举中的所有类型。")
     ApiResponse<java.util.List<FileApplicationService.FileView>> latest(@RequestParam long taskId,
                                                                         @RequestParam FileCategory fileCategory, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         return ApiResponse.ok(fileApplicationService.listLatestByCategory(taskId, fileCategory, employeeNo), traceId(servletRequest));

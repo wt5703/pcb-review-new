@@ -31,6 +31,52 @@ class TaskControllerIntegrationTest {
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"save", "submit"})
+    void shouldPreserveLongHtmlDescriptionWhenCreatingEditingAndReadingTask(String action) throws Exception {
+        String fileId = "c778c14e-6f1a-4f4f-9f11-100000000099";
+        reviewFileMapper.insert(pending(fileId, "富文本任务.pcb", 99L, "company-rich-text"));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var request = json.createObjectNode();
+        request.put("reviewType", "PCB");
+        request.put("taskName", "富文本评审任务");
+        request.put("projectName", "BMS");
+        request.put("designName", "BMS-P1");
+        request.put("pcbType", "BMU");
+        request.put("expectedCompletedDate", "2026-11-30");
+        request.putArray("reviewRoles").add("PCB_EXPERT");
+        request.putArray("reviewerAssignments").addObject().put("reviewRole", "PCB_EXPERT")
+                .putArray("reviewerEmployeeNos").add("BMS003");
+        request.putArray("files").add(fileId);
+        String html = "<p><strong>检查电源与信号</strong>，版本 A&amp;B</p>\n".repeat(1500)
+                + "<a href=\"https://example.com/spec?a=1&amp;b=2\">规范</a>"
+                + "<img src=\"/files/example.png\" alt=\"示意图\" style=\"width:100px\">";
+        request.put("reviewDescription", html);
+        String response = mockMvc.perform(post("/tasks/" + action).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(request)).header("userId", "BMS010").header("userName", "测试用户"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewDescription").value(html))
+                .andReturn().getResponse().getContentAsString();
+        long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(response, "$.data.id")).longValue();
+        if (action.equals("save")) {
+            html = "<h2>编辑后的评审描述</h2>" + html;
+            request.put("reviewDescription", html);
+            for (String nextAction : java.util.List.of("save", "submit")) {
+                mockMvc.perform(post("/tasks/" + nextAction).param("taskId", Long.toString(taskId))
+                                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request))
+                                .header("userId", "BMS010").header("userName", "测试用户"))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewDescription").value(html));
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
+                "SELECT review_description FROM review_task WHERE id=?", String.class, taskId)).isEqualTo(html);
+        mockMvc.perform(get("/tasks/{taskId}", taskId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewDescription").value(html));
+        mockMvc.perform(get("/tasks").param("taskName", "富文本评审任务")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].reviewDescription").value(html));
+        mockMvc.perform(get("/tasks/my").header("userId", "BMS003").param("taskName", "富文本评审任务"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].reviewDescription").value(html));
+    }
+
     @Test
     void shouldReturnWorkbenchTaskStatisticsForCurrentUser() throws Exception {
         mockMvc.perform(get("/tasks/workbench/statistics")

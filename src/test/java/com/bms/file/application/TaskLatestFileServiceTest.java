@@ -49,6 +49,6 @@ class TaskLatestFileServiceTest {
 
     private FileApplicationService.FileView file(long id, FileCategory category) {
         return new FileApplicationService.FileView(id, 1L, category, "设计.pdf", "pdf", 10L, null,
-                "uuid-" + id, null, "u1", java.time.LocalDateTime.of(2026, 11, 16, 10, 30), "DRAFT", true);
+                "uuid-" + id, null, "u1", java.time.LocalDateTime.of(2026, 11, 16, 10, 30), "DRAFT", true, 0, null);
     }
 }

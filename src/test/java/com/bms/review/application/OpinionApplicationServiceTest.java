@@ -50,6 +50,8 @@ class OpinionApplicationServiceTest {
 
     @BeforeEach
     void mockUserProfiles() {
+        when(opinionMapper.findByIdForUpdate(org.mockito.ArgumentMatchers.anyLong()))
+                .thenAnswer(invocation -> opinionMapper.findById(invocation.getArgument(0)));
         when(opinionMapper.findSubmissionsByTaskId(1001L)).thenAnswer(invocation -> List.copyOf(submissions));
         when(opinionMapper.insertSubmission(org.mockito.ArgumentMatchers.eq(1001L), any(), any())).thenAnswer(invocation -> {
             submissions.add(new ReviewSubmissionRecord(invocation.getArgument(1), invocation.getArgument(2)));

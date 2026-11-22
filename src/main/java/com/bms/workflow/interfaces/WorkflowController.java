@@ -38,6 +38,9 @@ import java.util.List;
 @RequestMapping
 @Tag(name = "任务流程", description = "推进 PCB 或原理图评审任务的当前流程节点")
 public class WorkflowController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.bms.workflow.application.PcbBranchApplicationService branches;
+
     private final WorkflowApplicationService workflowApplicationService;
     private final WorkflowTransitionRequestMapper transitionRequestMapper;
 
@@ -47,9 +50,19 @@ public class WorkflowController {
         this.transitionRequestMapper = transitionRequestMapper;
     }
 
+    @GetMapping("/tasks/{taskId}/workflow/branches")
+    @Operation(summary="查询工艺结构分支进度", description="version=1 表示历史流程，branches 为空；version=2 使用新分支。未开启分支不返回记录，是否选中仍以任务 reviewRoles 为准。结构工程师、组长、互检人及当前轮次在此回显。所有人可查询。")
+    ApiResponse<BranchProgressView> branches(@PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(new BranchProgressView(branches.version(taskId), branches.views(taskId)), traceId(request));
+    }
+    record BranchProgressView(@Schema(description="可选分支流程版本，1历史，2新版") int version,
+            @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.PcbBranchApplicationService.BranchView> branches) { }
+
     @PostMapping(value = "/tasks/{taskId}/workflow/transitions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "按业务动作推进任务流程", description = """
             <b>传参说明</b><br/>
+            新版结构分支：SUBMIT_STRUCTURE_SELF_CHECK 由结构工程师提交合格自检并以 reviewerEmployeeNos 单选结构组长；ASSIGN_STRUCTURE_MUTUAL_REVIEWER 由该组长单选不同于工程师的结构互检人员。两者均从 STRUCTURE_EXPERT 白名单选择，不随动作传文件。<br/>
+            结构互检完成后依次上传 PCB_STRUCTURE_DESIGNER_REVIEW（PCB设计者）及 PCB_STRUCTURE_REVIEW（结构工程师）自动推进结构分支；开启 PCB 互检分配前所有已选分支必须完成。<br/>
             所有流程推进均使用 multipart/form-data。CREATE 不调用本接口，创建任务请调用任务提交接口。<br/>
             分配互检人员时传 reviewerEmployeeNos；硬件部开发经理分配原理图专家时传 reviewerAssignments。<br/>
             流程文件必须按对象传递：files[0].fileCategory + files[0].file，二者表示同一个文件，不能使用分离的文件类型数组。<br/><br/>
@@ -62,7 +75,7 @@ public class WorkflowController {
             7. 相关意见闭环后，设计者重新上传终版文件并传 PENDING_FINISH，任务进入待结束；PCB 组长或任务指定的原理图组长与硬件部经理分别传 FINISH 确认；两人均确认后任务才结束。<br/>
             
             所有对应评审人都必须调用评审完成接口，单条意见全部通过不能代替评审完成。<br/>
-            关于文件：开启工艺/结构评审时不要求已有工艺或结构文件，也不发送评审邮件；后续通过 /files/upload/grouped 上传并传 sendMail=true 才发送对应评审邮件。进入互检单分配时仍校验最新工艺和结构文件。开启工艺/结构评审及进入待结束时支持随流程上传，也可先通过文件接口上传终版。
+            关于文件：开启工艺/结构评审时不要求已有工艺或结构文件，也不发送评审邮件；后续通过 /files/upload/grouped 上传并传 sendMail=true 才发送对应评审邮件。历史任务进入互检单分配时仍校验最新工艺和结构文件；新版任务校验已选分支结束，未选分支无需文件。开启工艺/结构评审及进入待结束时支持随流程上传，也可先通过文件接口上传终版。
             """)
     ApiResponse<WorkflowApplicationService.WorkflowView> transition(@PathVariable long taskId,
             @Valid @ModelAttribute TransitionRequest request,
@@ -117,17 +130,19 @@ public class WorkflowController {
     @GetMapping("/workflow/assignable-reviewers")
     @Operation(summary = "按评审类型查询可选专家", description = "PCB任务返回 EMC、PCB 评审白名单；原理图任务返回硬件评审白名单，供硬件部开发经理在互检结束后分配。每人一条，whitelistRoles 为该人员全部有效白名单角色。")
     ApiResponse<List<ReviewerWhitelistApplicationService.AssignableReviewerView>> listAssignableReviewers(
-            @RequestParam @Schema(description = "PCB 或 SCHEMATIC", requiredMode = Schema.RequiredMode.REQUIRED) ReviewType reviewType,
+            @RequestParam @Schema(description = "PCB、SCHEMATIC 或 ECN", requiredMode = Schema.RequiredMode.REQUIRED) ReviewType reviewType,
+            @RequestParam(required = false) @Schema(description = "ECN 实际复用的流程，reviewType=ECN 时必填：PCB 或 SCHEMATIC") ReviewType ecnReviewType,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.listAssignableReviewers(reviewType), traceId(servletRequest));
+        return ApiResponse.ok(workflowApplicationService.listAssignableReviewers(reviewType.workflowType(ecnReviewType)), traceId(servletRequest));
     }
 
     @GetMapping("/workflow/mutual-check-reviewers")
     @Operation(summary = "查询互检单可分配人员", description = "PCB任务返回 PCB 互检单角色，原理图任务返回原理图互检单角色")
     ApiResponse<List<ReviewerWhitelistApplicationService.AssignableReviewerView>> listMutualCheckReviewers(
-            @RequestParam @Schema(description = "PCB 或 SCHEMATIC", requiredMode = Schema.RequiredMode.REQUIRED) ReviewType reviewType,
+            @RequestParam @Schema(description = "PCB、SCHEMATIC 或 ECN", requiredMode = Schema.RequiredMode.REQUIRED) ReviewType reviewType,
+            @RequestParam(required = false) @Schema(description = "ECN 实际复用的流程，reviewType=ECN 时必填：PCB 或 SCHEMATIC") ReviewType ecnReviewType,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.listMutualCheckReviewers(reviewType),
+        return ApiResponse.ok(workflowApplicationService.listMutualCheckReviewers(reviewType.workflowType(ecnReviewType)),
                 traceId(servletRequest));
     }
 

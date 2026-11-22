@@ -238,7 +238,7 @@ class ReviewMailNotificationApplicationServiceTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"domain", "created", "resubmitted", "optional", "pcbFinished", "schematicDomain", "schematicCreated", "schematicResubmitted", "schematicStarted", "schematicFinished"})
-    void shouldUseTaskNameAndCopyStructureLeaderForEveryTaskMail(String entry) throws Exception {
+    void shouldUseTaskNameAndSelectedCopiesForEveryTaskMail(String entry) throws Exception {
         var leader = user(201L, "L1", "结构领导", "structure@example.com");
         leader.setRoles("OTHER, STRUCTURE-LEADER ");
         var duplicate = user(202L, "L2", "重复", " STRUCTURE@example.com ");
@@ -249,12 +249,17 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("P1")).thenReturn(user(204L, "P1", "专家", "expert@example.com"));
         var task = task(1L, entry.startsWith("schematic") ? "SCHEMATIC" : "PCB", "BMS",
                 "PCB_EXPERT:P1;PROCESS_EXPERT:P1;HARDWARE_EXPERT:P1");
-        // 结构角色只存在于任务配置，当前邮件收件人分配中没有结构专家。
-        task.setReviewRoles("PCB_EXPERT,STRUCTURE_EXPERT");
+        // 人工选择的普通白名单人员参与全部邮件；未选中的 STRUCTURE-LEADER 不自动加入。
+        task.setReviewRoles("PCB_EXPERT,PROCESS_EXPERT,STRUCTURE_EXPERT");
+        task.setProcessCcEmployeeNos("CC1");
+        task.setStructureCcEmployeeNos("CC2");
+        when(whitelistMapper.findActiveByEmployeeNos(List.of("CC1", "CC2"))).thenReturn(List.of(
+                user(205L, "CC1", "工艺抄送人", "process-copy@example.com"),
+                user(206L, "CC2", "结构抄送人", "structure-copy@example.com")));
         switch (entry) {
-            case "domain", "schematicDomain" -> service.enqueueTaskCreated(ReviewTask.draft(task.getId(), ReviewType.valueOf(task.getReviewType()), task.getTaskName(), "BMS", "D1", "设计者", "P1", "BMU", LocalDate.now(),
-                    "P1", "专家", List.of(ReviewRole.PCB_EXPERT, ReviewRole.STRUCTURE_EXPERT),
-                    List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of("P1"))), null));
+            case "domain", "schematicDomain" -> service.enqueueTaskCreated(ReviewTask.draft(task.getId(), ReviewType.valueOf(task.getReviewType()), task.getTaskName(), "", "BMS", "D1", "设计者", "P1", "BMU", LocalDate.now(),
+                    "P1", "专家", List.of(ReviewRole.PCB_EXPERT, ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT),
+                    List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of("P1"))), null, task.reviewOptions()));
             case "created", "schematicCreated" -> service.enqueueTaskCreated(task);
             case "resubmitted", "schematicResubmitted" -> service.enqueueTaskResubmitted(task);
             case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PCB_PROCESS_REVIEW));
@@ -264,7 +269,8 @@ class ReviewMailNotificationApplicationServiceTest {
         var message = payload();
         assertThat(message.subject()).isEqualTo(task.getTaskName());
         assertThat(message.carbonCopies()).extracting(MailMessage.MailRecipient::email).containsExactlyElementsOf(
-                entry.equals("optional") ? List.of("structure@example.com") : List.of("hardware@example.com", "structure@example.com"));
+                entry.equals("optional") ? List.of("process-copy@example.com", "structure-copy@example.com")
+                        : List.of("hardware@example.com", "process-copy@example.com", "structure-copy@example.com"));
     }
 
     @Test
@@ -281,6 +287,8 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("C")).thenReturn(structure);
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(emc, structure, remaining));
         var task = task(1L, "PCB", "BMS", "PCB_EXPERT:A;EMC_EXPERT:B,C;STRUCTURE_EXPERT:D");
+        task.setStructureCcEmployeeNos("C,D");
+        when(whitelistMapper.findActiveByEmployeeNos(List.of("C", "D"))).thenReturn(List.of(structure, remaining));
         service.enqueueTaskCreated(task);
 
         var message = payload();

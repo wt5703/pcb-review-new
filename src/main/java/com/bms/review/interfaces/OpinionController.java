@@ -58,7 +58,7 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions/no-opinion")
-    @Operation(summary = "评审完成（确认提交评审结果）", description = "评审人明确完成当前来源的评审。没有意见时可直接完成；已提出的意见必须全部确认通过或撤回，且不能有草稿。即使意见全部通过，每位专家仍须调用本接口，设计者才能推进流程。同一人兼任工艺、结构角色时须分别完成两个来源；互检固定项及额外意见共用一次完成。任务退回后须重新完成对应阶段。本接口记录完成状态并更新待办，不推进流程。")
+    @Operation(summary = "评审完成（确认提交评审结果）", description = "评审人明确完成当前来源的评审。没有意见时可直接完成；已提出的意见必须全部确认通过或撤回，且不能有草稿。即使意见全部通过，每位专家仍须调用本接口，设计者才能推进流程。同一人兼任工艺、结构角色时须分别完成两个来源；互检固定项及额外意见共用一次完成。任务退回后须重新完成对应阶段。新版工艺/结构分支还校验本人的检查单已全部提交，完成最后一名工艺专家评审后结束工艺分支，结构互检人员完成后进入等待PCB设计者上传结构终版。主任务状态不变。")
     ApiResponse<OpinionApplicationService.OpinionView> submitNoOpinion(@PathVariable long taskId,
                                                                          @Valid @RequestBody SubmitNoOpinionRequest request,
                                                                          @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
@@ -107,7 +107,7 @@ public class OpinionController {
     }
 
     @PostMapping("/opinions/{opinionId}/reply")
-    @Operation(summary = "设计者答复专家意见", description = "设计者答复专家提出的意见")
+    @Operation(summary = "设计者答复专家意见", description = "任务设计者答复意见；新版结构互检阶段，创建时指定的结构工程师也可答复结构意见。任一人答复一次即可，由该意见提出人确认；待确认状态不能重复答复。")
     ApiResponse<OpinionApplicationService.OpinionView> reply(@PathVariable long opinionId, @Valid @RequestBody ReplyOpinionRequest request,
                                                                @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         return ApiResponse.ok(opinionApplicationService.reply(opinionId, new OpinionApplicationService.ReplyOpinionCommand(
