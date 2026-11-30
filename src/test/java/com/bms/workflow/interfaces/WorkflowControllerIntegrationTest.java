@@ -96,8 +96,8 @@ class WorkflowControllerIntegrationTest {
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
         task.setReviewRoles("PROCESS_EXPERT");
         taskMapper.insert(task);
-        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, source_type, severity, is_no_opinion, opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                8306L, taskId, "PCB_REVIEW", "GENERAL", true, "无意见", "BMS001", "组长", "CONFIRMED_PASS");
+        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, is_no_opinion, opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                8306L, taskId, "PCB_EXPERT_REVIEWING", "PCB_EXPERT", "REVIEW", "GENERAL", true, "无意见", "BMS001", "组长", "CONFIRMED_PASS");
         fileMapper.insert(file(taskId, 8304L, "PCB_PROCESS_REVIEW"));
         fileMapper.insert(file(taskId, 8305L, "PCB_STRUCTURE_REVIEW"));
 
@@ -305,8 +305,8 @@ class WorkflowControllerIntegrationTest {
         task.setAssignedReviewerEmployeeNos("BMS001,BMS002,BMS003");
         taskMapper.insert(task);
         for (int i = 1; i <= 3; i++) {
-            jdbcTemplate.update("INSERT INTO review_opinion (id,task_id,source_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (?,?,?,'GENERAL',?,?,'CONFIRMED_PASS')",
-                    8390L + i, taskId, source, "BMS00" + i, "专家" + i);
+            jdbcTemplate.update("INSERT INTO review_opinion (id,task_id,review_stage,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (?,?,?,?, 'REVIEW','GENERAL',?,?,'CONFIRMED_PASS')",
+                    8390L + i, taskId, task.getStatus(), new String[]{"PCB_EXPERT", "EMC_EXPERT", "HARDWARE_EXPERT"}[i - 1], "BMS00" + i, "专家" + i);
         }
         if (!pcb) {
             var finalFile = file(taskId, 8399L, source);
@@ -321,10 +321,10 @@ class WorkflowControllerIntegrationTest {
                             .header("userId", "BMS010").param("actions", actions))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("尚未确认提交")));
-            completeReview(taskId, source, "BMS00" + i);
+            completeReview(taskId, pcb ? "PCB_REVIEW" : "SCHEMATIC_REVIEW", "BMS00" + i);
         }
         mockMvc.perform(get("/tasks/{taskId}/opinions/summary", taskId)
-                        .header("userId", "BMS010").param("sourceTypes", source))
+                        .header("userId", "BMS010"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.unsubmittedReviewers.length()").value(0));
         mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
                         .header("userId", "BMS010").param("actions", actions))
@@ -346,14 +346,14 @@ class WorkflowControllerIntegrationTest {
             org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM review_submission WHERE task_id=? AND delete_status=1", Integer.class, taskId)).isEqualTo(5);
             org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM review_opinion WHERE task_id=? AND source_type='PCB_REVIEW'", Integer.class, taskId)).isEqualTo(3);
+                    "SELECT COUNT(*) FROM review_opinion WHERE task_id=? AND review_stage='PCB_EXPERT_REVIEWING'", Integer.class, taskId)).isEqualTo(3);
             mockMvc.perform(get("/tasks/{taskId}/opinions/summary", taskId)
-                            .header("userId", "BMS010").param("sourceTypes", source))
+                            .header("userId", "BMS010"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.unsubmittedReviewers.length()").value(3));
             mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
                             .header("userId", "BMS010").param("actions", actions))
                     .andExpect(status().isConflict());
-            for (int i = 1; i <= 3; i++) completeReview(taskId, source, "BMS00" + i);
+            for (int i = 1; i <= 3; i++) completeReview(taskId, pcb ? "PCB_REVIEW" : "SCHEMATIC_REVIEW", "BMS00" + i);
             mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
                             .header("userId", "BMS010").param("actions", actions))
                     .andExpect(status().isOk());
@@ -361,7 +361,7 @@ class WorkflowControllerIntegrationTest {
     }
 
     @Test
-    void legacySchematicMutualCompletionMustAllowExpertAssignmentAfterLatestFileUpload() throws Exception {
+    void schematicMutualCompletionMustAllowExpertAssignmentAfterLatestFileUpload() throws Exception {
         long taskId = 8390L;
         var task = task(taskId);
         task.setReviewType("SCHEMATIC");
@@ -377,10 +377,9 @@ class WorkflowControllerIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("SCHEMATIC_EXPERT_PENDING_ASSIGNMENT"));
     }
 
-    private void completeReview(long taskId, String source, String employeeNo) throws Exception {
-        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId)
-                        .header("userId", employeeNo).header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"" + source + "\"}"))
+    private void completeReview(long taskId, String sourceType, String employeeNo) throws Exception {
+        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"" + sourceType + "\"}")
+                        .header("userId", employeeNo).header("userName", "专家"))
                 .andExpect(status().isOk());
     }
 
@@ -397,9 +396,9 @@ class WorkflowControllerIntegrationTest {
     }
 
     private void insertOpinion(long taskId) {
-        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, source_type, severity, is_no_opinion, "
-                        + "opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                8306L, taskId, "PCB_REVIEW", "GENERAL", false, "检查意见", "BMS003", "专家", "PENDING_REPLY");
+        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, is_no_opinion, "
+                        + "opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                8306L, taskId, "PCB_EXPERT_REVIEWING", "PCB_EXPERT", "REVIEW", "GENERAL", false, "检查意见", "BMS003", "专家", "PENDING_REPLY");
     }
 
     private ReviewTaskRecord task(long taskId) {

@@ -5,7 +5,9 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskStatus;
 
 import java.util.List;
 
@@ -16,23 +18,24 @@ import java.util.List;
  */
 @Mapper
 public interface ReviewOpinionMapper {
-    @Select("SELECT source_type AS sourceType, reviewer_employee_no AS reviewerEmployeeNo FROM review_submission WHERE delete_status=0 AND task_id=#{taskId}")
+    @Select("SELECT review_stage AS reviewStage, review_role AS reviewRole, reviewer_employee_no AS reviewerEmployeeNo FROM review_submission WHERE delete_status=0 AND task_id=#{taskId}")
     List<ReviewSubmissionRecord> findSubmissionsByTaskId(long taskId);
 
-    @Insert("INSERT INTO review_submission (task_id, source_type, reviewer_employee_no) VALUES (#{taskId}, #{sourceType}, #{employeeNo})")
-    int insertSubmission(@Param("taskId") long taskId, @Param("sourceType") OpinionSourceType sourceType,
-                         @Param("employeeNo") String employeeNo);
+    @Insert("INSERT INTO review_submission (task_id, review_stage, review_role, reviewer_employee_no) VALUES (#{taskId}, #{reviewStage}, #{reviewRole}, #{employeeNo})")
+    int insertSubmission(@Param("taskId") long taskId, @Param("reviewStage") TaskStatus reviewStage,
+                         @Param("reviewRole") ReviewRole reviewRole, @Param("employeeNo") String employeeNo);
 
     @Update("UPDATE review_submission SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId}")
     int deleteSubmissions(long taskId);
 
-    @Update("<script>UPDATE review_submission SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND source_type IN "
-            + "<foreach collection='sources' item='source' open='(' separator=',' close=')'>#{source}</foreach></script>")
-    int deleteSubmissionsBySources(@Param("taskId") long taskId, @Param("sources") List<OpinionSourceType> sources);
+    @Update("<script>UPDATE review_submission SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND review_stage=#{reviewStage} "
+            + "<if test='reviewRole != null'>AND review_role=#{reviewRole}</if></script>")
+    int deleteSubmissionsByStage(@Param("taskId") long taskId, @Param("reviewStage") TaskStatus reviewStage,
+                                @Param("reviewRole") ReviewRole reviewRole);
 
-    @Update("UPDATE review_submission SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND source_type=#{sourceType} AND reviewer_employee_no=#{employeeNo}")
-    int deleteReviewerSubmission(@Param("taskId") long taskId, @Param("sourceType") OpinionSourceType sourceType,
-                                 @Param("employeeNo") String employeeNo);
+    @Update("UPDATE review_submission SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND review_stage=#{reviewStage} AND review_role=#{reviewRole} AND reviewer_employee_no=#{employeeNo}")
+    int deleteReviewerSubmission(@Param("taskId") long taskId, @Param("reviewStage") TaskStatus reviewStage,
+                                 @Param("reviewRole") ReviewRole reviewRole, @Param("employeeNo") String employeeNo);
 
     @Select("SELECT COALESCE(MAX(id), 0) + 1 FROM review_opinion")
     long nextOpinionId();
@@ -43,76 +46,54 @@ public interface ReviewOpinionMapper {
     @Select("SELECT COALESCE(MAX(id), 0) + 1 FROM opinion_confirmation")
     long nextConfirmationId();
 
-    @Insert("INSERT INTO review_opinion (id, task_id, source_type, source_item_id, severity, is_no_opinion, is_draft, opinion_comment, rich_text_content, raised_by_employee_no, raised_by_name, opinion_status) "
-            + "VALUES (#{id}, #{taskId}, #{sourceType}, #{sourceItemId}, #{severity}, #{noOpinion}, #{draft}, #{comment}, #{richText}, #{raisedByEmployeeNo}, #{raisedByName}, #{status})")
+    @Insert("INSERT INTO review_opinion (id, task_id, review_role, opinion_type, review_stage, source_item_id, severity, is_no_opinion, is_draft, opinion_comment, rich_text_content, raised_by_employee_no, raised_by_name, opinion_status) "
+            + "VALUES (#{id}, #{taskId}, #{reviewRole}, #{opinionType}, #{reviewStage}, #{sourceItemId}, #{severity}, #{noOpinion}, #{draft}, #{comment}, #{richText}, #{raisedByEmployeeNo}, #{raisedByName}, #{status})")
     int insert(ReviewOpinionRecord record);
 
-    @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
+    @Select("SELECT id, task_id AS taskId, review_role AS reviewRole, opinion_type AS opinionType, review_stage AS reviewStage, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
             + "opinion_status AS status, created_at AS createdAt FROM review_opinion WHERE delete_status=0 AND id=#{id}")
     ReviewOpinionRecord findById(long id);
 
     /** 先锁任务再调用本查询：读取最新意见状态，避免同一事务缓存或并发答复重复提交。 */
     @org.apache.ibatis.annotations.Options(useCache = false, flushCache = org.apache.ibatis.annotations.Options.FlushCachePolicy.TRUE)
-    @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
+    @Select("SELECT id, task_id AS taskId, review_role AS reviewRole, opinion_type AS opinionType, review_stage AS reviewStage, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
             + "opinion_status AS status, created_at AS createdAt FROM review_opinion WHERE delete_status=0 AND id=#{id} FOR UPDATE")
     ReviewOpinionRecord findByIdForUpdate(long id);
 
-    @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
+    @Select("SELECT id, task_id AS taskId, review_role AS reviewRole, opinion_type AS opinionType, review_stage AS reviewStage, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
             + "opinion_status AS status, created_at AS createdAt, updated_at AS updatedAt FROM review_opinion WHERE delete_status=0 AND task_id=#{taskId} ORDER BY id")
     List<ReviewOpinionRecord> findByTaskId(long taskId);
 
-    /**
-     * 意见列表的过滤、计数和分页均在数据库执行；无意见审计记录不进入问题列表。
-     * sourceTypes 非空时优先于兼容参数 sourceType，raisedByEmployeeNo 非空时仅查询当前评审人工作台数据。
-     */
-    @Select("<script>"
-            + "SELECT COUNT(*) FROM review_opinion "
-            + "<where>delete_status=0 "
-            + "AND task_id=#{taskId} AND is_no_opinion=FALSE AND is_draft=FALSE "
+    /** 列表与总数复用完全相同的筛选条件，两个分类维度可分别省略。 */
+    String PAGE_FILTER = "<where>delete_status=0 AND task_id=#{taskId} AND is_no_opinion=FALSE AND is_draft=FALSE "
             + "<if test='severity != null'>AND severity=#{severity} </if>"
-            + "<if test='status != null and status != \"\"'>AND opinion_status=#{status} </if>"
-            + "<choose>"
-            + "<when test='sourceTypes != null and sourceTypes.size() > 0'>"
-            + "AND source_type IN <foreach collection='sourceTypes' item='sourceType' open='(' separator=',' close=')'>#{sourceType}</foreach> "
-            + "</when>"
-            + "<when test='sourceType != null'>AND source_type=#{sourceType} </when>"
-            + "</choose>"
-            + "<if test='raisedByEmployeeNo != null and raisedByEmployeeNo != \"\"'>AND raised_by_employee_no=#{raisedByEmployeeNo} </if>"
-            + "</where>"
-            + "</script>")
+            + "<if test='status != null'>AND opinion_status=#{status} </if>"
+            + "<if test='reviewRole != null'>AND review_role=#{reviewRole} </if>"
+            + "<if test='opinionType != null'>AND opinion_type=#{opinionType} </if>"
+            + "<if test='reviewStage != null'>AND review_stage=#{reviewStage} </if>"
+            + "<if test='raisedByEmployeeNo != null'>AND raised_by_employee_no=#{raisedByEmployeeNo} </if></where>";
+    String OPINION_COLUMNS = "id, task_id AS taskId, review_role AS reviewRole, opinion_type AS opinionType, review_stage AS reviewStage, "
+            + "source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, "
+            + "rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
+            + "opinion_status AS status, created_at AS createdAt, updated_at AS updatedAt";
+
+    @Select("<script>SELECT COUNT(*) FROM review_opinion " + PAGE_FILTER + "</script>")
     long countPage(@Param("taskId") long taskId, @Param("severity") com.bms.review.domain.OpinionSeverity severity,
-                   @Param("status") String status, @Param("sourceType") OpinionSourceType sourceType,
-                   @Param("sourceTypes") List<OpinionSourceType> sourceTypes,
+                   @Param("status") String status, @Param("reviewRole") ReviewRole reviewRole,
+                   @Param("opinionType") OpinionType opinionType, @Param("reviewStage") TaskStatus reviewStage,
                    @Param("raisedByEmployeeNo") String raisedByEmployeeNo);
 
-    @Select("<script>"
-            + "SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, "
-            + "opinion_status AS status, created_at AS createdAt FROM review_opinion "
-            + "<where>delete_status=0 "
-            + "AND task_id=#{taskId} AND is_no_opinion=FALSE AND is_draft=FALSE "
-            + "<if test='severity != null'>AND severity=#{severity} </if>"
-            + "<if test='status != null and status != \"\"'>AND opinion_status=#{status} </if>"
-            + "<choose>"
-            + "<when test='sourceTypes != null and sourceTypes.size() > 0'>"
-            + "AND source_type IN <foreach collection='sourceTypes' item='sourceType' open='(' separator=',' close=')'>#{sourceType}</foreach> "
-            + "</when>"
-            + "<when test='sourceType != null'>AND source_type=#{sourceType} </when>"
-            + "</choose>"
-            + "<if test='raisedByEmployeeNo != null and raisedByEmployeeNo != \"\"'>AND raised_by_employee_no=#{raisedByEmployeeNo} </if>"
-            + "</where>"
-            + "ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}"
-            + "</script>")
-    List<ReviewOpinionRecord> findPage(@Param("taskId") long taskId,
-                                       @Param("severity") com.bms.review.domain.OpinionSeverity severity,
-                                       @Param("status") String status, @Param("sourceType") OpinionSourceType sourceType,
-                                       @Param("sourceTypes") List<OpinionSourceType> sourceTypes,
-                                       @Param("raisedByEmployeeNo") String raisedByEmployeeNo,
-                                       @Param("offset") long offset, @Param("limit") int limit);
+    @Select("<script>SELECT " + OPINION_COLUMNS + " FROM review_opinion " + PAGE_FILTER
+            + " ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<ReviewOpinionRecord> findPage(@Param("taskId") long taskId, @Param("severity") com.bms.review.domain.OpinionSeverity severity,
+                                      @Param("status") String status, @Param("reviewRole") ReviewRole reviewRole,
+                                      @Param("opinionType") OpinionType opinionType, @Param("reviewStage") TaskStatus reviewStage,
+                                      @Param("raisedByEmployeeNo") String raisedByEmployeeNo,
+                                      @Param("offset") long offset, @Param("limit") int limit);
 
-    @Select("SELECT id, task_id AS taskId, source_type AS sourceType, source_item_id AS sourceItemId, severity, is_no_opinion AS noOpinion, is_draft AS draft, opinion_comment AS comment, rich_text_content AS richText, raised_by_employee_no AS raisedByEmployeeNo, raised_by_name AS raisedByName, " +
-            "opinion_status AS status, created_at AS createdAt FROM review_opinion " +
-            "WHERE delete_status=0 AND task_id=#{taskId} AND source_type=#{sourceType} AND source_item_id=#{sourceItemId} AND opinion_status <> 'WITHDRAWN' ORDER BY id DESC LIMIT 1")
-    ReviewOpinionRecord findActiveMutualCheckItemOpinion(long taskId, long sourceItemId, OpinionSourceType sourceType);
+    @Select("SELECT " + OPINION_COLUMNS + " FROM review_opinion WHERE delete_status=0 AND task_id=#{taskId} "
+            + "AND opinion_type='MUTUAL_CHECK_ITEM' AND source_item_id=#{sourceItemId} AND opinion_status <> 'WITHDRAWN' ORDER BY id DESC LIMIT 1")
+    ReviewOpinionRecord findActiveMutualCheckItemOpinion(long taskId, long sourceItemId);
 
     @Select("SELECT opinion_status FROM review_opinion WHERE delete_status=0 AND task_id=#{taskId} AND raised_by_employee_no=#{raisedByEmployeeNo} ORDER BY id")
     List<String> findStatusesByTaskAndRaisedByEmployeeNo(long taskId, String raisedByEmployeeNo);

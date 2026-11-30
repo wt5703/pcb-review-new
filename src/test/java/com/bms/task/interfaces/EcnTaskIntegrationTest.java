@@ -72,8 +72,7 @@ class EcnTaskIntegrationTest {
                 .andExpect(jsonPath("$.data[0].category.itemName").value(flow + "顶级模板"));
 
         if (flow.equals("PCB")) {
-            mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).header("userId", "BMS003").header("userName", "专家")
-                            .contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"PCB_REVIEW\"}"))
+            mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"PCB_REVIEW\"}").header("userId", "BMS003").header("userName", "专家"))
                     .andExpect(status().isOk());
             // 未选工艺/结构时，不需要上传这些分支文件即可进入 PCB 互检分配。
             mvc.perform(multipart("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS010")
@@ -84,7 +83,7 @@ class EcnTaskIntegrationTest {
                             .param("actions", "START_SCHEMATIC_MATUAL_REVIEW").param("reviewerEmployeeNos", "BMS007"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_REVIEWING"));
             mvc.perform(post("/tasks/{id}/opinions", taskId).header("userId", "BMS007").header("userName", "互检专家")
-                            .contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"MUTUAL_EXTRA\",\"comment\":\"检查信号\",\"severity\":\"GENERAL\"}"))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"HARDWARE_EXPERT\",\"opinionType\":\"REVIEW\",\"comment\":\"检查信号\",\"severity\":\"GENERAL\"}"))
                     .andExpect(status().isOk());
         }
     }

@@ -6,12 +6,15 @@ import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,6 +39,8 @@ class CheckItemOpinionIntegrationTest {
     private com.bms.review.application.CheckItemTemplateApplicationService templateService;
     @Autowired
     private com.bms.review.infrastructure.CheckItemTemplateMapper templateMapper;
+    @Autowired
+    private com.bms.review.infrastructure.TaskCheckItemMapper checkItemMapper;
 
     @org.junit.jupiter.api.BeforeEach
     void createSheetRoot() {
@@ -210,6 +215,100 @@ class CheckItemOpinionIntegrationTest {
                 .andExpect(jsonPath("$.data[0].items[0].items[0].itemName").value("新检查项"))
                 .andExpect(jsonPath("$.data[1].category.itemName").value("高压板"))
                 .andExpect(jsonPath("$.data[1].items").isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"result\":null}", "{\"result\":\"\"}", "{\"result\":\"  \"}"})
+    void shouldSubmitEmptyContentThroughSingleAndBatchEndpoints(String content) throws Exception {
+        long itemId = createCheckItem(8501L);
+        mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
+                        .header("userId", "BMS020").header("userName", "测试用户")
+                        .contentType(MediaType.APPLICATION_JSON).content(content))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").doesNotExist())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.opinion").doesNotExist());
+
+        // 使用另一个任务实例验证批量提交，避免单项提交后的结果掩盖批量写入问题。
+        taskMapper.insert(task(8502L));
+        String response = mockMvc.perform(get("/tasks/8502/check-items"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long batchItemId = ((Number) JsonPath.read(response, "$.data[0].items[0].items[0].id")).longValue();
+        String fields = content.substring(1, content.length() - 1);
+        mockMvc.perform(put("/tasks/8502/check-items/batch")
+                        .header("userId", "BMS020").header("userName", "测试用户")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"itemId\":" + batchItemId + (fields.isEmpty() ? "" : "," + fields) + "}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].result").doesNotExist())
+                .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data[0].opinion").doesNotExist());
+        assertThat(checkItemMapper.findByTaskIdAndId(8501L, itemId).getCheckResult()).isNull();
+        assertThat(checkItemMapper.findByTaskIdAndId(8502L, batchItemId).getStatus()).isEqualTo("COMPLETED");
+        assertThat(checkItemMapper.findByTaskIdAndId(8502L, batchItemId).getCheckResult()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"items\":null}", "{\"items\":[]}"})
+    void shouldAcceptEmptyBatchWithoutChangingExistingResults(String content) throws Exception {
+        long itemId = createCheckItem(8501L);
+        mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
+                        .header("userId", "BMS020").header("userName", "测试用户")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"PASS\",\"comment\":\"保留结果\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/tasks/8501/check-items/batch")
+                        .header("userId", "BMS020").header("userName", "测试用户")
+                        .contentType(MediaType.APPLICATION_JSON).content(content))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        var stored = checkItemMapper.findByTaskIdAndId(8501L, itemId);
+        assertThat(stored.getCheckResult()).isEqualTo("PASS");
+        assertThat(stored.getComment()).isEqualTo("保留结果");
+    }
+
+    @Test
+    void shouldPublishFailedItemWithoutExplanation() throws Exception {
+        long itemId = createCheckItem(8501L);
+        mockMvc.perform(put("/tasks/8501/check-items/batch")
+                        .header("userId", "BMS020").header("userName", "测试用户")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].opinion.id").isNumber())
+                .andExpect(jsonPath("$.data[0].opinion.comment").value(""));
+        assertThat(checkItemMapper.findByTaskIdAndId(8501L, itemId).getCheckResult()).isEqualTo("FAIL");
+    }
+
+    @Test
+    void shouldStillRejectUnauthorizedEmptySubmissionsAndInvalidItemData() throws Exception {
+        long itemId = createCheckItem(8501L);
+        mockMvc.perform(put("/tasks/8501/check-items/batch")
+                        .header("userId", "BMS999").header("userName", "无关人员")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"items\":[]}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
+                        .header("userId", "BMS999").header("userName", "无关人员")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        for (String content : new String[]{"{\"items\":[{}]}", "{\"items\":[null]}",
+                "{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"UNKNOWN\"}]}"}) {
+            mockMvc.perform(put("/tasks/8501/check-items/batch")
+                            .header("userId", "BMS020").header("userName", "测试用户")
+                            .contentType(MediaType.APPLICATION_JSON).content(content))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(checkItemMapper.findByTaskIdAndId(8501L, itemId).getStatus()).isEqualTo("PENDING");
+    }
+
+    private long createCheckItem(long taskId) throws Exception {
+        taskMapper.insert(task(taskId));
+        mockMvc.perform(post("/check-item-templates").header("userId", "BMS001")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"topLevelCheckItemId":9000,"reviewType":"PCB","categoryName":"提交测试","items":[{"itemName":"线距检查"}]}
+                                """))
+                .andExpect(status().isOk());
+        String response = mockMvc.perform(get("/tasks/{taskId}/check-items", taskId))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$.data[0].items[0].items[0].id")).longValue();
     }
 
     private ReviewTaskRecord task(long taskId) {

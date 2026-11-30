@@ -8,7 +8,9 @@ import com.bms.review.infrastructure.ReviewerWhitelistMapper;
 import com.bms.review.infrastructure.ReviewerWhitelistRecord;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
 import com.bms.review.domain.OpinionSeverity;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.apache.poi.ss.util.CellRangeAddress;
@@ -35,7 +37,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     private final ReviewerWhitelistMapper whitelistMapper = mock(ReviewerWhitelistMapper.class);
     private final UserCenterUserProfileClient userProfileClient = mock(UserCenterUserProfileClient.class);
     private final TaskArchiveOpinionExportApplicationService service = new TaskArchiveOpinionExportApplicationService(
-            taskMapper, opinionMapper, whitelistMapper, userProfileClient);
+            taskMapper, opinionMapper, userProfileClient);
 
     @Test
     void shouldExportOneSheetPerRoleAndOneRowPerReply() throws Exception {
@@ -43,9 +45,9 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setReviewType("PCB");
         task.setId(101L); task.setProjectName("BMS"); task.setDesignName("控制板"); task.setStatus("FINISHED");
         task.setReviewerAssignments("EMC_EXPERT:BMS010;STRUCTURE_EXPERT:BMS011");
-        ReviewOpinionRecord emcOpinion = opinion(1L, OpinionSourceType.PCB_REVIEW, "BMS010", "王工", OpinionSeverity.SERIOUS,
+        ReviewOpinionRecord emcOpinion = opinion(1L, ReviewRole.EMC_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS010", "王工", OpinionSeverity.SERIOUS,
                 "<p>CANH<br/>CANL</p><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9J6v8AAAAASUVORK5CYII=' />", "CAN 总线问题");
-        ReviewOpinionRecord structureOpinion = opinion(2L, OpinionSourceType.PCB_STRUCTURE_REVIEW, "BMS011", "张工", OpinionSeverity.GENERAL,
+        ReviewOpinionRecord structureOpinion = opinion(2L, ReviewRole.STRUCTURE_EXPERT, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, "BMS011", "张工", OpinionSeverity.GENERAL,
                 "<p>结构位置第一行<br/>结构位置第二行<br/>结构位置第三行<br/>结构位置第四行</p>", "结构问题");
         OpinionReplyRecord firstReply = reply(21L, "ACCEPT", "已调整"); OpinionReplyRecord secondReply = reply(22L, "REJECT", "保留原设计");
         OpinionConfirmationRecord confirmation = new OpinionConfirmationRecord(); confirmation.setId(31L); confirmation.setReplyId(21L); confirmation.setPassed(true); confirmation.setComment("确认通过");
@@ -55,8 +57,6 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         when(opinionMapper.findConfirmationsByOpinionId(1L)).thenReturn(List.of(confirmation));
         when(opinionMapper.findRepliesByOpinionId(2L)).thenReturn(List.of());
         when(opinionMapper.findConfirmationsByOpinionId(2L)).thenReturn(List.of());
-        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS010")))
-                .thenReturn(List.of(whitelistRole("BMS010", "EMC_EXPERT")));
 
         TaskArchiveOpinionExportApplicationService.ExportedExcel exported = service.export(101L);
 
@@ -69,7 +69,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
             assertThat(emc.getRow(1).getCell(1).getStringCellValue()).isEqualTo("王工");
             assertThat(emc.getMergedRegions()).contains(new CellRangeAddress(1, 1, 1, 7));
             assertThat(emc.getRow(2).getCell(0).getStringCellValue()).isEqualTo("序号");
-            assertThat(emc.getRow(3).getCell(1).getStringCellValue()).isEqualTo("专家评审");
+            assertThat(emc.getRow(3).getCell(1).getStringCellValue()).isEqualTo("EMC评审");
             assertThat(emc.getRow(3).getCell(2).getStringCellValue()).contains("CANH", "[图片]");
             assertThat(emc.getRow(3).getHeightInPoints()).isGreaterThan(48F);
             assertThat(workbook.getAllPictures()).hasSize(2);
@@ -88,7 +88,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
             assertThat(structure.getRow(3).getHeightInPoints()).isGreaterThanOrEqualTo(48F);
             assertThat(structure.getRow(3).getCell(6).getStringCellValue()).isEqualTo("待设计者答复");
         }
-        verifyNoInteractions(userProfileClient);
+        verifyNoInteractions(userProfileClient, whitelistMapper);
     }
 
     @Test
@@ -121,13 +121,11 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         pcbTask.setId(103L);
         pcbTask.setProjectName("PCB任务");
         pcbTask.setStatus("FINISHED");
-        ReviewOpinionRecord noOpinion = opinion(3L, OpinionSourceType.PCB_REVIEW, "BMS012", "李工",
+        ReviewOpinionRecord noOpinion = opinion(3L, ReviewRole.PCB_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS012", "李工",
                 OpinionSeverity.GENERAL, "无意见，确认提交", "无意见，确认提交");
         noOpinion.setNoOpinion(true);
         when(taskMapper.findById(103L)).thenReturn(pcbTask);
         when(opinionMapper.findByTaskId(103L)).thenReturn(List.of(noOpinion));
-        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS012")))
-                .thenReturn(List.of(whitelistRole("BMS012", "PCB_EXPERT")));
 
         TaskArchiveOpinionExportApplicationService.ExportedExcel pcbExport = service.export(103L);
 
@@ -152,13 +150,11 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setReviewType("SCHEMATIC");
         task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT");
         task.setStatus("FINISHED");
-        ReviewOpinionRecord noOpinion = opinion(4L, OpinionSourceType.SCHEMATIC_REVIEW, "BMS013", "赵工",
+        ReviewOpinionRecord noOpinion = opinion(4L, ReviewRole.HARDWARE_EXPERT, TaskStatus.SCHEMATIC_REVIEWING, "BMS013", "赵工",
                 OpinionSeverity.GENERAL, "无意见，确认提交", "无意见，确认提交");
         noOpinion.setNoOpinion(true);
         when(taskMapper.findById(104L)).thenReturn(task);
         when(opinionMapper.findByTaskId(104L)).thenReturn(List.of(noOpinion));
-        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS013")))
-                .thenReturn(List.of(whitelistRole("BMS013", "HARDWARE_EXPERT")));
 
         TaskArchiveOpinionExportApplicationService.ExportedExcel exported = service.export(104L);
 
@@ -197,20 +193,18 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     }
 
     @Test
-    void shouldMapPcbReviewOpinionToHardwareReviewByWhitelistRole() throws Exception {
+    void shouldExportUsingPersistedRoleWithoutConsultingWhitelist() throws Exception {
         ReviewTaskRecord task = new ReviewTaskRecord();
         task.setReviewType("PCB");
         task.setId(105L);
         task.setProjectName("PCB任务");
         task.setStatus("FINISHED");
-        ReviewOpinionRecord opinion = opinion(5L, OpinionSourceType.PCB_REVIEW, "BMS014", "陈工",
+        ReviewOpinionRecord opinion = opinion(5L, ReviewRole.HARDWARE_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS014", "陈工",
                 OpinionSeverity.GENERAL, "位置", "问题描述");
         when(taskMapper.findById(105L)).thenReturn(task);
         when(opinionMapper.findByTaskId(105L)).thenReturn(List.of(opinion));
         when(opinionMapper.findRepliesByOpinionId(5L)).thenReturn(List.of());
         when(opinionMapper.findConfirmationsByOpinionId(5L)).thenReturn(List.of());
-        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS014")))
-                .thenReturn(List.of(whitelistRole("BMS014", "HARDWARE_EXPERT")));
 
         TaskArchiveOpinionExportApplicationService.ExportedExcel exported = service.export(105L);
 
@@ -221,10 +215,10 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         }
     }
 
-    private ReviewOpinionRecord opinion(long id, OpinionSourceType sourceType, String raisedByEmployeeNo, String raisedByName,
+    private ReviewOpinionRecord opinion(long id, ReviewRole reviewRole, TaskStatus stage, String raisedByEmployeeNo, String raisedByName,
                                         OpinionSeverity severity, String richText, String comment) {
         ReviewOpinionRecord record = new ReviewOpinionRecord();
-        record.setId(id); record.setSourceType(sourceType); record.setRaisedByEmployeeNo(raisedByEmployeeNo); record.setRaisedByName(raisedByName); record.setSeverity(severity); record.setRichText(richText); record.setComment(comment);
+        record.setId(id); record.setReviewRole(reviewRole); record.setOpinionType(OpinionType.REVIEW); record.setReviewStage(stage); record.setRaisedByEmployeeNo(raisedByEmployeeNo); record.setRaisedByName(raisedByName); record.setSeverity(severity); record.setRichText(richText); record.setComment(comment);
         return record;
     }
 

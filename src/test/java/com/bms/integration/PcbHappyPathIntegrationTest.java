@@ -108,9 +108,7 @@ class PcbHappyPathIntegrationTest {
     }
 
     private void submitNoOpinion(long taskId, String sourceType, String employeeNo) throws Exception {
-        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sourceType\":\"" + sourceType + "\"}")
+        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"" + sourceType + "\"}")
                         .header("userId", employeeNo)
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk());

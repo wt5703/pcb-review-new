@@ -65,7 +65,7 @@ class PcbBranchIntegrationTest {
         if(structure) assigned.add(new TaskReviewerAssignment(ReviewRole.STRUCTURE_EXPERT,List.of(ENGINEER)));
         task.setReviewRoles(String.join(",",assigned.stream().map(a->a.reviewRole().name()).toList()));
         task.setReviewerAssignments(TaskReviewerAssignmentCodec.encode(assigned)); tasks.insert(task);
-        opinionMapper.insertSubmission(TASK,OpinionSourceType.PCB_REVIEW,"BMS003");
+        opinionMapper.insertSubmission(TASK, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT,"BMS003");
     }
     private void start(boolean process,boolean structure) {
         create(process,structure);
@@ -94,7 +94,7 @@ class PcbBranchIntegrationTest {
         step(WorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER);
         step(WorkflowAction.ASSIGN_STRUCTURE_MUTUAL_REVIEWER,LEADER,CHECKER);
     }
-    private void complete(String operator,OpinionSourceType source) { opinions.submitNoOpinion(TASK,source,operator,"评审人"); }
+    private void complete(String operator,ReviewRole source) { opinions.submitNoOpinion(TASK,operator,"评审人"); }
     private void toMainMutual() { workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT,"继续",List.of(),List.of()),DESIGNER); }
     private void assertStatus(String branch,PcbBranchStatus status) { assertThat(branches.find(TASK,branch).getStatus()).isEqualTo(status); }
 
@@ -106,14 +106,14 @@ class PcbBranchIntegrationTest {
             assertThat(f.getFromStatus()).isEqualTo("PCB_EXPERT_REVIEWING");
             assertThat(f.getToStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
         });
-        assertThatThrownBy(()->complete(PROCESS,OpinionSourceType.PCB_PROCESS_REVIEW)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->complete(PROCESS,ReviewRole.PROCESS_EXPERT)).isInstanceOf(BusinessException.class);
         result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.FAIL);
         var processOpinion=opinionMapper.findByTaskId(TASK).get(0);
-        assertThat(processOpinion.getSourceType()).isEqualTo(OpinionSourceType.PCB_PROCESS_REVIEW);
-        assertThatThrownBy(()->complete(PROCESS,OpinionSourceType.PCB_PROCESS_REVIEW)).isInstanceOf(BusinessException.class);
+        assertThat(processOpinion.getReviewRole()).isEqualTo(ReviewRole.PROCESS_EXPERT);
+        assertThatThrownBy(()->complete(PROCESS,ReviewRole.PROCESS_EXPERT)).isInstanceOf(BusinessException.class);
         opinions.reply(processOpinion.getId(),new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT,"已修改"),DESIGNER);
         opinions.confirm(processOpinion.getId(),new OpinionApplicationService.ConfirmOpinionCommand(true,"通过"),PROCESS);
-        complete(PROCESS,OpinionSourceType.PCB_PROCESS_REVIEW);
+        complete(PROCESS,ReviewRole.PROCESS_EXPERT);
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
         assertThatThrownBy(this::toMainMutual).isInstanceOf(BusinessException.class);
 
@@ -122,7 +122,7 @@ class PcbBranchIntegrationTest {
         assertThat(todos.list(ENGINEER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.REPLY_OPINION));
         assertThat(todos.list(DESIGNER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.REPLY_OPINION));
         result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.FAIL);
-        var structural=opinionMapper.findByTaskId(TASK).stream().filter(o->o.getSourceType()==OpinionSourceType.PCB_STRUCTURE_REVIEW).findFirst().orElseThrow();
+        var structural=opinionMapper.findByTaskId(TASK).stream().filter(o->o.getReviewRole()==ReviewRole.STRUCTURE_EXPERT).findFirst().orElseThrow();
         opinions.reply(structural.getId(),new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT,"工程师修正"),ENGINEER);
         assertThatThrownBy(()->opinions.reply(structural.getId(),new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT,"重复答复"),DESIGNER)).isInstanceOf(BusinessException.class);
         opinions.confirm(structural.getId(),new OpinionApplicationService.ConfirmOpinionCommand(false,"继续修改"),CHECKER);
@@ -131,7 +131,7 @@ class PcbBranchIntegrationTest {
         assertThat(items.findByTaskIdAndId(TASK,structural.getSourceItemId()).getCheckResult()).isEqualTo("PASS");
         assertStatus("STRUCTURE",PcbBranchStatus.MUTUAL_REVIEWING);
         assertThatThrownBy(()->upload(FileCategory.PCB_STRUCTURE_DESIGNER_REVIEW,DESIGNER)).isInstanceOf(BusinessException.class);
-        complete(CHECKER,OpinionSourceType.PCB_STRUCTURE_REVIEW);
+        complete(CHECKER,ReviewRole.STRUCTURE_EXPERT);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
         assertThatThrownBy(()->upload(FileCategory.PCB_STRUCTURE_REVIEW,ENGINEER)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(()->upload(FileCategory.PCB_STRUCTURE_DESIGNER_REVIEW,ENGINEER)).isInstanceOf(BusinessException.class);
@@ -162,7 +162,7 @@ class PcbBranchIntegrationTest {
         assertThat(todos.list(LEADER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.ASSIGN_REVIEWERS).doesNotContain(MyTaskAction.REVIEW));
         assertThatThrownBy(()->step(WorkflowAction.ASSIGN_STRUCTURE_MUTUAL_REVIEWER,LEADER,ENGINEER)).isInstanceOf(BusinessException.class);
         step(WorkflowAction.ASSIGN_STRUCTURE_MUTUAL_REVIEWER,LEADER,CHECKER);
-        assertThatThrownBy(()->complete(ENGINEER,OpinionSourceType.PCB_STRUCTURE_REVIEW)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->complete(ENGINEER,ReviewRole.STRUCTURE_EXPERT)).isInstanceOf(BusinessException.class);
     }
 
     @Test void independentlyPreservesSelfAndMutualResultsWhenTemplateChanges() {
@@ -177,12 +177,12 @@ class PcbBranchIntegrationTest {
         assertThat(items.findByTaskIdAndId(TASK,mutual).getComment()).isEqualTo("保留的草稿");
         assertThat(items.findByScene(TASK,"STRUCTURE_MUTUAL",CHECKER,1)).hasSize(6);
         assertThatThrownBy(()->checks.submit(TASK,self,new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.FAIL,"越权",null),CHECKER,"互检人")).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(()->complete(CHECKER,OpinionSourceType.PCB_STRUCTURE_REVIEW)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->complete(CHECKER,ReviewRole.STRUCTURE_EXPERT)).isInstanceOf(BusinessException.class);
     }
 
     @Test void returnStartsNewRoundAndCannotReuseOldFilesOrOverwritePreviousChecks() {
         start(false,true); structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
-        complete(CHECKER,OpinionSourceType.PCB_STRUCTURE_REVIEW);
+        complete(CHECKER,ReviewRole.STRUCTURE_EXPERT);
         upload(FileCategory.PCB_STRUCTURE_DESIGNER_REVIEW,DESIGNER); upload(FileCategory.PCB_STRUCTURE_REVIEW,ENGINEER); toMainMutual();
         long oldSelf=items.findByScene(TASK,"STRUCTURE_SELF",ENGINEER,1).stream().filter(i->i.getCheckResult()!=null).findFirst().orElseThrow().getId();
         workflow.returnTo(TASK,TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,"重新检查",CHECKER);
@@ -197,7 +197,7 @@ class PcbBranchIntegrationTest {
     @Test void processOnlyCompletesWithoutAnyStructureFileAndCannotStartUnselectedBranch() {
         start(true,false);
         assertThatThrownBy(()->step(WorkflowAction.START_PCB_STRUCTURE_REVIEW,DESIGNER,LEADER)).isInstanceOf(BusinessException.class);
-        result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,OpinionSourceType.PCB_PROCESS_REVIEW);
+        result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS_EXPERT);
         toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
@@ -217,11 +217,11 @@ class PcbBranchIntegrationTest {
         workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_PROCESS_REVIEW,"开启",List.of(),List.of()),DESIGNER);
         long first=leaf(CheckScene.PROCESS_SELF,PROCESS), second=leaf(CheckScene.PROCESS_SELF,ENGINEER);
         assertThat(first).isNotEqualTo(second);
-        result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,OpinionSourceType.PCB_PROCESS_REVIEW);
+        result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS_EXPERT);
         assertStatus("PROCESS",PcbBranchStatus.REVIEWING);
         assertThatThrownBy(this::toMainMutual).isInstanceOf(BusinessException.class);
         assertThat(items.findByTaskIdAndId(TASK,second).getCheckResult()).isNull();
-        result(CheckScene.PROCESS_SELF,ENGINEER,CheckResult.NC); complete(ENGINEER,OpinionSourceType.PCB_PROCESS_REVIEW);
+        result(CheckScene.PROCESS_SELF,ENGINEER,CheckResult.NC); complete(ENGINEER,ReviewRole.PROCESS_EXPERT);
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
         toMainMutual();
     }
@@ -300,7 +300,7 @@ class PcbBranchIntegrationTest {
         step(WorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER);
         assertThatThrownBy(()->files.unbindFile(TASK,submitted.getFileId(),ENGINEER)).isInstanceOf(BusinessException.class);
         workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",LEADER);
-        complete("BMS003",OpinionSourceType.PCB_REVIEW);
+        complete("BMS003",ReviewRole.PCB_EXPERT);
         workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_STRUCTURE_REVIEW,"开启",List.of(),List.of()),DESIGNER);
         assertThatThrownBy(()->files.unbindFile(TASK,submitted.getFileId(),ENGINEER)).isInstanceOf(BusinessException.class);
     }
@@ -310,7 +310,7 @@ class PcbBranchIntegrationTest {
         jdbc.update("UPDATE review_task SET review_type='ECN', ecn_review_type='PCB', change_reason='结构变更' WHERE id=?",TASK);
         workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_STRUCTURE_REVIEW,"开启",List.of(),List.of()),DESIGNER);
         structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
-        complete(CHECKER,OpinionSourceType.PCB_STRUCTURE_REVIEW);
+        complete(CHECKER,ReviewRole.STRUCTURE_EXPERT);
         upload(FileCategory.PCB_STRUCTURE_DESIGNER_REVIEW,DESIGNER); upload(FileCategory.PCB_STRUCTURE_REVIEW,ENGINEER);
         assertStatus("STRUCTURE",PcbBranchStatus.FINISHED); toMainMutual();
         assertThat(tasks.findById(TASK).getReviewType()).isEqualTo("ECN");

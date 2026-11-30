@@ -21,28 +21,34 @@ public interface TaskCheckItemMapper {
     @Select("SELECT COALESCE(MAX(id), 0) + 1 FROM task_check_item")
     long nextId();
 
-    @Insert("INSERT INTO task_check_item (check_scene, checker_employee_no, branch_round, id, task_id, item_id, parent_id, sort_no, check_status) "
-            + "VALUES (#{checkScene}, #{checkerEmployeeNo}, #{branchRound}, #{id}, #{taskId}, #{itemId}, #{parentId}, #{sortNo}, #{status})")
+    @Insert("INSERT INTO task_check_item (review_role, check_scene, checker_employee_no, branch_round, id, task_id, item_id, parent_id, sort_no, check_status) "
+            + "VALUES (#{reviewRole}, #{checkScene}, #{checkerEmployeeNo}, #{branchRound}, #{id}, #{taskId}, #{itemId}, #{parentId}, #{sortNo}, #{status})")
     int insert(TaskCheckItemRecord record);
 
     @Update("UPDATE task_check_item SET parent_id=#{parentId}, sort_no=#{sortNo}, updated_at=CURRENT_TIMESTAMP "
             + "WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id}")
     int refreshTemplateSnapshot(TaskCheckItemRecord record);
 
-    @Select("SELECT check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, "
+    @Select("SELECT review_role AS reviewRole, check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, "
             + "check_result AS checkResult, check_comment AS comment, rich_text AS richText, check_status AS status FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND check_scene='MAIN' ORDER BY sort_no, id")
     List<TaskCheckItemRecord> findByTaskId(long taskId);
 
-    @Select("SELECT check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, "
+    @Select("SELECT review_role AS reviewRole, check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, "
             + "check_result AS checkResult, check_comment AS comment, rich_text AS richText, check_status AS status FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id}")
     TaskCheckItemRecord findByTaskIdAndId(long taskId, long id);
 
-    @Select("SELECT check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, "
+    @Select("SELECT review_role AS reviewRole, check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, "
             + "id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, "
             + "check_result AS checkResult, check_comment AS comment, rich_text AS richText, check_status AS status "
             + "FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND check_scene=#{scene} "
             + "AND checker_employee_no=#{employeeNo} AND branch_round=#{round} ORDER BY sort_no,id")
     List<TaskCheckItemRecord> findByScene(long taskId, String scene, String employeeNo, int round);
+
+    @Select("SELECT review_role AS reviewRole, check_scene AS checkScene, checker_employee_no AS checkerEmployeeNo, branch_round AS branchRound, "
+            + "id, task_id AS taskId, item_id AS itemId, parent_id AS parentId, sort_no AS sortNo, check_result AS checkResult, "
+            + "check_comment AS comment, rich_text AS richText, check_status AS status FROM task_check_item "
+            + "WHERE delete_status=0 AND task_id=#{taskId} AND check_scene='EXPERT_REVIEW' AND checker_employee_no=#{employeeNo} AND review_role=#{reviewRole} ORDER BY sort_no,id")
+    List<TaskCheckItemRecord> findExpertItems(long taskId, String employeeNo, com.bms.review.domain.ReviewRole reviewRole);
 
     @Select("SELECT EXISTS (SELECT 1 FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND parent_id=#{parentId})")
     boolean hasChildren(Long taskId, long parentId);

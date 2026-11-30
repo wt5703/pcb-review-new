@@ -39,7 +39,9 @@ CREATE TABLE review_opinion (
     id BIGINT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     task_id BIGINT NOT NULL,
-    source_type VARCHAR(64) NOT NULL,
+    review_role VARCHAR(32) NOT NULL COMMENT '意见专业：EMC/HARDWARE/STRUCTURE/PROCESS/PCB_EXPERT',
+    opinion_type VARCHAR(32) NOT NULL COMMENT 'REVIEW评审意见（含额外意见），MUTUAL_CHECK_ITEM互检单意见',
+    review_stage VARCHAR(64) NOT NULL COMMENT '意见产生的流程阶段，独立于分类',
     source_item_id BIGINT,
     severity VARCHAR(32) NOT NULL,
     is_no_opinion BOOLEAN NOT NULL DEFAULT FALSE,
@@ -52,18 +54,20 @@ CREATE TABLE review_opinion (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_review_opinion_task_status (task_id, opinion_status, raised_by_employee_no),
-    INDEX idx_review_opinion_task_draft (task_id, is_draft)
+    INDEX idx_review_opinion_task_draft (task_id, is_draft),
+    INDEX idx_review_opinion_classification (task_id, review_role, opinion_type, review_stage)
 ) COMMENT='评审意见表';
 
 CREATE TABLE review_submission (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     task_id BIGINT NOT NULL COMMENT '评审任务 ID',
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
-    source_type VARCHAR(64) NOT NULL COMMENT '评审来源；互检统一使用 MUTUAL_CHECK_ITEM',
+    review_stage VARCHAR(64) NOT NULL COMMENT '本次评审完成对应的流程阶段',
+    review_role VARCHAR(32) NOT NULL COMMENT '本次完成的评审专业，同一角色的两种意见合并完成',
     reviewer_employee_no VARCHAR(64) NOT NULL COMMENT '点击评审完成的人员工号',
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '点击评审完成的时间',
-    active_source_type VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN source_type ELSE NULL END),
-    UNIQUE KEY uk_review_submission_active (task_id, active_source_type, reviewer_employee_no)
+    active_review_stage VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN review_stage ELSE NULL END),
+    UNIQUE KEY uk_review_submission_active (task_id, active_review_stage, review_role, reviewer_employee_no)
 ) COMMENT='评审完成记录；重新开启阶段时逻辑删除旧记录，重新完成时新增';
 
 CREATE TABLE review_file (
@@ -129,6 +133,7 @@ CREATE TABLE check_item_template (
 ) COMMENT='检查项模板表';
 
 CREATE TABLE task_check_item (
+    review_role VARCHAR(32) COMMENT '检查单所属专业，专家场景按角色隔离',
     check_scene VARCHAR(32) NOT NULL DEFAULT 'MAIN',
     checker_employee_no VARCHAR(64) NOT NULL DEFAULT '',
     branch_round INT NOT NULL DEFAULT 0,

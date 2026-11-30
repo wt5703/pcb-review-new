@@ -4,14 +4,11 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
 import com.bms.review.domain.OpinionSeverity;
-import com.bms.review.domain.OpinionSourceType;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.OpinionConfirmationRecord;
 import com.bms.review.infrastructure.OpinionReplyRecord;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewOpinionRecord;
-import com.bms.review.infrastructure.ReviewerWhitelistMapper;
-import com.bms.review.infrastructure.ReviewerWhitelistRecord;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignmentCodec;
 import com.bms.task.domain.TaskStatus;
@@ -54,15 +51,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class TaskArchiveOpinionExportApplicationService {
-    private static final Set<OpinionSourceType> EXPERT_OPINION_SOURCE_TYPES = EnumSet.of(
-            OpinionSourceType.PCB_REVIEW,
-            OpinionSourceType.SCHEMATIC_REVIEW,
-            OpinionSourceType.PCB_PROCESS_REVIEW,
-            OpinionSourceType.PCB_STRUCTURE_REVIEW);
-    private static final List<ReviewRole> PCB_REVIEW_ROLE_PRIORITY = List.of(
-            ReviewRole.PCB_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.HARDWARE_EXPERT);
-    private static final List<ReviewRole> SCHEMATIC_REVIEW_ROLE_PRIORITY = List.of(
-            ReviewRole.EMC_EXPERT, ReviewRole.HARDWARE_EXPERT);
     private static final String[] HEADERS = {"序号", "评审阶段", "位置", "问题描述", "提出人", "严重等级", "处理情况", "提出人确认"};
     private static final String[] SCHEMATIC_HEADERS = {"评审问题序号", "评审问题提出时间", "评审对象", "问题描述", "问题等级", "原因分析",
             "处理措施", "计划解决时间", "实际解决时间", "责任人", "状态", "备注"};
@@ -73,15 +61,12 @@ public class TaskArchiveOpinionExportApplicationService {
     private static final float DEFAULT_IMAGE_HEIGHT_POINTS = 160F;
     private final ReviewTaskMapper taskMapper;
     private final ReviewOpinionMapper opinionMapper;
-    private final ReviewerWhitelistMapper whitelistMapper;
     private final UserCenterUserProfileClient userProfileClient;
 
     public TaskArchiveOpinionExportApplicationService(ReviewTaskMapper taskMapper, ReviewOpinionMapper opinionMapper,
-                                                       ReviewerWhitelistMapper whitelistMapper,
                                                        UserCenterUserProfileClient userProfileClient) {
         this.taskMapper = taskMapper;
         this.opinionMapper = opinionMapper;
-        this.whitelistMapper = whitelistMapper;
         this.userProfileClient = userProfileClient;
     }
 
@@ -119,7 +104,7 @@ public class TaskArchiveOpinionExportApplicationService {
         Map<ReviewRole, List<SchematicExportRow>> result = emptyRowsByConfiguredRole(configuredRoles);
         taskOpinions(task.getId()).stream()
                 .filter(opinion -> !opinion.isDraft())
-                .filter(opinion -> opinion.getSourceType() == OpinionSourceType.SCHEMATIC_REVIEW)
+                .filter(opinion -> opinion.getReviewStage() == TaskStatus.SCHEMATIC_REVIEWING)
                 .sorted(Comparator.comparing(ReviewOpinionRecord::getId))
                 .forEach(opinion -> addRows(result, configuredRoles, rolesForOpinion(opinion, configuredRoles),
                         schematicRowsForOpinion(opinion, reviewObject, responsiblePerson)));
@@ -164,7 +149,9 @@ public class TaskArchiveOpinionExportApplicationService {
     }
 
     private boolean isExpertOpinion(ReviewOpinionRecord opinion) {
-        return EXPERT_OPINION_SOURCE_TYPES.contains(opinion.getSourceType());
+        return opinion.getReviewStage() == TaskStatus.PCB_EXPERT_REVIEWING
+                || opinion.getReviewStage() == TaskStatus.SCHEMATIC_REVIEWING
+                || opinion.getReviewStage() == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
     }
 
     /** MyBatis 正常返回空集合；这里额外兼容测试桩或历史实现返回 null 的情况。 */
@@ -174,40 +161,8 @@ public class TaskArchiveOpinionExportApplicationService {
     }
 
     private ReviewRole rolesForOpinion(ReviewOpinionRecord opinion, List<ReviewRole> configuredRoles) {
-        return switch (opinion.getSourceType()) {
-            case PCB_REVIEW -> whitelistReviewRole(opinion, availableRoles(PCB_REVIEW_ROLE_PRIORITY, configuredRoles));
-            case SCHEMATIC_REVIEW -> whitelistReviewRole(opinion, availableRoles(SCHEMATIC_REVIEW_ROLE_PRIORITY, configuredRoles));
-            case PCB_PROCESS_REVIEW -> ReviewRole.PROCESS_EXPERT;
-            case PCB_STRUCTURE_REVIEW -> ReviewRole.STRUCTURE_EXPERT;
-            case MUTUAL_CHECK_ITEM, MUTUAL_EXTRA -> throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检意见不支持归档专家意见导出");
-        };
-    }
-
-    private List<ReviewRole> availableRoles(List<ReviewRole> rolePriority, List<ReviewRole> configuredRoles) {
-        return configuredRoles.isEmpty() ? rolePriority : rolePriority.stream()
-                .filter(configuredRoles::contains)
-                .toList();
-    }
-
-    /**
-     * PCB、原理图评审共用同一意见来源时，按提出人的白名单角色决定导出工作表。
-     * 一人具有多个可用角色时，按调用方给出的业务优先级归类，保证一条意见只导出一次。
-     */
-    private ReviewRole whitelistReviewRole(ReviewOpinionRecord opinion, List<ReviewRole> rolePriority) {
-        String employeeNo = opinion.getRaisedByEmployeeNo();
-        if (employeeNo == null || employeeNo.isBlank()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审意见缺少提出人工号，无法确定导出角色");
-        }
-        List<ReviewerWhitelistRecord> roleRecords = whitelistMapper.findRolesByEmployeeNos(List.of(employeeNo));
-        Set<String> whitelistRoles = (roleRecords == null ? List.<ReviewerWhitelistRecord>of() : roleRecords).stream()
-                .map(ReviewerWhitelistRecord::getReviewRole)
-                .filter(role -> role != null && !role.isBlank())
-                .collect(Collectors.toSet());
-        return rolePriority.stream()
-                .filter(role -> whitelistRoles.contains(role.name()))
-                .findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
-                        "提出人" + employeeNo + "未配置可用于" + opinion.getSourceType() + "的白名单角色"));
+        if (opinion.getReviewRole() == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见未记录评审角色");
+        return opinion.getReviewRole();
     }
 
     private List<ReviewRole> configuredReviewRoles(ReviewTaskRecord task) {
@@ -257,7 +212,7 @@ public class TaskArchiveOpinionExportApplicationService {
     }
 
     private ExportRow row(ReviewOpinionRecord opinion, String handling, String confirmation) {
-        return new ExportRow(phaseName(opinion.getSourceType()), richTextContent(opinion.getRichText()), opinion.getComment(),
+        return new ExportRow(opinion.getReviewRole().displayName(), richTextContent(opinion.getRichText()), opinion.getComment(),
                 raisedByName(opinion), severityName(opinion.getSeverity()), handling, confirmation);
     }
 
@@ -396,7 +351,6 @@ public class TaskArchiveOpinionExportApplicationService {
         if (!TaskStatus.FINISHED.name().equals(task.getStatus())) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "任务尚未结束，不能导出归档意见"); return task;
     }
     private String sheetName(ReviewRole role) { return role.displayName(); }
-    private String phaseName(OpinionSourceType sourceType) { return switch (sourceType) { case PCB_PROCESS_REVIEW -> "工艺评审"; case PCB_STRUCTURE_REVIEW -> "结构评审"; default -> "专家评审"; }; }
     private String severityName(OpinionSeverity severity) { return severity == null ? OpinionSeverity.GENERAL.displayName() : severity.displayName(); }
     private String handlingName(OpinionReplyRecord reply) { String action = switch (reply.getReplyType()) { case "ACCEPT" -> "接受并修改"; case "ACCEPT_NO_CHANGE" -> "接受不修改"; case "REJECT" -> "不接受"; default -> reply.getReplyType(); }; return reply.getReason() == null || reply.getReason().isBlank() ? action : action + "：" + reply.getReason(); }
     private String confirmationName(OpinionConfirmationRecord confirmation) { if (confirmation == null) return "待专家确认"; String result = Boolean.TRUE.equals(confirmation.getPassed()) ? "确认通过" : "确认不通过"; return confirmation.getComment() == null || confirmation.getComment().isBlank() ? result : result + "：" + confirmation.getComment(); }

@@ -2,7 +2,9 @@ package com.bms.review.application;
 
 import com.bms.common.BusinessException;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskStatus;
 import com.bms.task.application.TaskProcessorAuthorizationService;
 import com.bms.review.domain.CheckResult;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
@@ -12,7 +14,6 @@ import com.bms.review.infrastructure.TaskCheckItemRecord;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewOpinionRecord;
 import com.bms.task.domain.ReviewType;
-import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,7 @@ import org.mockito.ArgumentCaptor;
 /**
  * @author 王涛
  * @date 2026-09-15
- * @description 验证进行中任务按当前模板生成检查项实例、结束任务通过 itemId 查询模板名称，以及不合格检查项必须带说明、NC 可为空的约束。
+ * @description 验证任务检查项模板同步、结果保存及不合格意见联动；填写内容的非空校验由前端负责。
  */
 class TaskCheckItemApplicationServiceTest {
     private final ReviewTaskMapper taskMapper = mock(ReviewTaskMapper.class);
@@ -63,15 +64,20 @@ class TaskCheckItemApplicationServiceTest {
     }
 
     @Test
-    void shouldRejectFailedCheckItemWithoutComment() {
+    void shouldSubmitFailedCheckItemWithoutComment() {
         ReviewTaskRecord task = task(TaskStatus.MUTUAL_CHECK_REVIEWING);
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(taskCheckItemMapper.findByTaskIdAndId(1001L, 51L)).thenReturn(item(51L, 31L));
+        when(templateMapper.findSnapshotById(31L)).thenReturn(template(31L, "线距检查"));
+        when(taskCheckItemMapper.submit(any(TaskCheckItemRecord.class))).thenReturn(1);
+        when(userProfileClient.getByEmployeeNo("BMS001"))
+                .thenReturn(new UserCenterUserProfileClient.UserProfile("BMS001", "王工", null, null, null));
 
-        assertThatThrownBy(() -> service.submit(1001L, 51L,
-                new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.FAIL, null, null), "BMS001", "BMS001"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("不合格检查项必须填写意见");
+        var result = service.submit(1001L, 51L,
+                new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.FAIL, null, null), "BMS001", "王工");
+        assertThat(result.result()).isEqualTo(CheckResult.FAIL);
+        assertThat(result.opinion().comment()).isEmpty();
+        verify(opinionMapper).insert(argThat(opinion -> !opinion.isDraft() && "PENDING_REPLY".equals(opinion.getStatus())));
         verify(templateMapper, never()).findEnabledByReviewType(ReviewType.PCB.name());
     }
 
@@ -130,7 +136,7 @@ class TaskCheckItemApplicationServiceTest {
         when(taskCheckItemMapper.findByTaskIdAndId(1001L, 51L)).thenReturn(checkItem);
         when(templateMapper.findSnapshotById(31L)).thenReturn(template(31L, "线距检查"));
         when(taskCheckItemMapper.submit(any(TaskCheckItemRecord.class))).thenReturn(1);
-        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L, OpinionSourceType.MUTUAL_CHECK_ITEM)).thenReturn(opinion);
+        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L)).thenReturn(opinion);
         when(opinionMapper.updateStatus(any(ReviewOpinionRecord.class))).thenReturn(1);
 
         service.submit(1001L, 51L,
@@ -153,7 +159,7 @@ class TaskCheckItemApplicationServiceTest {
         when(taskCheckItemMapper.findByTaskIdAndId(1001L, 51L)).thenReturn(checkItem);
         when(templateMapper.findSnapshotById(31L)).thenReturn(template(31L, "线距检查"));
         when(taskCheckItemMapper.submit(any(TaskCheckItemRecord.class))).thenReturn(1);
-        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L, OpinionSourceType.MUTUAL_CHECK_ITEM)).thenReturn(opinion);
+        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L)).thenReturn(opinion);
         when(opinionMapper.updateOpinion(any(ReviewOpinionRecord.class))).thenReturn(1);
         when(opinionMapper.updateStatus(any(ReviewOpinionRecord.class))).thenReturn(1);
         when(userProfileClient.getByEmployeeNo("BMS001"))
@@ -225,7 +231,7 @@ class TaskCheckItemApplicationServiceTest {
         when(taskCheckItemMapper.findByTaskIdAndId(1001L, 51L)).thenReturn(checkItem);
         when(taskCheckItemMapper.submit(any(TaskCheckItemRecord.class))).thenReturn(1);
         when(templateMapper.findSnapshotById(31L)).thenReturn(template(31L, "线距检查"));
-        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L, OpinionSourceType.MUTUAL_CHECK_ITEM)).thenReturn(draftOpinion);
+        when(opinionMapper.findActiveMutualCheckItemOpinion(1001L, 51L)).thenReturn(draftOpinion);
         when(opinionMapper.updateOpinion(any(ReviewOpinionRecord.class))).thenReturn(1);
         when(userProfileClient.getByEmployeeNo("BMS001"))
                 .thenReturn(new UserCenterUserProfileClient.UserProfile("BMS001", "王工", null, null, null));
@@ -349,6 +355,7 @@ class TaskCheckItemApplicationServiceTest {
         TaskCheckItemRecord record = new TaskCheckItemRecord();
         record.setId(id);
         record.setItemId(itemId);
+        record.setTaskId(1001L);
         record.setParentId(41L);
         record.setSortNo(1);
         record.setStatus("PENDING");

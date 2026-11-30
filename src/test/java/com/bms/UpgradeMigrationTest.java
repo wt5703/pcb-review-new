@@ -67,11 +67,11 @@ class UpgradeMigrationTest {
         jdbc.update("INSERT INTO check_item_template (id,item_name) VALUES (1,?)", "检查".repeat(500));
         assertThat(jdbc.queryForObject("SELECT LENGTH(item_name) FROM check_item_template WHERE id=1", Integer.class)).isEqualTo(1000);
 
-        jdbc.update("INSERT INTO review_submission(task_id,source_type,reviewer_employee_no) VALUES (1,'PCB_REVIEW','BMS002')");
-        assertThatThrownBy(() -> jdbc.update("INSERT INTO review_submission(task_id,source_type,reviewer_employee_no) VALUES (1,'PCB_REVIEW','BMS002')"))
+        jdbc.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES (1,'PCB_EXPERT_REVIEWING','PCB_EXPERT','BMS002')");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES (1,'PCB_EXPERT_REVIEWING','PCB_EXPERT','BMS002')"))
                 .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
         jdbc.update("UPDATE review_submission SET delete_status=1 WHERE task_id=1");
-        jdbc.update("INSERT INTO review_submission(task_id,source_type,reviewer_employee_no) VALUES (1,'PCB_REVIEW','BMS002')");
+        jdbc.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES (1,'PCB_EXPERT_REVIEWING','PCB_EXPERT','BMS002')");
         jdbc.update("UPDATE task_check_item SET delete_status=1 WHERE id=1");
         jdbc.update("INSERT INTO task_check_item(id,task_id,item_id) VALUES (2,1,10)");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_submission WHERE task_id=1 AND reviewer_employee_no='BMS002'", Integer.class)).isEqualTo(2);
@@ -81,8 +81,9 @@ class UpgradeMigrationTest {
     @Test
     void doesNotInferExplicitReviewCompletionFromClosedOpinions() {
         migrate();
-        assertThat(jdbc.queryForList("SELECT CONCAT(source_type, ':', reviewer_employee_no) FROM review_submission ORDER BY reviewer_employee_no", String.class))
+        assertThat(jdbc.queryForList("SELECT CONCAT(review_stage, ':', review_role, ':', reviewer_employee_no) FROM review_submission ORDER BY reviewer_employee_no", String.class))
                 .isEmpty(); // 意见通过不等于点击评审完成，当前升级脚本不自动补齐完成记录。
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_opinion WHERE review_role IS NOT NULL OR opinion_type IS NOT NULL OR review_stage IS NOT NULL", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT optional_workflow_version FROM review_task WHERE id=1", Integer.class)).isEqualTo(1);
         jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(2,1,10,'STRUCTURE_SELF','E1',1)");
         jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(3,1,10,'STRUCTURE_MUTUAL','E2',1)");

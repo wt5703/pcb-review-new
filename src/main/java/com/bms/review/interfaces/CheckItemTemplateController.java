@@ -36,7 +36,7 @@ import java.util.List;
 @RestController
 @Validated
 @RequestMapping("/check-item-templates")
-@Tag(name = "互检检查项模板", description = "支持 Excel 按工作表、类别、检查项三级导入及查询，兼容已有两级模板。")
+@Tag(name = "互检检查项模板", description = "支持 PCB、原理图、EMC、工艺、结构五种模板，按工作表、类别、检查项三级导入及查询，兼容已有两级模板。")
 public class CheckItemTemplateController {
     private final CheckItemTemplateApplicationService templateApplicationService;
 
@@ -47,14 +47,15 @@ public class CheckItemTemplateController {
     @GetMapping("/existence")
     @Operation(summary = "检查互检单模板是否存在", description = "导入 Excel 前调用。exists=true 时，页面须经用户确认后才可在导入接口传 confirmed=true 替换旧模板。")
     ApiResponse<CheckItemTemplateApplicationService.TemplateExistenceView> checkExistence(
-            @Parameter(description = "模板所属评审类型：PCB、SCHEMATIC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
+            @Parameter(description = "模板类型：PCB、SCHEMATIC（原理图）、EMC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(templateApplicationService.checkExistence(reviewType), traceId(servletRequest));
     }
 
     @PostMapping(value = "/import", consumes = "multipart/form-data")
-    @Operation(summary = "Excel 批量导入互检检查项模板", description = "导入前先调用 existence 接口。存在旧模板时，只有 confirmed=true 才会逻辑停用旧模板并导入新模板；未确认会返回提示，不会改变旧模板。工作表名作为一级分类，空工作表保留空分类。导入会跳过“...”等占位检查项，并自动移除行首展示序号，例如“8.检查内容”会保存为“检查内容”。")
+    @Operation(summary = "Excel 批量导入互检检查项模板", description = "支持 PCB、SCHEMATIC、EMC、PROCESS、STRUCTURE 五种模板类型。EMC、工艺和结构沿用现有“类别、检查项”表头及解析、新增规则。导入前先调用 existence 接口；同类型存在旧模板时，只有 confirmed=true 才会停用该类型旧模板并导入新模板，不影响其他类型。工作表名作为一级分类，空工作表保留空分类。导入会跳过“...”等占位检查项，并自动移除行首展示序号，例如“8.检查内容”会保存为“检查内容”。")
     ApiResponse<CheckItemTemplateApplicationService.ImportResult> importWorkbook(@RequestPart("file") MultipartFile file,
+                                                                                 @Parameter(description = "模板类型：PCB、SCHEMATIC（原理图）、EMC、PROCESS（工艺）、STRUCTURE（结构）；ECN 复用具体流程模板，不单独导入", required = true)
                                                                                  @RequestParam("reviewType") @NotNull CheckTemplateType reviewType,
                                                                                  @RequestParam(value = "confirmed", defaultValue = "false") boolean confirmed,
                                                                                  HttpServletRequest servletRequest) throws IOException {
@@ -62,9 +63,9 @@ public class CheckItemTemplateController {
     }
 
     @GetMapping
-    @Operation(summary = "查询互检检查项模板", description = "返回原理图或PCB评审的互检单模板")
+    @Operation(summary = "查询互检检查项模板", description = "按指定类型返回 PCB、原理图、EMC、工艺或结构的当前启用模板，不混合其他类型数据。")
     ApiResponse<CheckItemTemplateApplicationService.TemplateListView> get(
-            @Parameter(description = "模板所属评审类型：PCB、SCHEMATIC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
+            @Parameter(description = "模板类型：PCB、SCHEMATIC（原理图）、EMC、PROCESS（工艺）、STRUCTURE（结构）", required = true) @RequestParam @NotNull CheckTemplateType reviewType,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(templateApplicationService.get(reviewType), traceId(servletRequest));
     }
@@ -136,7 +137,7 @@ public class CheckItemTemplateController {
     @Schema(description = "新增检查项类别请求")
     record CreateTemplateRequest(
             @Schema(description = "Sheet 顶级检查项 ID，作为新增大类的父级；须启用且与评审类型一致", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull Long topLevelCheckItemId,
-            @Schema(description = "适用评审类型", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull CheckTemplateType reviewType,
+            @Schema(description = "模板类型：PCB、SCHEMATIC（原理图）、EMC、PROCESS（工艺）、STRUCTURE（结构）", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull CheckTemplateType reviewType,
             @Schema(description = "检查项大类名称", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String categoryName,
             @Schema(description = "该大类包含的检查项子类；可不传或传空数组，提交顺序即展示顺序") List<@Valid TemplateItemRequest> items) {
     }

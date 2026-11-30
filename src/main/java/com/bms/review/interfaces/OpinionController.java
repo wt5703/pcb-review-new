@@ -3,7 +3,9 @@ package com.bms.review.interfaces;
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
 import com.bms.review.application.OpinionApplicationService;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewCompletionSource;
+import com.bms.review.domain.ReviewRole;
 import com.bms.review.domain.OpinionSeverity;
 import com.bms.review.domain.ReplyType;
 import com.bms.review.domain.OpinionStatus;
@@ -49,21 +51,21 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions")
-    @Operation(summary = "提出评审意见", description = "在当前任务节点提交一条具体意见。comment 保存问题描述；richText 富文本信息")
+    @Operation(summary = "提出评审意见", description = "使用 reviewRole（五种专业）与 opinionType（两种类型）组合分类。手工新增的额外意见使用 REVIEW；关联检查项的问题使用 MUTUAL_CHECK_ITEM 并传 sourceItemId。后端校验当前阶段的人员角色和检查项归属，并自动记录 reviewStage。")
     ApiResponse<OpinionApplicationService.OpinionView> raise(@PathVariable long taskId, @Valid @RequestBody RaiseOpinionRequest request,
                                                                @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
-        return ApiResponse.ok(opinionApplicationService.raise(new OpinionApplicationService.RaiseOpinionCommand(taskId, request.sourceType(),
+        return ApiResponse.ok(opinionApplicationService.raise(new OpinionApplicationService.RaiseOpinionCommand(taskId, request.reviewRole(), request.opinionType(),
                 request.sourceItemId(), request.comment(), request.richText(), request.severity()), employeeNo, userName), traceId(servletRequest));
     }
 
     @PostMapping("/tasks/{taskId}/opinions/no-opinion")
-    @Operation(summary = "评审完成（确认提交评审结果）", description = "评审人明确完成当前来源的评审。没有意见时可直接完成；已提出的意见必须全部确认通过或撤回，且不能有草稿。即使意见全部通过，每位专家仍须调用本接口，设计者才能推进流程。同一人兼任工艺、结构角色时须分别完成两个来源；互检固定项及额外意见共用一次完成。任务退回后须重新完成对应阶段。新版工艺/结构分支还校验本人的检查单已全部提交，完成最后一名工艺专家评审后结束工艺分支，结构互检人员完成后进入等待PCB设计者上传结构终版。主任务状态不变。")
-    ApiResponse<OpinionApplicationService.OpinionView> submitNoOpinion(@PathVariable long taskId,
+    @Operation(summary = "评审完成（确认提交评审结果）", description = "沿用原请求 sourceType，不新增 reviewRole、opinionType 或 reviewStage 参数。后端根据当前阶段及人员分配确定角色。本人当前阶段两类意见必须全部通过或撤回且无草稿；无意见也必须显式确认完成。全部专家完成后设计者才能推进流程。工艺、结构仍执行检查单及分支完成条件。返回结构保留原 sourceType 字段。")
+    ApiResponse<ReviewCompletionView> submitNoOpinion(@PathVariable long taskId,
                                                                          @Valid @RequestBody SubmitNoOpinionRequest request,
                                                                          @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
-        return ApiResponse.ok(opinionApplicationService.submitNoOpinion(taskId, request.sourceType(), employeeNo, userName), traceId(servletRequest));
+        return ApiResponse.ok(ReviewCompletionView.from(opinionApplicationService.submitNoOpinion(taskId, request.sourceType(), employeeNo, userName)), traceId(servletRequest));
     }
 
     @PutMapping("/opinions/{opinionId}")
@@ -84,26 +86,27 @@ public class OpinionController {
     }
 
     @GetMapping("/tasks/{taskId}/opinions")
-    @Operation(summary = "分页查询任务意见列表", description = "每条记录在同一个扁平模型中返回专家意见、冗余的提出人姓名 raisedByName、全部设计者答复及各答复的确认结果，默认按意见提出时间倒序。severity 可按 SERIOUS、GENERAL、MINOR 筛选；无意见确认审计记录不在问题列表中展示。sourceType 可筛选单一来源，sourceTypes 可传多个逗号分隔的来源（如 PCB_PROCESS_REVIEW,PCB_STRUCTURE_REVIEW 或 MUTUAL_CHECK_ITEM,MUTUAL_EXTRA）；scene=REVIEW_WORKSPACE 仅返回当前登录专家提出的意见，scene=DESIGNER_REPLY 返回当前筛选范围内的任务意见。请求 pageNum 从 1 开始，pageSize 最大为 100；响应分页字段为 pageNum、pageSize、total。")
+    @Operation(summary = "分页查询任务意见列表", description = "reviewRole 与 opinionType 独立筛选、同时传时取交集。仅传 reviewRole=EMC_EXPERT 返回 EMC 的全部评审意见与互检单意见；再传 opinionType=MUTUAL_CHECK_ITEM 只返回 EMC 互检单意见。两者都不传返回全部专业、全部类型。额外意见归 REVIEW。后端根据任务当前状态确定阶段，前端不传 reviewStage；处于专家、工艺结构或互检评审阶段时只查询当前阶段，其余状态展示全部阶段意见。无意见审计记录及草稿不展示。保留等级、状态、工作台人员及分页筛选，返回全部答复与确认记录。")
     ApiResponse<OpinionApplicationService.OpinionPage> list(@PathVariable long taskId,
             @RequestParam(required = false) @Parameter(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微") OpinionSeverity severity,
-            @RequestParam(required = false) @Parameter(description = "意见状态：PENDING_REPLY  待答复、PENDING_CONFIRMATION 待确认、CONFIRMED_PASS 确认通过、CONFIRMED_REJECTED 确认不通过、WITHDRAWN 撤回") OpinionStatus status,
-            @RequestParam(required = false) @Parameter(description = "意见来源：PCB_REVIEW=PCB专家评审、SCHEMATIC_REVIEW=原理图评审、PCB_PROCESS_REVIEW=PCB工艺评审、PCB_STRUCTURE_REVIEW=PCB结构评审、MUTUAL_CHECK_ITEM=互检固定项、MUTUAL_EXTRA=互检额外项") OpinionSourceType sourceType,
-            @RequestParam(required = false) @Parameter(description = "多个意见来源，使用逗号分隔：PCB_PROCESS_REVIEW,PCB_STRUCTURE_REVIEW 或 MUTUAL_CHECK_ITEM,MUTUAL_EXTRA") List<OpinionSourceType> sourceTypes,
-            @RequestParam(required = false, defaultValue = "DESIGNER_REPLY") @Parameter(description = "查询场景：REVIEW_WORKSPACE 仅当前登录专家提出的意见；DESIGNER_REPLY 展示任务全部意见") String scene,
-            @RequestParam(name = "pageNum", defaultValue = "1") @Parameter(description = "页码，从 1 开始") @Min(1) int pageNum,
-            @RequestParam(defaultValue = "20") @Parameter(description = "每页条数，最大 100") @Min(1) @Max(100) int pageSize,
+            @RequestParam(required = false) @Parameter(description = "问题状态：PENDING_REPLY 待答复、PENDING_CONFIRMATION 待确认、CONFIRMED_PASS 通过、CONFIRMED_REJECTED 不通过、WITHDRAWN 撤回") OpinionStatus status,
+            @RequestParam(required = false) @Parameter(description = "意见专业，省略查询五个专业。EMC_EXPERT EMC、HARDWARE_EXPERT 硬件、STRUCTURE_EXPERT 结构、PROCESS_EXPERT 工艺、PCB_EXPERT PCB", example = "EMC_EXPERT") ReviewRole reviewRole,
+            @RequestParam(required = false) @Parameter(description = "意见类型，省略包含两种。REVIEW 评审意见（含额外意见）；MUTUAL_CHECK_ITEM 互检单意见", example = "MUTUAL_CHECK_ITEM") OpinionType opinionType,
+            @RequestParam(defaultValue = "DESIGNER_REPLY") @Parameter(description = "REVIEW_WORKSPACE 仅登录专家本人提出的意见；DESIGNER_REPLY 展示筛选范围内任务全部意见") String scene,
+            @RequestParam(defaultValue = "1") @Parameter(description = "页码，从 1 开始") @Min(1) int pageNum,
+            @RequestParam(defaultValue = "20") @Parameter(description = "每页条数，1～100") @Min(1) @Max(100) int pageSize,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
-        return ApiResponse.ok(opinionApplicationService.listPage(taskId, severity, status, sourceType, sourceTypes, scene, pageNum, pageSize,
+        return ApiResponse.ok(opinionApplicationService.listPage(taskId, severity, status, reviewRole, opinionType, scene, pageNum, pageSize,
                 employeeNo), traceId(servletRequest));
     }
 
     @GetMapping("/tasks/{taskId}/opinions/summary")
-    @Operation(summary = "查询设计者答复页意见汇总", description = "设计者答复页面的意见汇总；sourceTypes 可使用逗号分隔多个来源，以与意见列表保持相同的阶段范围。")
+    @Operation(summary = "查询设计者答复页意见汇总", description = "意见数量及未确认意见与列表使用相同的 reviewRole、opinionType 筛选规则，阶段由后端根据任务当前状态确定，前端不传 reviewStage。未提交人员按当前阶段、角色统计；opinionType 不拆分完成次数，同一角色的两种意见共用一次评审完成。非评审状态不限制意见产生阶段。")
     ApiResponse<OpinionApplicationService.OpinionSummary> summary(@PathVariable long taskId,
-            @RequestParam(required = false) @Parameter(description = "多个意见来源，使用逗号分隔：PCB_PROCESS_REVIEW,PCB_STRUCTURE_REVIEW") List<OpinionSourceType> sourceTypes,
+            @RequestParam(required = false) @Parameter(description = "评审专业；省略包含全部专业") ReviewRole reviewRole,
+            @RequestParam(required = false) @Parameter(description = "意见类型；省略包含评审意见、互检单意见") OpinionType opinionType,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(opinionApplicationService.summary(taskId, sourceTypes), traceId(servletRequest));
+        return ApiResponse.ok(opinionApplicationService.summary(taskId, reviewRole, opinionType), traceId(servletRequest));
     }
 
     @PostMapping("/opinions/{opinionId}/reply")
@@ -136,16 +139,31 @@ public class OpinionController {
         return request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE).toString();
     }
 
-    @Schema(description = "提出评审意见请求")
-    record RaiseOpinionRequest(@Schema(description = "意见来源：PCB_REVIEW PCB专家评审、SCHEMATIC_REVIEW 原理图评审、PCB_PROCESS_REVIEW PCB工艺评审、PCB_STRUCTURE_REVIEW PCB结构评审、MUTUAL_CHECK_ITEM 互检固定项、MUTUAL_EXTRA 互检额外项", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionSourceType sourceType,
-                               @Schema(description = "来源检查项 ID；固定互检检查项意见时必填") Long sourceItemId,
-                               @Schema(description = "问题描述，原样保存到 review_opinion.comment", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,
-                               @Schema(description = "富文本意见，支持文字与内嵌 data URI 图片；为空时使用 comment 保存到 rich_text", requiredMode = Schema.RequiredMode.NOT_REQUIRED) String richText,
-                               @Schema(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微") OpinionSeverity severity) {
+    @Schema(description = "提出评审意见请求：五种 ReviewRole × 两种 OpinionType")
+    record RaiseOpinionRequest(
+            @Schema(description = "意见专业，必须是当前人员在当前阶段获分配的评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
+            @Schema(description = "REVIEW 评审意见（包含额外意见）；MUTUAL_CHECK_ITEM 互检单意见", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionType opinionType,
+            @Schema(description = "MUTUAL_CHECK_ITEM 必填：任务检查项实例 ID，不能传模板 ID；REVIEW 不允许传此字段") Long sourceItemId,
+            @Schema(description = "问题描述", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,
+            @Schema(description = "富文本 HTML，可内嵌 data URI 图片；为空时使用 comment") String richText,
+            @Schema(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微；不传默认 GENERAL") OpinionSeverity severity) { }
+
+    @Schema(description = "评审完成请求，沿用原有 sourceType 参数")
+    record SubmitNoOpinionRequest(@Schema(description = "当前评审来源：PCB_REVIEW、SCHEMATIC_REVIEW、PCB_PROCESS_REVIEW、PCB_STRUCTURE_REVIEW；互检阶段使用 MUTUAL_CHECK_ITEM 或 MUTUAL_EXTRA，原理图互检也可使用 SCHEMATIC_REVIEW", requiredMode = Schema.RequiredMode.REQUIRED)
+                                  @NotNull ReviewCompletionSource sourceType) { }
+
+    @Schema(description = "评审完成响应，保留原有字段；不改变其他意见接口的两维分类")
+    record ReviewCompletionView(Long id, Long taskId, ReviewCompletionSource sourceType, Long sourceItemId,
+                                String comment, String richText, String raisedByEmployeeNo, String raisedByName,
+                                OpinionSeverity severity, java.time.LocalDateTime createdAt, OpinionStatus status,
+                                List<OpinionApplicationService.ReplyView> replies) {
+        static ReviewCompletionView from(OpinionApplicationService.ReviewCompletionResult result) {
+            var view = result.opinion();
+            return new ReviewCompletionView(view.id(), view.taskId(), result.sourceType(), view.sourceItemId(), view.comment(), view.richText(),
+                    view.raisedByEmployeeNo(), view.raisedByName(), view.severity(), view.createdAt(), view.status(), view.replies());
+        }
     }
-    @Schema(description = "评审完成请求，有意见或无意见均通过本请求明确确认当前来源评审完成")
-    record SubmitNoOpinionRequest(@Schema(description = "当前评审来源，仅允许 PCB_REVIEW、PCB_PROCESS_REVIEW、PCB_STRUCTURE_REVIEW 或 SCHEMATIC_REVIEW；原理图互检阶段使用 SCHEMATIC_REVIEW", requiredMode = Schema.RequiredMode.REQUIRED)
-                                  @NotNull OpinionSourceType sourceType) { }
+
     @Schema(description = "编辑评审意见请求")
     record UpdateOpinionRequest(@Schema(description = "具体、可执行的评审意见内容", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,
                                 @Schema(description = "富文本意见，支持文字和内嵌截图；为空时使用 comment") String richText,

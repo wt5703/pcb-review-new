@@ -245,11 +245,11 @@ class TaskControllerIntegrationTest {
         jdbcTemplate.update("UPDATE review_task SET task_status=? WHERE id=?", "PCB_EXPERT_REVIEWING", taskId);
         mockMvc.perform(get("/tasks").param("taskId", String.valueOf(taskId))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].designerAction").value("WITHDRAW"));
-        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, source_type, severity, raised_by_employee_no, raised_by_name, opinion_status) "
-                + "VALUES (10001, ?, 'PCB_REVIEW', 'GENERAL', 'BMS003', '专家', 'PENDING_REPLY')", taskId);
+        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, raised_by_employee_no, raised_by_name, opinion_status) "
+                + "VALUES (10001, ?, 'PCB_EXPERT_REVIEWING', 'PCB_EXPERT', 'REVIEW', 'GENERAL', 'BMS003', '专家', 'PENDING_REPLY')", taskId);
         jdbcTemplate.update("INSERT INTO task_flow_record (id, task_id, action_code, action_name, operate_employee_no) "
                 + "VALUES (10001, ?, 'CREATE', '创建任务', 'BMS010')", taskId);
-        jdbcTemplate.update("INSERT INTO review_submission (task_id, source_type, reviewer_employee_no) VALUES (?, 'PCB_REVIEW', 'BMS003')", taskId);
+        jdbcTemplate.update("INSERT INTO review_submission (task_id, review_stage, review_role, reviewer_employee_no) VALUES (?, 'PCB_EXPERT_REVIEWING', 'PCB_EXPERT', 'BMS003')", taskId);
         mockMvc.perform(get("/tasks").param("taskId", String.valueOf(taskId))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].designerAction").value("TERMINATE"));
         jdbcTemplate.update("UPDATE review_task SET task_status=? WHERE id=?", "FINISHED", taskId);

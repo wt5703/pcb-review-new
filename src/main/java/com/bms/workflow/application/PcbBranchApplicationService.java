@@ -117,7 +117,7 @@ public class PcbBranchApplicationService {
             actor(operator,b.getLeaderEmployeeNo());
             require(!selected.equals(b.getEngineerEmployeeNo()),"结构互检人员必须与自检工程师不同");
             b.setReviewerEmployeeNo(selected); b.setStatus(MUTUAL_REVIEWING);
-            opinions.deleteSubmissionsBySources(taskId,List.of(OpinionSourceType.PCB_STRUCTURE_REVIEW));
+            opinions.deleteSubmissionsByStage(taskId,TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,ReviewRole.STRUCTURE_EXPERT);
         } else { throw new BusinessException(ErrorCode.VALIDATION_ERROR,"不支持的分支动作"); }
         branches.update(b); refreshActive(task); log(task,action,operator,b);
     }
@@ -151,17 +151,17 @@ public class PcbBranchApplicationService {
         require(b.getRoundNo()==item.getBranchRound(),"不能修改历史轮次的检查结果，请刷新当前检查单");
     }
 
-    public void requireReviewActor(ReviewTaskRecord task, OpinionSourceType source, String operator, boolean completion) {
+    public void requireReviewActor(ReviewTaskRecord task, ReviewRole source, String operator, boolean completion) {
         requireActive(task.getId());
-        PcbBranchRecord b=requireBranch(task,source==OpinionSourceType.PCB_PROCESS_REVIEW ? "PROCESS" : "STRUCTURE");
+        PcbBranchRecord b=requireBranch(task,source==ReviewRole.PROCESS_EXPERT ? "PROCESS" : "STRUCTURE");
         require(source==source(b),"当前阶段不支持该意见来源");
-        CheckScene scene=source==OpinionSourceType.PCB_PROCESS_REVIEW ? CheckScene.PROCESS_SELF : CheckScene.STRUCTURE_MUTUAL;
+        CheckScene scene=source==ReviewRole.PROCESS_EXPERT ? CheckScene.PROCESS_SELF : CheckScene.STRUCTURE_MUTUAL;
         requireScene(task,scene,operator,true);
         if (completion) requireComplete(task,scene,operator,b.getRoundNo(),false);
     }
 
-    private void requireNotSubmitted(long taskId, OpinionSourceType source, String operator) {
-        require(opinions.findSubmissionsByTaskId(taskId).stream().noneMatch(s->s.matches(source,operator)),"该人员已经完成本阶段评审，不能重复提交或修改");
+    private void requireNotSubmitted(long taskId, ReviewRole source, String operator) {
+        require(opinions.findSubmissionsByTaskId(taskId).stream().noneMatch(s->s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,source,operator)),"该人员已经完成本阶段评审，不能重复提交或修改");
     }
 
     /** 最新模板中所有叶子项均须填写，同时保留并校验以前已保存的旧项。 */
@@ -180,28 +180,28 @@ public class PcbBranchApplicationService {
                 allPass ? "结构自检所有检查项须提交且合格或不适用" : "请提交全部检查项后再点击评审完成");
     }
 
-    public List<String> requiredReviewers(ReviewTaskRecord task, OpinionSourceType source) {
-        if (source==OpinionSourceType.PCB_PROCESS_REVIEW) return assigned(task,ReviewRole.PROCESS_EXPERT);
+    public List<String> requiredReviewers(ReviewTaskRecord task, ReviewRole source) {
+        if (source==ReviewRole.PROCESS_EXPERT) return assigned(task,ReviewRole.PROCESS_EXPERT);
         PcbBranchRecord b=find(task.getId(),"STRUCTURE");
         return b==null || b.getReviewerEmployeeNo()==null ? List.of() : List.of(b.getReviewerEmployeeNo());
     }
 
-    public void afterReviewCompleted(ReviewTaskRecord task, OpinionSourceType source, String operator) {
-        PcbBranchRecord b=requireBranch(task,source==OpinionSourceType.PCB_PROCESS_REVIEW ? "PROCESS" : "STRUCTURE");
+    public void afterReviewCompleted(ReviewTaskRecord task, ReviewRole source, String operator) {
+        PcbBranchRecord b=requireBranch(task,source==ReviewRole.PROCESS_EXPERT ? "PROCESS" : "STRUCTURE");
         var submissions=opinions.findSubmissionsByTaskId(task.getId());
-        boolean completed=requiredReviewers(task,source).stream().allMatch(p->submissions.stream().anyMatch(s->s.matches(source,p)));
+        boolean completed=requiredReviewers(task,source).stream().allMatch(p->submissions.stream().anyMatch(s->s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,source,p)));
         if (completed) {
             requireOpinionsPassed(task,source);
-            b.setStatus(source==OpinionSourceType.PCB_PROCESS_REVIEW ? FINISHED : PENDING_DESIGNER_FILE);
+            b.setStatus(source==ReviewRole.PROCESS_EXPERT ? FINISHED : PENDING_DESIGNER_FILE);
             branches.update(b);
         }
         refreshActive(task);
-        if (completed) log(task,source==OpinionSourceType.PCB_PROCESS_REVIEW ? WorkflowAction.COMPLETE_PROCESS_REVIEW
+        if (completed) log(task,source==ReviewRole.PROCESS_EXPERT ? WorkflowAction.COMPLETE_PROCESS_REVIEW
                 : WorkflowAction.COMPLETE_STRUCTURE_MUTUAL_REVIEW,operator,b);
     }
 
-    private void requireOpinionsPassed(ReviewTaskRecord task, OpinionSourceType source) {
-        require(opinions.findByTaskId(task.getId()).stream().filter(o->o.getSourceType()==source && !o.isNoOpinion())
+    private void requireOpinionsPassed(ReviewTaskRecord task, ReviewRole source) {
+        require(opinions.findByTaskId(task.getId()).stream().filter(o->o.getReviewRole()==source && o.getReviewStage()==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING && !o.isNoOpinion())
                 .allMatch(o->!o.isDraft() && ("CONFIRMED_PASS".equals(o.getStatus()) || "WITHDRAWN".equals(o.getStatus()))),
                 "该分支仍有未确认通过的意见或未提交的草稿");
     }
@@ -221,7 +221,7 @@ public class PcbBranchApplicationService {
     }
 
     public boolean canReply(ReviewTaskRecord task, ReviewOpinionRecord opinion, String operator) {
-        if (!task.usesPcbBranches() || opinion.getSourceType()!=OpinionSourceType.PCB_STRUCTURE_REVIEW
+        if (!task.usesPcbBranches() || (opinion.getReviewRole()!=ReviewRole.STRUCTURE_EXPERT || opinion.getReviewStage()!=TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING)
                 || !TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) return false;
         PcbBranchRecord b=find(task.getId(),"STRUCTURE");
         return b!=null && b.getStatus()==MUTUAL_REVIEWING && Objects.equals(b.getEngineerEmployeeNo(),operator);
@@ -241,7 +241,7 @@ public class PcbBranchApplicationService {
             actor(operator,b.getEngineerEmployeeNo());
             require(b.getStatus()==SELF_CHECK || b.getStatus()==PENDING_ENGINEER_FILE,"当前不能上传结构工程师文件，请先完成前序步骤");
         }
-        if (b.getStatus()!=SELF_CHECK) requireOpinionsPassed(task,OpinionSourceType.PCB_STRUCTURE_REVIEW);
+        if (b.getStatus()!=SELF_CHECK) requireOpinionsPassed(task,ReviewRole.STRUCTURE_EXPERT);
     }
 
     public void beforeFileUnbound(ReviewTaskRecord task, ReviewFileRecord file, String operator) {
@@ -289,7 +289,7 @@ public class PcbBranchApplicationService {
         var submissions=opinions.findSubmissionsByTaskId(task.getId());
         for (PcbBranchRecord b:branches.findByTaskId(task.getId())) {
             if (b.getBranchType().equals("PROCESS") && b.getStatus()==REVIEWING)
-                assigned(task,ReviewRole.PROCESS_EXPERT).stream().filter(p->submissions.stream().noneMatch(s->s.matches(OpinionSourceType.PCB_PROCESS_REVIEW,p))).forEach(active::add);
+                assigned(task,ReviewRole.PROCESS_EXPERT).stream().filter(p->submissions.stream().noneMatch(s->s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,ReviewRole.PROCESS_EXPERT,p))).forEach(active::add);
             if (b.getBranchType().equals("STRUCTURE")) {
                 switch(b.getStatus()) {
                     case SELF_CHECK, PENDING_ENGINEER_FILE -> active.add(b.getEngineerEmployeeNo());
@@ -309,7 +309,7 @@ public class PcbBranchApplicationService {
         for (var b:branches.findByTaskId(task.getId())) {
             if (b.getBranchType().equals("PROCESS")) {
                 if (b.getStatus()==REVIEWING && assigned(task,ReviewRole.PROCESS_EXPERT).contains(operator)
-                        && opinions.findSubmissionsByTaskId(task.getId()).stream().noneMatch(s->s.matches(OpinionSourceType.PCB_PROCESS_REVIEW,operator))) result.add(MyTaskAction.REVIEW);
+                        && opinions.findSubmissionsByTaskId(task.getId()).stream().noneMatch(s->s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,ReviewRole.PROCESS_EXPERT,operator))) result.add(MyTaskAction.REVIEW);
                 continue;
             }
             switch(b.getStatus()) {
@@ -360,7 +360,7 @@ public class PcbBranchApplicationService {
     private PcbBranchRecord requireBranch(ReviewTaskRecord task, String type) {
         var b=find(task.getId(),type); require(b!=null && b.getStatus()!=NOT_STARTED,"对应评审分支尚未开启"); return b;
     }
-    private OpinionSourceType source(PcbBranchRecord b) { return b.getBranchType().equals("PROCESS") ? OpinionSourceType.PCB_PROCESS_REVIEW : OpinionSourceType.PCB_STRUCTURE_REVIEW; }
+    private ReviewRole source(PcbBranchRecord b) { return b.getBranchType().equals("PROCESS") ? ReviewRole.PROCESS_EXPERT : ReviewRole.STRUCTURE_EXPERT; }
     private void actor(String actual, String expected) { if (!Objects.equals(actual,expected)) throw new BusinessException(ErrorCode.FORBIDDEN,"当前用户不是此步骤的指定处理人"); }
     private void require(boolean valid, String message) { if (!valid) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,message); }
     private void log(ReviewTaskRecord task, WorkflowAction action, String operator, PcbBranchRecord b) {

@@ -13,7 +13,6 @@ import com.bms.notification.application.ReviewMailNotificationApplicationService
 import com.bms.review.application.TaskCheckItemApplicationService;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.review.domain.OpinionStatus;
-import com.bms.review.domain.OpinionSourceType;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
@@ -456,25 +455,26 @@ public class WorkflowApplicationService {
             opinionMapper.deleteSubmissions(context.task().getId());
             return;
         }
-        List<OpinionSourceType> sources = context.action() == WorkflowAction.RETURN
+        long taskId = context.task().getId();
+        if (context.action() == WorkflowAction.START_PCB_PROCESS_REVIEW || context.action() == WorkflowAction.START_PCB_STRUCTURE_REVIEW) {
+            opinionMapper.deleteSubmissionsByStage(taskId, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
+                    context.action() == WorkflowAction.START_PCB_PROCESS_REVIEW ? ReviewRole.PROCESS_EXPERT : ReviewRole.STRUCTURE_EXPERT);
+            return;
+        }
+        List<TaskStatus> stages = context.action() == WorkflowAction.RETURN
                 ? switch (context.plan().targetStatus()) {
-                    case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(OpinionSourceType.PCB_PROCESS_REVIEW,
-                            OpinionSourceType.PCB_STRUCTURE_REVIEW, OpinionSourceType.MUTUAL_CHECK_ITEM);
-                    case MUTUAL_CHECK_PENDING_ASSIGNMENT, MUTUAL_CHECK_REVIEWING -> List.of(
-                            OpinionSourceType.MUTUAL_CHECK_ITEM, OpinionSourceType.SCHEMATIC_REVIEW);
-                    case SCHEMATIC_EXPERT_PENDING_ASSIGNMENT, SCHEMATIC_REVIEWING -> List.of(OpinionSourceType.SCHEMATIC_REVIEW);
+                    case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, TaskStatus.MUTUAL_CHECK_REVIEWING);
+                    case MUTUAL_CHECK_PENDING_ASSIGNMENT, MUTUAL_CHECK_REVIEWING -> List.of(TaskStatus.MUTUAL_CHECK_REVIEWING, TaskStatus.SCHEMATIC_REVIEWING);
+                    case SCHEMATIC_EXPERT_PENDING_ASSIGNMENT, SCHEMATIC_REVIEWING -> List.of(TaskStatus.SCHEMATIC_REVIEWING);
                     default -> List.of();
                 }
                 : switch (context.action()) {
-                    case START_PCB_PROCESS_REVIEW -> List.of(OpinionSourceType.PCB_PROCESS_REVIEW);
-                    case START_PCB_STRUCTURE_REVIEW -> List.of(OpinionSourceType.PCB_STRUCTURE_REVIEW);
-                    case START_PCB_PROCESS_STRUCTURE_REVIEW -> List.of(OpinionSourceType.PCB_PROCESS_REVIEW, OpinionSourceType.PCB_STRUCTURE_REVIEW);
-                    case START_PCB_MATUAL_REVIEW, START_SCHEMATIC_MATUAL_REVIEW -> List.of(
-                            OpinionSourceType.MUTUAL_CHECK_ITEM, OpinionSourceType.SCHEMATIC_REVIEW);
-                    case START_SCHEMATIC_EXPERT_REVIEW -> List.of(OpinionSourceType.SCHEMATIC_REVIEW);
+                    case START_PCB_PROCESS_STRUCTURE_REVIEW -> List.of(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
+                    case START_PCB_MATUAL_REVIEW, START_SCHEMATIC_MATUAL_REVIEW -> List.of(TaskStatus.MUTUAL_CHECK_REVIEWING, TaskStatus.SCHEMATIC_REVIEWING);
+                    case START_SCHEMATIC_EXPERT_REVIEW -> List.of(TaskStatus.SCHEMATIC_REVIEWING);
                     default -> List.of();
                 };
-        if (!sources.isEmpty()) opinionMapper.deleteSubmissionsBySources(context.task().getId(), sources);
+        stages.forEach(stage -> opinionMapper.deleteSubmissionsByStage(taskId, stage, null));
     }
 
     /**
@@ -876,28 +876,28 @@ public class WorkflowApplicationService {
      */
     private void validateActionPrerequisites(ReviewTaskRecord task, WorkflowAction action) {
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) {
-            requireStageCompleted(task, List.of(OpinionSourceType.PCB_REVIEW), pcbReviewSubmissionRequirements(task),
+            requireStageCompleted(task, List.of(TaskStatus.PCB_EXPERT_REVIEWING), pcbReviewSubmissionRequirements(task),
                     "专家评审尚未全部完成");
             branches.requireBranchesFinished(task);
             return;
         }
         switch (action) {
             case START_PCB_STRUCTURE_REVIEW, START_PCB_PROCESS_REVIEW -> {
-                requireStageCompleted(task, List.of(OpinionSourceType.PCB_REVIEW), pcbReviewSubmissionRequirements(task),
+                requireStageCompleted(task, List.of(TaskStatus.PCB_EXPERT_REVIEWING), pcbReviewSubmissionRequirements(task),
                         "专家评审意见尚未全部确认通过，不能开启工艺或结构评审");
             }
             case START_PCB_MATUAL_ASSIGNMENT -> requireStageCompleted(task,
-                    List.of(OpinionSourceType.PCB_PROCESS_REVIEW, OpinionSourceType.PCB_STRUCTURE_REVIEW),
+                    List.of(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING),
                     pcbOptionalReviewSubmissionRequirements(task), "工艺或结构评审意见尚未全部确认通过，不能开启互检单分配");
             case START_SCHEMATIC_EXPERT_ASSIGNMENT ->
-                    requireStageCompleted(task, List.of(OpinionSourceType.MUTUAL_CHECK_ITEM, OpinionSourceType.MUTUAL_EXTRA),
+                    requireStageCompleted(task, List.of(TaskStatus.MUTUAL_CHECK_REVIEWING),
                             mutualCheckSubmissionRequirements(task), "互检单意见尚未全部确认通过，不能开启硬件专家分配");
             case PENDING_FINISH -> {
                 if (task.workflowReviewType() == ReviewType.PCB) {
-                    requireStageCompleted(task, List.of(OpinionSourceType.MUTUAL_CHECK_ITEM, OpinionSourceType.MUTUAL_EXTRA),
+                    requireStageCompleted(task, List.of(TaskStatus.MUTUAL_CHECK_REVIEWING),
                             mutualCheckSubmissionRequirements(task), "互检单意见尚未全部确认通过，不能进入待结束");
                 } else {
-                    requireStageCompleted(task, List.of(OpinionSourceType.SCHEMATIC_REVIEW), schematicReviewSubmissionRequirements(task),
+                    requireStageCompleted(task, List.of(TaskStatus.SCHEMATIC_REVIEWING), schematicReviewSubmissionRequirements(task),
                             "原理图专家评审意见尚未全部确认通过，不能进入待结束");
                 }
             }
@@ -971,7 +971,7 @@ public class WorkflowApplicationService {
     }
 
     /** 指定阶段必须同时满足：该阶段的全部意见（含未提交草稿）均已闭环，且已分配的每位评审人均已确认提交。 */
-    private void requireStageCompleted(ReviewTaskRecord task, List<OpinionSourceType> sources,
+    private void requireStageCompleted(ReviewTaskRecord task, List<TaskStatus> sources,
                                        List<ReviewerSubmissionRequirement> requirements, String message) {
         requireOpinionsPassed(task.getId(), sources, message);
         requireReviewersSubmitted(task.getId(), requirements, message);
@@ -987,8 +987,8 @@ public class WorkflowApplicationService {
         }
         var submissions = opinionMapper.findSubmissionsByTaskId(taskId);
         List<String> unsubmittedEmployeeNos = requirements.stream()
-                .filter(requirement -> requirement.sources().stream().noneMatch(source -> submissions.stream()
-                        .anyMatch(submission -> submission.matches(source, requirement.employeeNo()))))
+                .filter(requirement -> submissions.stream().noneMatch(submission -> submission.matches(
+                        requirement.stage(), requirement.role(), requirement.employeeNo())))
                 .map(ReviewerSubmissionRequirement::employeeNo)
                 .distinct()
                 .toList();
@@ -1005,72 +1005,34 @@ public class WorkflowApplicationService {
         }
     }
 
-    /**
-     * 生成 PCB 首轮提交要求，PCB、EMC 和硬件专家均使用 PCB_REVIEW 来源的记录。
-     */
+    /** 每个角色独立确认；同一角色下的两种意见共用完成记录。 */
     private List<ReviewerSubmissionRequirement> pcbReviewSubmissionRequirements(ReviewTaskRecord task) {
-        return reviewerSubmissionRequirements(task, List.of(
-                new RoleSource(ReviewRole.PCB_EXPERT, List.of(OpinionSourceType.PCB_REVIEW)),
-                new RoleSource(ReviewRole.EMC_EXPERT, List.of(OpinionSourceType.PCB_REVIEW)),
-                new RoleSource(ReviewRole.HARDWARE_EXPERT, List.of(OpinionSourceType.PCB_REVIEW))));
+        return reviewerSubmissionRequirements(task, List.of(ReviewRole.PCB_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.HARDWARE_EXPERT), TaskStatus.PCB_EXPERT_REVIEWING);
     }
 
-    /**
-     * 生成工艺和结构阶段的提交要求，分别使用 PCB_PROCESS_REVIEW 和 PCB_STRUCTURE_REVIEW 来源。
-     */
     private List<ReviewerSubmissionRequirement> pcbOptionalReviewSubmissionRequirements(ReviewTaskRecord task) {
-        return reviewerSubmissionRequirements(task, List.of(
-                new RoleSource(ReviewRole.PROCESS_EXPERT, List.of(OpinionSourceType.PCB_PROCESS_REVIEW)),
-                new RoleSource(ReviewRole.STRUCTURE_EXPERT, List.of(OpinionSourceType.PCB_STRUCTURE_REVIEW))));
+        return reviewerSubmissionRequirements(task, List.of(ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
     }
 
-    /**
-     * 生成原理图专家提交要求，硬件、EMC 和 PCB 专家均使用 SCHEMATIC_REVIEW 来源。
-     */
     private List<ReviewerSubmissionRequirement> schematicReviewSubmissionRequirements(ReviewTaskRecord task) {
-        return reviewerSubmissionRequirements(task, List.of(
-                new RoleSource(ReviewRole.HARDWARE_EXPERT, List.of(OpinionSourceType.SCHEMATIC_REVIEW)),
-                new RoleSource(ReviewRole.EMC_EXPERT, List.of(OpinionSourceType.SCHEMATIC_REVIEW)),
-                new RoleSource(ReviewRole.PCB_EXPERT, List.of(OpinionSourceType.SCHEMATIC_REVIEW))));
+        return reviewerSubmissionRequirements(task, List.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.PCB_EXPERT), TaskStatus.SCHEMATIC_REVIEWING);
     }
 
-    /**
-     * 按互检分配快照生成提交要求。
-     * 固定检查项和额外意见统一由互检评审完成操作确认。
-     */
     private List<ReviewerSubmissionRequirement> mutualCheckSubmissionRequirements(ReviewTaskRecord task) {
-        // 原理图旧接口在互检阶段使用 SCHEMATIC_REVIEW；保留升级前已完成的记录。
-        List<OpinionSourceType> sources = task.workflowReviewType() == ReviewType.SCHEMATIC
-                ? List.of(OpinionSourceType.MUTUAL_CHECK_ITEM, OpinionSourceType.SCHEMATIC_REVIEW)
-                : List.of(OpinionSourceType.MUTUAL_CHECK_ITEM);
+        ReviewRole role = task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB_EXPERT : ReviewRole.HARDWARE_EXPERT;
         return TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()).stream()
-                .map(employeeNo -> new ReviewerSubmissionRequirement(employeeNo, sources))
-                .toList();
+                .map(employeeNo -> new ReviewerSubmissionRequirement(employeeNo, TaskStatus.MUTUAL_CHECK_REVIEWING, role)).toList();
     }
 
-    /**
-     * 把角色与意见来源规则展开成按工号检查的要求。
-     * 优先使用角色分配快照，缺少快照的历史任务按已配置角色和组长工号回退。
-     */
-    private List<ReviewerSubmissionRequirement> reviewerSubmissionRequirements(ReviewTaskRecord task,
-                                                                                  List<RoleSource> roleSources) {
+    private List<ReviewerSubmissionRequirement> reviewerSubmissionRequirements(ReviewTaskRecord task, List<ReviewRole> roles, TaskStatus stage) {
         List<TaskReviewerAssignment> assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
-        if (!assignments.isEmpty()) {
-            return roleSources.stream().flatMap(roleSource -> assignments.stream()
-                    .filter(assignment -> assignment.reviewRole() == roleSource.role())
-                    .flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
-                    .map(employeeNo -> new ReviewerSubmissionRequirement(employeeNo, roleSource.sources())))
-                    .distinct()
-                    .toList();
-        }
+        if (!assignments.isEmpty()) return assignments.stream().filter(a -> roles.contains(a.reviewRole()))
+                .flatMap(a -> a.reviewerEmployeeNos().stream().map(p -> new ReviewerSubmissionRequirement(p, stage, a.reviewRole())))
+                .distinct().toList();
+        if (task.getExpertLeaderEmployeeNo() == null || task.getExpertLeaderEmployeeNo().isBlank()) return List.of();
         Set<ReviewRole> configuredRoles = parseReviewRoles(task.getReviewRoles());
-        if (task.getExpertLeaderEmployeeNo() == null || task.getExpertLeaderEmployeeNo().isBlank()) {
-            return List.of();
-        }
-        return roleSources.stream().filter(roleSource -> configuredRoles.contains(roleSource.role()))
-                .map(roleSource -> new ReviewerSubmissionRequirement(task.getExpertLeaderEmployeeNo(), roleSource.sources()))
-                .distinct()
-                .toList();
+        return roles.stream().filter(configuredRoles::contains)
+                .map(role -> new ReviewerSubmissionRequirement(task.getExpertLeaderEmployeeNo(), stage, role)).toList();
     }
 
     /**
@@ -1098,10 +1060,10 @@ public class WorkflowApplicationService {
      * 检查指定来源的意见是否闭环，来源列表为空时检查整个任务。
      * 确认通过和撤回视为闭环，其余状态会阻止流转。
      */
-    private void requireOpinionsPassed(long taskId, List<OpinionSourceType> sources, String message) {
+    private void requireOpinionsPassed(long taskId, List<TaskStatus> sources, String message) {
         List<com.bms.review.infrastructure.ReviewOpinionRecord> opinions = opinionMapper.findByTaskId(taskId);
         boolean passed = (opinions == null ? List.<com.bms.review.infrastructure.ReviewOpinionRecord>of() : opinions).stream()
-                .filter(opinion -> sources.isEmpty() || sources.contains(opinion.getSourceType()))
+                .filter(opinion -> sources.isEmpty() || sources.contains(opinion.getReviewStage()))
                 .allMatch(opinion -> OpinionStatus.CONFIRMED_PASS.name().equals(opinion.getStatus())
                         || OpinionStatus.WITHDRAWN.name().equals(opinion.getStatus()));
         if (!passed) {
@@ -1217,9 +1179,8 @@ public class WorkflowApplicationService {
     }
 
     /** 某位评审人必须针对 sources 中任一来源完成正式提交；互检固定项和额外意见属于同一提交阶段。 */
-    private record ReviewerSubmissionRequirement(String employeeNo, List<OpinionSourceType> sources) { }
+    private record ReviewerSubmissionRequirement(String employeeNo, TaskStatus stage, ReviewRole role) { }
 
-    private record RoleSource(ReviewRole role, List<OpinionSourceType> sources) { }
 
     /** 当前动作的状态变更计划；finishing 为 true 时才会执行结束任务的快照、归档和邮件。 */
     private record TransitionPlan(TaskStatus targetStatus, boolean finishing, SystemRole approvalRole,

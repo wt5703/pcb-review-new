@@ -4,7 +4,9 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
 import com.bms.task.application.TaskProcessorAuthorizationService;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewCompletionSource;
+import io.swagger.v3.oas.annotations.media.Schema;
 import com.bms.review.domain.OpinionSeverity;
 import com.bms.review.domain.OpinionStatus;
 import com.bms.review.domain.ReplyType;
@@ -64,36 +66,46 @@ public class OpinionApplicationService {
     /**
      * @author 王涛
      * @date 2026-09-18
-     * @description 提出意见并保存明确来源：PCB_REVIEW、PCB_PROCESS_REVIEW、PCB_STRUCTURE_REVIEW、SCHEMATIC_REVIEW 或互检来源；运行时由 Spring 注入完整依赖以支持未提交专家汇总。
+     * @description 意见按评审专业与产生方式分类，流程阶段由任务自动记录，不由前端指定。
      */
     @Transactional
     public OpinionView raise(RaiseOpinionCommand command, String operatorEmployeeNo, String operatorName) {
         taskMapper.lockById(command.taskId());
         ReviewTaskRecord task = requireOpenTask(command.taskId());
         taskProcessorAuthorizationService.requireCurrentTaskProcessor(command.taskId(), operatorEmployeeNo);
-        if (task.usesPcbBranches() && (TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())
-                || command.sourceType() == OpinionSourceType.PCB_PROCESS_REVIEW || command.sourceType() == OpinionSourceType.PCB_STRUCTURE_REVIEW)) {
-            branches.requireReviewActor(task, command.sourceType(), operatorEmployeeNo, false);
-            if (command.sourceItemId() != null) {
-                var item = taskCheckItemMapper.findByTaskIdAndId(task.getId(), command.sourceItemId());
-                if (item == null || (command.sourceType() == OpinionSourceType.PCB_PROCESS_REVIEW
-                        ? !"PROCESS_SELF".equals(item.getCheckScene()) : !"STRUCTURE_MUTUAL".equals(item.getCheckScene())))
-                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见关联检查项与当前场景不一致");
+        requireReviewActor(task, command.reviewRole(), operatorEmployeeNo, false);
+        if (command.opinionType() == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见类型不能为空");
+        if (command.opinionType() == OpinionType.MUTUAL_CHECK_ITEM) {
+            var item = command.sourceItemId() == null ? null
+                    : taskCheckItemMapper.findByTaskIdAndId(task.getId(), command.sourceItemId());
+            if (item == null) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务");
+            if (item.getParentId() == null || taskCheckItemMapper.hasChildren(task.getId(), item.getId()))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见必须关联具体检查项，不能关联类别");
+            if (item.getReviewRole() != null && item.getReviewRole() != command.reviewRole())
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与关联检查单不一致");
+            if ("EXPERT_REVIEW".equals(item.getCheckScene())) {
+                TaskStatus expectedStage = task.workflowReviewType() == ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.SCHEMATIC_REVIEWING;
+                if (!expectedStage.name().equals(task.getStatus()))
+                    throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不能关联专家检查单");
+                if (!operatorEmployeeNo.equals(item.getCheckerEmployeeNo()) || command.reviewRole() != item.getReviewRole())
+                    throw new BusinessException(ErrorCode.FORBIDDEN, "只能关联本人当前评审角色的检查项");
+            } else if (!"MAIN".equals(item.getCheckScene())) {
                 branches.requireCheckWriter(task, item, operatorEmployeeNo);
+                ReviewRole expected = "PROCESS_SELF".equals(item.getCheckScene()) ? ReviewRole.PROCESS_EXPERT : ReviewRole.STRUCTURE_EXPERT;
+                if ("STRUCTURE_SELF".equals(item.getCheckScene()) || command.reviewRole() != expected)
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与检查单场景不一致");
+            } else if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "工艺结构阶段须关联对应分支的检查项");
             }
-        }
-        if (command.sourceType() == OpinionSourceType.MUTUAL_CHECK_ITEM
-                && (command.sourceItemId() == null || taskCheckItemMapper.findByTaskIdAndId(command.taskId(), command.sourceItemId()) == null)) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务");
-        }
-        if (command.sourceType() == OpinionSourceType.MUTUAL_CHECK_ITEM
-                && !"MAIN".equals(taskCheckItemMapper.findByTaskIdAndId(command.taskId(), command.sourceItemId()).getCheckScene())) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "PCB/原理图互检意见不能关联工艺或结构检查单");
+        } else if (command.sourceItemId() != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审意见不关联检查项，请使用互检单意见类型");
         }
         ReviewOpinionRecord record = new ReviewOpinionRecord();
         record.setId(opinionMapper.nextOpinionId());
         record.setTaskId(command.taskId());
-        record.setSourceType(command.sourceType());
+        record.setReviewRole(command.reviewRole());
+        record.setOpinionType(command.opinionType());
+        record.setReviewStage(TaskStatus.valueOf(task.getStatus()));
         record.setSourceItemId(command.sourceItemId());
         record.setSeverity(command.severity() == null ? OpinionSeverity.GENERAL : command.severity());
         record.setNoOpinion(false);
@@ -105,7 +117,7 @@ public class OpinionApplicationService {
         record.setRaisedByEmployeeNo(operatorEmployeeNo);
         record.setRaisedByName(operatorName);
         record.setStatus(OpinionStatus.PENDING_REPLY.name());
-        opinionMapper.deleteReviewerSubmission(command.taskId(), submissionSource(task, command.sourceType()), operatorEmployeeNo);
+        opinionMapper.deleteReviewerSubmission(command.taskId(), record.getReviewStage(), command.reviewRole(), operatorEmployeeNo);
         opinionMapper.insert(record);
         return toView(record);
     }
@@ -115,19 +127,46 @@ public class OpinionApplicationService {
      * 已提出意见时，必须等本人该阶段的全部意见均确认通过或撤回，且没有草稿后才允许提交。
      */
     @Transactional
-    public OpinionView submitNoOpinion(long taskId, OpinionSourceType sourceType, String operatorEmployeeNo, String operatorName) {
+    public ReviewCompletionResult submitNoOpinion(long taskId, ReviewCompletionSource sourceType, String operatorEmployeeNo, String operatorName) {
+        taskMapper.lockById(taskId);
+        ReviewTaskRecord task = requireOpenTask(taskId);
+        TaskStatus stage = TaskStatus.valueOf(task.getStatus());
+        boolean available = sourceType != null && switch (sourceType) {
+            case PCB_REVIEW -> task.workflowReviewType() == ReviewType.PCB && stage == TaskStatus.PCB_EXPERT_REVIEWING;
+            case SCHEMATIC_REVIEW -> task.workflowReviewType() == ReviewType.SCHEMATIC
+                    && (stage == TaskStatus.SCHEMATIC_REVIEWING || stage == TaskStatus.MUTUAL_CHECK_REVIEWING);
+            case PCB_PROCESS_REVIEW, PCB_STRUCTURE_REVIEW -> task.workflowReviewType() == ReviewType.PCB
+                    && stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
+            case MUTUAL_CHECK_ITEM, MUTUAL_EXTRA -> stage == TaskStatus.MUTUAL_CHECK_REVIEWING;
+        };
+        if (!available) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前评审节点不支持确认提交");
+        if (sourceType == ReviewCompletionSource.PCB_PROCESS_REVIEW || sourceType == ReviewCompletionSource.PCB_STRUCTURE_REVIEW) {
+            ReviewRole role = sourceType == ReviewCompletionSource.PCB_PROCESS_REVIEW ? ReviewRole.PROCESS_EXPERT : ReviewRole.STRUCTURE_EXPERT;
+            requireReviewActor(task, role, operatorEmployeeNo, false);
+        }
+        OpinionView view = submitNoOpinion(taskId, operatorEmployeeNo, operatorName);
+        ReviewOpinionRecord record = opinionMapper.findById(view.id());
+        ReviewCompletionSource responseSource = sourceType;
+        if (!record.isNoOpinion() && view.opinionType() == OpinionType.MUTUAL_CHECK_ITEM) responseSource = ReviewCompletionSource.MUTUAL_CHECK_ITEM;
+        else if (!record.isNoOpinion() && stage == TaskStatus.MUTUAL_CHECK_REVIEWING) responseSource = ReviewCompletionSource.MUTUAL_EXTRA;
+        return new ReviewCompletionResult(view, responseSource);
+    }
+
+    @Transactional
+    public OpinionView submitNoOpinion(long taskId, String operatorEmployeeNo, String operatorName) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireOpenTask(taskId);
         taskProcessorAuthorizationService.requireCurrentTaskProcessor(taskId, operatorEmployeeNo);
-        if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))
-            branches.requireReviewActor(task, sourceType, operatorEmployeeNo, true);
-        if (!isReviewSubmissionAvailable(task, sourceType)) {
-            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前评审节点不支持确认提交");
+        List<ReviewRole> roles = activeRolesForReviewer(task, operatorEmployeeNo);
+        if (roles.size() != 1) {
+            throw new BusinessException(ErrorCode.OPINION_STATUS_CONFLICT, "无法确定当前阶段的评审角色，请检查任务人员分配");
         }
-        List<ReviewOpinionRecord> reviewerOpinions = opinionsRaisedByReviewer(task, sourceType, operatorEmployeeNo);
+        ReviewRole reviewRole = roles.get(0);
+        requireReviewActor(task, reviewRole, operatorEmployeeNo, true);
+        List<ReviewOpinionRecord> reviewerOpinions = opinionsRaisedByReviewer(task, reviewRole, operatorEmployeeNo);
         ReviewOpinionRecord previousNoOpinion = reviewerOpinions.stream()
                 .filter(ReviewOpinionRecord::isNoOpinion).findFirst().orElse(null);
-        if (opinionMapper.findSubmissionsByTaskId(taskId).stream().anyMatch(item -> item.matches(submissionSource(task, sourceType), operatorEmployeeNo))) {
+        if (opinionMapper.findSubmissionsByTaskId(taskId).stream().anyMatch(item -> item.matches(TaskStatus.valueOf(task.getStatus()), reviewRole, operatorEmployeeNo))) {
             throw new BusinessException(ErrorCode.OPINION_STATUS_CONFLICT, "当前评审阶段已确认提交");
         }
 
@@ -142,12 +181,12 @@ public class OpinionApplicationService {
                         "仍存在未答复、未确认或未确认通过的评审意见，不能确认提交");
             }
             // 评审意见全部确认通过后，明确由本次确认提交操作结束该专家在当前阶段的待办。
-            recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, sourceType);
+            recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, reviewRole);
             return toView(actualOpinions.get(actualOpinions.size() - 1));
         }
 
         if (previousNoOpinion != null) {
-            recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, sourceType);
+            recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, reviewRole);
             return toView(previousNoOpinion);
         }
 
@@ -155,7 +194,9 @@ public class OpinionApplicationService {
         ReviewOpinionRecord record = new ReviewOpinionRecord();
         record.setId(opinionMapper.nextOpinionId());
         record.setTaskId(taskId);
-        record.setSourceType(sourceType);
+        record.setReviewRole(reviewRole);
+        record.setOpinionType(OpinionType.REVIEW);
+        record.setReviewStage(TaskStatus.valueOf(task.getStatus()));
         record.setSeverity(OpinionSeverity.GENERAL);
         record.setNoOpinion(true);
         record.setComment("无意见，确认提交");
@@ -164,7 +205,7 @@ public class OpinionApplicationService {
         record.setRaisedByName(operatorName);
         record.setStatus(OpinionStatus.CONFIRMED_PASS.name());
         opinionMapper.insert(record);
-        recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, sourceType);
+        recordSubmissionAndReleaseReviewer(taskId, operatorEmployeeNo, reviewRole);
         return toView(record);
     }
 
@@ -245,9 +286,7 @@ public class OpinionApplicationService {
         confirmation.setConfirmedByEmployeeNo(operatorEmployeeNo);
         opinionMapper.insertConfirmation(confirmation);
         updateStatus(opinion, command.passed() ? OpinionStatus.CONFIRMED_PASS : OpinionStatus.CONFIRMED_REJECTED);
-        if (command.passed() && (opinion.getSourceType() == OpinionSourceType.MUTUAL_CHECK_ITEM
-                || opinion.getSourceItemId() != null && (opinion.getSourceType() == OpinionSourceType.PCB_PROCESS_REVIEW
-                || opinion.getSourceType() == OpinionSourceType.PCB_STRUCTURE_REVIEW))) {
+        if (command.passed() && opinion.getOpinionType() == OpinionType.MUTUAL_CHECK_ITEM) {
             if (opinion.getSourceItemId() == null || taskCheckItemMapper.markConfirmedPass(opinion.getTaskId(), opinion.getSourceItemId()) != 1) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "意见对应的互检项不存在");
             }
@@ -272,29 +311,21 @@ public class OpinionApplicationService {
         return toView(opinion);
     }
 
-    public List<OpinionView> list(long taskId, OpinionSeverity severity, OpinionStatus status, OpinionSourceType sourceType, String scene, String operatorEmployeeNo) {
-        return list(taskId, severity, status, sourceType, List.of(), scene, operatorEmployeeNo);
+    public List<OpinionView> list(long taskId, OpinionSeverity severity, OpinionStatus status, ReviewRole reviewRole,
+                                  OpinionType opinionType, String scene, String operatorEmployeeNo) {
+        return listInStage(taskId, severity, status, reviewRole, opinionType, currentOpinionStage(requireTask(taskId)), scene, operatorEmployeeNo);
     }
 
-    /**
-     * 支持一个阶段同时读取多个意见来源，例如 PCB 第二次设计者答复同时读取 PCB_PROCESS_REVIEW、PCB_STRUCTURE_REVIEW 意见。
-     * sourceTypes 有值时优先于兼容参数 sourceType。
-     */
-    public List<OpinionView> list(long taskId, OpinionSeverity severity, OpinionStatus status, OpinionSourceType sourceType,
-                                  List<OpinionSourceType> sourceTypes, String scene, String operatorEmployeeNo) {
-        requireTask(taskId);
+    private List<OpinionView> listInStage(long taskId, OpinionSeverity severity, OpinionStatus status, ReviewRole reviewRole,
+                                         OpinionType opinionType, TaskStatus reviewStage, String scene, String operatorEmployeeNo) {
         boolean reviewWorkspace = "REVIEW_WORKSPACE".equalsIgnoreCase(scene);
-        List<OpinionSourceType> normalizedSourceTypes = sourceTypes == null ? List.of() : sourceTypes.stream().distinct().toList();
         List<ReviewOpinionRecord> records = opinionMapper.findByTaskId(taskId).stream()
-                // 无意见确认是审计记录，不属于需要设计者处理的问题。
-                .filter(item -> !item.isNoOpinion())
-                // 互检单保存的草稿尚未正式提交，不能进入设计者答复页面或意见总览。
-                .filter(item -> !item.isDraft())
+                .filter(item -> !item.isNoOpinion() && !item.isDraft())
                 .filter(item -> severity == null || severity == item.getSeverity())
                 .filter(item -> status == null || status.name().equals(item.getStatus()))
-                .filter(item -> normalizedSourceTypes.isEmpty()
-                        ? sourceType == null || sourceType == item.getSourceType()
-                        : normalizedSourceTypes.contains(item.getSourceType()))
+                .filter(item -> reviewRole == null || reviewRole == item.getReviewRole())
+                .filter(item -> opinionType == null || opinionType == item.getOpinionType())
+                .filter(item -> reviewStage == null || reviewStage == item.getReviewStage())
                 .filter(item -> !reviewWorkspace || operatorEmployeeNo.equals(item.getRaisedByEmployeeNo()))
                 .sorted(java.util.Comparator.comparing(ReviewOpinionRecord::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
                         .thenComparing(ReviewOpinionRecord::getId, java.util.Comparator.reverseOrder())).toList();
@@ -303,154 +334,86 @@ public class OpinionApplicationService {
         return records.stream().map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles))).toList();
     }
 
-    /**
-     * @author 王涛
-     * @date 2026-09-22
-     * @description 在既有筛选、场景权限和倒序规则之上分页返回意见，避免详情页一次加载全部意见及其答复历史。
-     */
-    public OpinionPage listPage(long taskId, OpinionSeverity severity, OpinionStatus status, OpinionSourceType sourceType, String scene,
-                                Integer pageNum, Integer pageSize, String operatorEmployeeNo) {
-        return listPage(taskId, severity, status, sourceType, List.of(), scene, pageNum, pageSize, operatorEmployeeNo);
-    }
-
-    public OpinionPage listPage(long taskId, OpinionSeverity severity, OpinionStatus status, OpinionSourceType sourceType,
-                                List<OpinionSourceType> sourceTypes, String scene, Integer pageNum, Integer pageSize,
+    /** 列表按角色和类型独立筛选；只传角色可查看该专业全部意见，分页与总数使用相同条件。 */
+    public OpinionPage listPage(long taskId, OpinionSeverity severity, OpinionStatus status, ReviewRole reviewRole,
+                                OpinionType opinionType, String scene, Integer pageNum, Integer pageSize,
                                 String operatorEmployeeNo) {
         int normalizedPageNum = pageNum == null ? 1 : pageNum;
         int normalizedPageSize = pageSize == null ? 20 : pageSize;
-        if (normalizedPageNum < 1 || normalizedPageSize < 1 || normalizedPageSize > 100) {
+        if (normalizedPageNum < 1 || normalizedPageSize < 1 || normalizedPageSize > 100)
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见分页参数不合法");
-        }
-        requireTask(taskId);
-        List<OpinionSourceType> normalizedSourceTypes = sourceTypes == null ? List.of() : sourceTypes.stream().distinct().toList();
+        TaskStatus reviewStage = currentOpinionStage(requireTask(taskId));
         String raisedByEmployeeNo = "REVIEW_WORKSPACE".equalsIgnoreCase(scene) ? operatorEmployeeNo : null;
         String statusName = status == null ? null : status.name();
-        long total = opinionMapper.countPage(taskId, severity, statusName, sourceType, normalizedSourceTypes, raisedByEmployeeNo);
+        long total = opinionMapper.countPage(taskId, severity, statusName, reviewRole, opinionType, reviewStage, raisedByEmployeeNo);
         long offset = (long) (normalizedPageNum - 1) * normalizedPageSize;
         List<ReviewOpinionRecord> records = total == 0 ? List.of()
-                : opinionMapper.findPage(taskId, severity, statusName, sourceType, normalizedSourceTypes,
+                : opinionMapper.findPage(taskId, severity, statusName, reviewRole, opinionType, reviewStage,
                 raisedByEmployeeNo, offset, normalizedPageSize);
         Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
                 records.stream().map(ReviewOpinionRecord::getRaisedByEmployeeNo).toList());
-        List<OpinionView> items = records.stream()
-                .map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles)))
-                .toList();
-        return new OpinionPage(total, normalizedPageNum, normalizedPageSize, items);
+        return new OpinionPage(total, normalizedPageNum, normalizedPageSize,
+                records.stream().map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles))).toList());
     }
 
-    public List<OpinionView> list(long taskId, String operatorEmployeeNo) { return list(taskId, null, null, null, "DESIGNER_REPLY", operatorEmployeeNo); }
+    public List<OpinionView> list(long taskId, String operatorEmployeeNo) {
+        return list(taskId, null, null, null, null, "DESIGNER_REPLY", operatorEmployeeNo);
+    }
 
-    public OpinionSummary summary(long taskId, List<OpinionSourceType> sourceTypes) {
+    public OpinionSummary summary(long taskId, ReviewRole reviewRole, OpinionType opinionType) {
         ReviewTaskRecord task = requireTask(taskId);
-        List<OpinionView> opinions = list(taskId, null, null, null, sourceTypes, "DESIGNER_REPLY", null);
+        List<OpinionView> opinions = listInStage(taskId, null, null, reviewRole, opinionType, currentOpinionStage(task), "DESIGNER_REPLY", null);
         return new OpinionSummary(opinions.size(), count(opinions, OpinionStatus.PENDING_REPLY), count(opinions, OpinionStatus.PENDING_CONFIRMATION),
                 count(opinions, OpinionStatus.CONFIRMED_PASS), count(opinions, OpinionStatus.CONFIRMED_REJECTED), count(opinions, OpinionStatus.WITHDRAWN),
                 opinions.stream().filter(item -> item.status() == OpinionStatus.PENDING_CONFIRMATION || item.status() == OpinionStatus.CONFIRMED_REJECTED)
                         .map(item -> new OutstandingOpinionView(item.id(), item.comment(), item.raisedByEmployeeNo(), item.raisedByName(), item.status())).toList(),
-                unsubmittedReviewers(task, sourceTypes));
+                unsubmittedReviewers(task, reviewRole));
     }
 
-    private boolean isReviewSubmissionAvailable(ReviewTaskRecord task, OpinionSourceType sourceType) {
-        TaskStatus status = TaskStatus.valueOf(task.getStatus());
-        ReviewType reviewType = task.workflowReviewType();
-        return switch (sourceType) {
-            case PCB_REVIEW -> reviewType == ReviewType.PCB && status == TaskStatus.PCB_EXPERT_REVIEWING;
-            // 原理图互检阶段保留 SCHEMATIC_REVIEW 的无意见确认兼容逻辑；
-            // 进入“硬件专家分配”后不允许提交意见，经理分配完成并进入原理图评审后才由专家提交。
-            case SCHEMATIC_REVIEW -> reviewType == ReviewType.SCHEMATIC
-                    && (status == TaskStatus.SCHEMATIC_REVIEWING || status == TaskStatus.MUTUAL_CHECK_REVIEWING);
-            case PCB_PROCESS_REVIEW, PCB_STRUCTURE_REVIEW -> reviewType == ReviewType.PCB
-                    && status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
-            case MUTUAL_CHECK_ITEM, MUTUAL_EXTRA -> status == TaskStatus.MUTUAL_CHECK_REVIEWING;
-            default -> false;
-        };
-    }
-
-    private List<ReviewOpinionRecord> opinionsRaisedByReviewer(ReviewTaskRecord task, OpinionSourceType sourceType,
-                                                                 String reviewerEmployeeNo) {
-        List<ReviewOpinionRecord> opinions = opinionMapper.findByTaskId(task.getId());
-        return (opinions == null ? List.<ReviewOpinionRecord>of() : opinions).stream()
-                .filter(item -> reviewerEmployeeNo.equals(item.getRaisedByEmployeeNo())
-                        && submissionSource(task, sourceType) == submissionSource(task, item.getSourceType()))
-                .toList();
-    }
-
-    /** 互检来源合并为一次完成；兼容原理图互检阶段使用 SCHEMATIC_REVIEW 的旧请求。 */
-    private OpinionSourceType submissionSource(ReviewTaskRecord task, OpinionSourceType source) {
-        if (TaskStatus.MUTUAL_CHECK_REVIEWING.name().equals(task.getStatus())
-                && task.workflowReviewType() == ReviewType.SCHEMATIC && source == OpinionSourceType.SCHEMATIC_REVIEW) {
-            return OpinionSourceType.MUTUAL_CHECK_ITEM;
-        }
-        return ReviewSubmissionRecord.submissionSource(source);
-    }
-
-    private boolean reviewerRoleMatchesCurrentSummary(ReviewTaskRecord task, List<OpinionSourceType> sourceTypes, String reviewRole) {
-        if (sourceTypes != null && !sourceTypes.isEmpty()) {
-            return sourceTypes.stream().anyMatch(source -> switch (source) {
-                case PCB_PROCESS_REVIEW -> ReviewRole.PROCESS_EXPERT.name().equals(reviewRole);
-                case PCB_STRUCTURE_REVIEW -> ReviewRole.STRUCTURE_EXPERT.name().equals(reviewRole);
-                case PCB_REVIEW -> ReviewRole.HARDWARE_EXPERT.name().equals(reviewRole)
-                        || ReviewRole.EMC_EXPERT.name().equals(reviewRole) || ReviewRole.PCB_EXPERT.name().equals(reviewRole);
-                case SCHEMATIC_REVIEW -> isInitialExpertRole(reviewRole);
-                // 互检单人员是流程分配人员，不保存在任务创建时的“业务评审角色—专家”映射中。
-                case MUTUAL_CHECK_ITEM, MUTUAL_EXTRA -> false;
-            });
-        }
+    /** 阶段只取数据库任务状态；待分配、待结束及已关闭等状态展示全部阶段，避免详情意见消失。 */
+    private TaskStatus currentOpinionStage(ReviewTaskRecord task) {
         TaskStatus status = TaskStatus.valueOf(task.getStatus());
         return switch (status) {
-            case PCB_EXPERT_REVIEWING -> isInitialExpertRole(reviewRole);
-            case PCB_PROCESS_STRUCTURE_REVIEWING -> ReviewRole.PROCESS_EXPERT.name().equals(reviewRole)
-                    || ReviewRole.STRUCTURE_EXPERT.name().equals(reviewRole);
-            case SCHEMATIC_REVIEWING -> isInitialExpertRole(reviewRole);
-            case MUTUAL_CHECK_REVIEWING -> false;
-            default -> false;
+            case PCB_EXPERT_REVIEWING, SCHEMATIC_REVIEWING, PCB_PROCESS_STRUCTURE_REVIEWING, MUTUAL_CHECK_REVIEWING -> status;
+            default -> null;
         };
     }
 
-    /** 未提交人员由任务创建时保存的“角色—专家”映射推导；旧任务兼容历史组长作为唯一专家。 */
-    private List<OutstandingReviewerView> unsubmittedReviewers(ReviewTaskRecord task, List<OpinionSourceType> sourceTypes) {
-        List<ReviewSubmissionRecord> submissions = opinionMapper.findSubmissionsByTaskId(task.getId());
-        List<AssignedReviewer> assignments = new java.util.ArrayList<>();
-        for (TaskReviewerAssignment assignment : TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments())) {
-            assignment.reviewerEmployeeNos().forEach(employeeNo -> assignments.add(new AssignedReviewer(assignment.reviewRole().name(), employeeNo)));
+    private void requireReviewActor(ReviewTaskRecord task, ReviewRole role, String operator, boolean completion) {
+        if (role == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色不能为空");
+        if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
+            branches.requireReviewActor(task, role, operator, completion);
+            return;
         }
-        if (assignments.isEmpty() && task.getExpertLeaderEmployeeNo() != null && task.getReviewRoles() != null && !task.getReviewRoles().isBlank()) {
-            java.util.Arrays.stream(task.getReviewRoles().split(",")).filter(role -> !role.isBlank())
-                    .forEach(role -> assignments.add(new AssignedReviewer(role.trim(), task.getExpertLeaderEmployeeNo())));
-        }
-        if (task.usesPcbBranches()) {
-            assignments.removeIf(a -> ReviewRole.STRUCTURE_EXPERT.name().equals(a.role()));
-            branches.requiredReviewers(task, OpinionSourceType.PCB_STRUCTURE_REVIEW).forEach(p ->
-                    assignments.add(new AssignedReviewer(ReviewRole.STRUCTURE_EXPERT.name(), p)));
-        }
-        Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
-                assignments.stream().map(AssignedReviewer::reviewerEmployeeNo).toList());
-        return assignments.stream()
-                .filter(assigned -> reviewerRoleMatchesCurrentSummary(task, sourceTypes, assigned.role()))
-                .distinct()
-                .filter(assigned -> submissions.stream().noneMatch(submission -> assigned.reviewerEmployeeNo().equals(submission.reviewerEmployeeNo())
-                        && matchesSourceForRole(submission.sourceType(), assigned.role())
-                        && (sourceTypes == null || sourceTypes.isEmpty() || sourceTypes.contains(submission.sourceType()))))
-                .map(assigned -> new OutstandingReviewerView(assigned.reviewerEmployeeNo(),
-                        profileName(assigned.reviewerEmployeeNo(), profiles), assigned.role(), "PENDING"))
-                .toList();
+        if (!activeRolesForReviewer(task, operator).contains(role))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前人员未被分配该专业在当前阶段的评审任务");
     }
 
-    private boolean matchesSourceForRole(OpinionSourceType sourceType, String role) {
-        return switch (sourceType) {
-            case PCB_PROCESS_REVIEW -> ReviewRole.PROCESS_EXPERT.name().equals(role);
-            case PCB_STRUCTURE_REVIEW -> ReviewRole.STRUCTURE_EXPERT.name().equals(role);
-            case PCB_REVIEW, SCHEMATIC_REVIEW -> isInitialExpertRole(role);
-            case MUTUAL_CHECK_ITEM, MUTUAL_EXTRA -> false;
-        };
+    private List<ReviewOpinionRecord> opinionsRaisedByReviewer(ReviewTaskRecord task, ReviewRole role, String reviewer) {
+        return opinionMapper.findByTaskId(task.getId()).stream()
+                .filter(item -> reviewer.equals(item.getRaisedByEmployeeNo()) && role == item.getReviewRole()
+                        && TaskStatus.valueOf(task.getStatus()) == item.getReviewStage()).toList();
     }
 
-    private boolean isInitialExpertRole(String role) {
-        return ReviewRole.HARDWARE_EXPERT.name().equals(role) || ReviewRole.EMC_EXPERT.name().equals(role)
-                || ReviewRole.PCB_EXPERT.name().equals(role);
+    /** 完成按阶段和角色记录，类型筛选只影响意见统计，不拆分完成次数。 */
+    private List<OutstandingReviewerView> unsubmittedReviewers(ReviewTaskRecord task, ReviewRole role) {
+        TaskStatus currentStage = TaskStatus.valueOf(task.getStatus());
+        java.util.Set<String> reviewers = new java.util.LinkedHashSet<>();
+        TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).forEach(a -> reviewers.addAll(a.reviewerEmployeeNos()));
+        if (task.getExpertLeaderEmployeeNo() != null) reviewers.add(task.getExpertLeaderEmployeeNo());
+        reviewers.addAll(TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()));
+        reviewers.addAll(TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()));
+        if (task.usesPcbBranches() && currentStage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING)
+            reviewers.addAll(branches.requiredReviewers(task, ReviewRole.STRUCTURE_EXPERT));
+        List<AssignedReviewer> assignments = reviewers.stream().flatMap(reviewer -> activeRolesForReviewer(task, reviewer).stream()
+                .filter(r -> role == null || r == role).map(r -> new AssignedReviewer(r, reviewer))).distinct().toList();
+        var submissions = opinionMapper.findSubmissionsByTaskId(task.getId());
+        var profiles = userProfileClient.getByEmployeeNos(assignments.stream().map(AssignedReviewer::reviewerEmployeeNo).toList());
+        return assignments.stream().filter(a -> submissions.stream().noneMatch(s -> s.matches(currentStage, a.role(), a.reviewerEmployeeNo())))
+                .map(a -> new OutstandingReviewerView(a.reviewerEmployeeNo(), profileName(a.reviewerEmployeeNo(), profiles), a.role().name(), "PENDING")).toList();
     }
 
-    private record AssignedReviewer(String role, String reviewerEmployeeNo) { }
+    private record AssignedReviewer(ReviewRole role, String reviewerEmployeeNo) { }
 
     private ReviewTaskRecord requireOpenTask(long taskId) {
         ReviewTaskRecord task = requireTask(taskId);
@@ -511,95 +474,48 @@ public class OpinionApplicationService {
         }
     }
 
-    /**
-     * 只有点击评审完成才记录提交；一个人兼任多个已开启角色时，每个来源都必须明确完成。
-     */
-    private void recordSubmissionAndReleaseReviewer(long taskId, String reviewerEmployeeNo, OpinionSourceType completedSource) {
+    /** 记录当前阶段的评审完成状态，并释放专家待办或推进对应分支。 */
+    private void recordSubmissionAndReleaseReviewer(long taskId, String reviewer, ReviewRole role) {
         ReviewTaskRecord task = requireTask(taskId);
-        opinionMapper.insertSubmission(taskId, submissionSource(task, completedSource), reviewerEmployeeNo);
-        if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
-            branches.afterReviewCompleted(task, completedSource, reviewerEmployeeNo);
+        TaskStatus stage = TaskStatus.valueOf(task.getStatus());
+        opinionMapper.insertSubmission(taskId, stage, role, reviewer);
+        if (task.usesPcbBranches() && stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
+            branches.afterReviewCompleted(task, role, reviewer);
             return;
         }
-        java.util.LinkedHashSet<String> activeReviewerEmployeeNos = new java.util.LinkedHashSet<>(
-                TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()));
-        if (!activeReviewerEmployeeNos.contains(reviewerEmployeeNo)) {
-            return;
-        }
-        List<OpinionSourceType> requiredSources = activeSourcesForReviewer(task, reviewerEmployeeNo, completedSource);
-        if (requiredSources.isEmpty()) {
-            return;
-        }
-        List<ReviewSubmissionRecord> submissions = opinionMapper.findSubmissionsByTaskId(taskId);
-        boolean completed = requiredSources.stream().allMatch(source -> submissions.stream()
-                .anyMatch(submission -> submission.matches(submissionSource(task, source), reviewerEmployeeNo)));
-        if (!completed) {
-            return;
-        }
-        activeReviewerEmployeeNos.remove(reviewerEmployeeNo);
-        task.setAssignedReviewerEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(activeReviewerEmployeeNos));
-        if (taskMapper.updateAssignedReviewerEmployeeNos(task) != 1) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "任务不存在");
-        }
+        var active = new java.util.LinkedHashSet<>(TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()));
+        if (!active.remove(reviewer)) return;
+        task.setAssignedReviewerEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(active));
+        if (taskMapper.updateAssignedReviewerEmployeeNos(task) != 1) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "任务不存在");
     }
 
-    private List<OpinionSourceType> activeSourcesForReviewer(ReviewTaskRecord task, String reviewerEmployeeNo,
-                                                              OpinionSourceType completedSource) {
-        TaskStatus status = TaskStatus.valueOf(task.getStatus());
-        ReviewType reviewType = task.workflowReviewType();
-        boolean hasReviewerAssignmentSnapshot = !TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).isEmpty();
-        if (status == TaskStatus.MUTUAL_CHECK_REVIEWING) {
-            // 原理图互检阶段以 SCHEMATIC_REVIEW 表示确认提交；PCB 仍按互检意见来源处理。
-            if (reviewType == ReviewType.SCHEMATIC && completedSource == OpinionSourceType.SCHEMATIC_REVIEW) {
-                return List.of(OpinionSourceType.SCHEMATIC_REVIEW);
-            }
-            // 互检分配并未保存角色映射；仅在该专家自己提交的互检来源全部闭环后释放待办。
-            return completedSource == OpinionSourceType.MUTUAL_CHECK_ITEM || completedSource == OpinionSourceType.MUTUAL_EXTRA
-                    ? List.of(completedSource) : List.of();
+    private List<ReviewRole> activeRolesForReviewer(ReviewTaskRecord task, String reviewer) {
+        TaskStatus stage = TaskStatus.valueOf(task.getStatus());
+        if (stage == TaskStatus.PCB_EXPERT_REVIEWING || stage == TaskStatus.SCHEMATIC_REVIEWING)
+            return com.bms.review.domain.ExpertReviewAssignments.roles(task, reviewer);
+        if (stage == TaskStatus.MUTUAL_CHECK_REVIEWING) {
+            var reviewers = TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos());
+            if (reviewers.isEmpty()) reviewers = TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos());
+            return reviewers.contains(reviewer) ? List.of(task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB_EXPERT : ReviewRole.HARDWARE_EXPERT) : List.of();
         }
-        if (reviewType == ReviewType.PCB && status == TaskStatus.PCB_EXPERT_REVIEWING
-                && (!hasReviewerAssignmentSnapshot
-                || hasAssignedRole(task, reviewerEmployeeNo, ReviewRole.PCB_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.HARDWARE_EXPERT))) {
-            return List.of(OpinionSourceType.PCB_REVIEW);
+        if (task.usesPcbBranches() && stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
+            return List.of(ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT).stream()
+                    .filter(r -> branches.requiredReviewers(task, r).contains(reviewer)).toList();
         }
-        if (reviewType == ReviewType.PCB && status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
-            // 旧任务没有角色—人员快照时，assigned_reviewer_employee_nos 就是当前节点的唯一授权依据。
-            // 此时本次已确认提交的来源即为该人员应完成的阶段，避免无意见提交后仍残留在待办中。
-            if (!hasReviewerAssignmentSnapshot) {
-                return isActiveOptionalReviewSource(task.getId(), completedSource)
-                        ? List.of(completedSource) : List.of();
-            }
-            java.util.ArrayList<OpinionSourceType> sources = new java.util.ArrayList<>();
-            if (hasStarted(task.getId(), WorkflowAction.START_PCB_PROCESS_REVIEW)
-                    && hasAssignedRole(task, reviewerEmployeeNo, ReviewRole.PROCESS_EXPERT)) {
-                sources.add(OpinionSourceType.PCB_PROCESS_REVIEW);
-            }
-            if (hasStarted(task.getId(), WorkflowAction.START_PCB_STRUCTURE_REVIEW)
-                    && hasAssignedRole(task, reviewerEmployeeNo, ReviewRole.STRUCTURE_EXPERT)) {
-                sources.add(OpinionSourceType.PCB_STRUCTURE_REVIEW);
-            }
-            return List.copyOf(sources);
-        }
-        if (reviewType == ReviewType.SCHEMATIC && status == TaskStatus.SCHEMATIC_REVIEWING
-                && (!hasReviewerAssignmentSnapshot
-                || hasAssignedRole(task, reviewerEmployeeNo, ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.PCB_EXPERT))) {
-            return List.of(OpinionSourceType.SCHEMATIC_REVIEW);
-        }
-        return List.of();
-    }
-
-    private boolean isActiveOptionalReviewSource(long taskId, OpinionSourceType sourceType) {
-        return (sourceType == OpinionSourceType.PCB_PROCESS_REVIEW
-                && hasStarted(taskId, WorkflowAction.START_PCB_PROCESS_REVIEW))
-                || (sourceType == OpinionSourceType.PCB_STRUCTURE_REVIEW
-                && hasStarted(taskId, WorkflowAction.START_PCB_STRUCTURE_REVIEW));
-    }
-
-    private boolean hasAssignedRole(ReviewTaskRecord task, String reviewerEmployeeNo, ReviewRole... roles) {
-        java.util.Set<ReviewRole> requiredRoles = java.util.Set.of(roles);
-        List<TaskReviewerAssignment> assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
-        return assignments.stream().anyMatch(assignment -> requiredRoles.contains(assignment.reviewRole())
-                && assignment.reviewerEmployeeNos().contains(reviewerEmployeeNo));
+        List<ReviewRole> stageRoles = switch (stage) {
+            case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT).stream()
+                    .filter(r -> hasStarted(task.getId(), r == ReviewRole.PROCESS_EXPERT ? WorkflowAction.START_PCB_PROCESS_REVIEW : WorkflowAction.START_PCB_STRUCTURE_REVIEW)).toList();
+            default -> List.of();
+        };
+        var assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
+        if (!assignments.isEmpty()) return assignments.stream().filter(a -> a.reviewerEmployeeNos().contains(reviewer))
+                .map(TaskReviewerAssignment::reviewRole).filter(stageRoles::contains).distinct().toList();
+        if (!reviewer.equals(task.getExpertLeaderEmployeeNo())
+                && !TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()).contains(reviewer)) return List.of();
+        String configured = task.getReviewRoles();
+        if (configured != null && !configured.isBlank()) return stageRoles.stream()
+                .filter(r -> java.util.Arrays.stream(configured.split(",")).anyMatch(v -> v.trim().equals(r.name()))).toList();
+        return stageRoles;
     }
 
     private boolean hasStarted(long taskId, WorkflowAction action) {
@@ -663,29 +579,30 @@ public class OpinionApplicationService {
         return profile == null ? employeeNo : profile.displayName();
     }
 
-    public record RaiseOpinionCommand(long taskId, OpinionSourceType sourceType, Long sourceItemId, String comment, String richText, OpinionSeverity severity) {
-        public RaiseOpinionCommand(long taskId, OpinionSourceType sourceType, Long sourceItemId, String comment, OpinionSeverity severity) {
-            this(taskId, sourceType, sourceItemId, comment, null, severity);
-        }
-        public RaiseOpinionCommand(long taskId, OpinionSourceType sourceType, Long sourceItemId, String comment) {
-            this(taskId, sourceType, sourceItemId, comment, null, OpinionSeverity.GENERAL);
-        }
-    }
+    public record RaiseOpinionCommand(long taskId, ReviewRole reviewRole, OpinionType opinionType, Long sourceItemId,
+                                      String comment, String richText, OpinionSeverity severity) { }
     public record UpdateOpinionCommand(String comment, String richText, OpinionSeverity severity) { }
     public record ReplyOpinionCommand(ReplyType replyType, String reason) {
         public ReplyOpinionCommand(ReplyType replyType, String reason, Long ignoredFileVersionId) {
             this(replyType, reason);
         }
     }
+    public record ReviewCompletionResult(OpinionView opinion, ReviewCompletionSource sourceType) { }
+
     public record ConfirmOpinionCommand(boolean passed, String comment) {
     }
     public record WithdrawOpinionCommand(String reason) {
     }
-    public record OpinionView(Long id, Long taskId, OpinionSourceType sourceType, Long sourceItemId, String comment, String richText,
+    @Schema(description = "一条评审意见及全部答复、确认记录；专业与意见类型为独立维度")
+    public record OpinionView(Long id, Long taskId,
+                              @Schema(description = "意见专业：EMC、硬件、结构、工艺、PCB，对应 ReviewRole 五个值") ReviewRole reviewRole,
+                              @Schema(description = "REVIEW 评审意见（含额外意见）；MUTUAL_CHECK_ITEM 互检单意见") OpinionType opinionType,
+                              @Schema(description = "意见产生时的流程阶段，由后端记录，与意见分类独立") TaskStatus reviewStage,
+                              @Schema(description = "互检单意见关联的任务检查项实例 ID；评审意见为空") Long sourceItemId, String comment, String richText,
                               String raisedByEmployeeNo, String raisedByName, OpinionSeverity severity, java.time.LocalDateTime createdAt,
                               OpinionStatus status, List<ReplyView> replies) {
         static OpinionView from(ReviewOpinionRecord record, String raisedByName, List<ReplyView> replies) {
-            return new OpinionView(record.getId(), record.getTaskId(), record.getSourceType(), record.getSourceItemId(),
+            return new OpinionView(record.getId(), record.getTaskId(), record.getReviewRole(), record.getOpinionType(), record.getReviewStage(), record.getSourceItemId(),
                     record.getComment(), record.getRichText(), record.getRaisedByEmployeeNo(), raisedByName, record.getSeverity(), record.getCreatedAt(),
                     OpinionStatus.valueOf(record.getStatus()), replies);
         }

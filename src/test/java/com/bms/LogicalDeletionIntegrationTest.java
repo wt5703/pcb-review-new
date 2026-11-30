@@ -4,7 +4,9 @@ import com.bms.archive.infrastructure.TaskArchiveSnapshotMapper;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.notification.infrastructure.NotificationSendRecordMapper;
 import com.bms.notification.infrastructure.OutboxEventMapper;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
+import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskStatus;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewerWhitelistMapper;
@@ -57,10 +59,10 @@ class LogicalDeletionIntegrationTest {
     @Test
     void taskDeletionPreservesAllRelatedRowsAndPreventsReadsAndOrdinaryUpdates() {
         insertTask();
-        jdbc.update("INSERT INTO review_opinion (id,task_id,source_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (99101,99100,'PCB_REVIEW','GENERAL','R','专家','PENDING_REPLY')");
+        jdbc.update("INSERT INTO review_opinion (id,task_id,review_stage,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (99101,99100,'PCB_EXPERT_REVIEWING','PCB_EXPERT','REVIEW','GENERAL','R','专家','PENDING_REPLY')");
         jdbc.update("INSERT INTO opinion_reply (id,opinion_id,reply_type,replied_by_employee_no,reply_no) VALUES (99102,99101,'ACCEPT','D',1)");
         jdbc.update("INSERT INTO opinion_confirmation (id,opinion_id,reply_id,passed,confirmed_by_employee_no) VALUES (99103,99101,99102,TRUE,'R')");
-        opinions.insertSubmission(99100L, OpinionSourceType.PCB_REVIEW, "R");
+        opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "R");
         jdbc.update("INSERT INTO task_check_item (id,task_id,item_id) VALUES (99104,99100,99105)");
         jdbc.update("INSERT INTO review_file (id,file_id,task_id,file_category,file_name,file_format,file_size,md5,resource_path,is_latest,uploaded_by_employee_no) VALUES (99106,'delete-file',99100,'PCB_REVIEW','a.pcb','pcb',1,'md5','mock',TRUE,'D')");
         jdbc.update("INSERT INTO task_flow_record (id,task_id,action_code,action_name,operate_employee_no) VALUES (99107,99100,'CREATE','创建','D')");
@@ -132,14 +134,14 @@ class LogicalDeletionIntegrationTest {
     void repeatedSubmissionCreatesNewRowsWithoutRestoringDeletedRounds() {
         insertTask();
         for (int round = 0; round < 3; round++) {
-            opinions.insertSubmission(99100L, OpinionSourceType.PCB_REVIEW, "R");
+            opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "R");
             assertThat(opinions.findSubmissionsByTaskId(99100L)).hasSize(1);
-            assertThatThrownBy(() -> opinions.insertSubmission(99100L, OpinionSourceType.PCB_REVIEW, "R"))
+            assertThatThrownBy(() -> opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "R"))
                     .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
             assertThat(opinions.deleteSubmissions(99100L)).isEqualTo(1);
             assertThat(opinions.deleteSubmissions(99100L)).isZero();
         }
-        opinions.insertSubmission(99100L, OpinionSourceType.PCB_REVIEW, "R");
+        opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "R");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_submission WHERE task_id=99100 AND delete_status=1", Integer.class)).isEqualTo(3);
         assertThat(opinions.findSubmissionsByTaskId(99100L)).hasSize(1);
     }

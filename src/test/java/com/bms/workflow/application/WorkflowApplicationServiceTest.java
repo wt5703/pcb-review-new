@@ -11,14 +11,14 @@ import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.bms.notification.application.ReviewMailNotificationApplicationService;
 import com.bms.review.application.TaskCheckItemApplicationService;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
-import com.bms.review.domain.OpinionSourceType;
+import com.bms.review.domain.OpinionType;
 import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskStatus;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewOpinionRecord;
 import com.bms.review.infrastructure.ReviewSubmissionRecord;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignment;
-import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.workflow.domain.WorkflowAction;
@@ -72,9 +72,9 @@ class WorkflowApplicationServiceTest {
         var task = task(TaskStatus.PCB_EXPERT_REVIEWING);
         task.setReviewRoles("PCB_EXPERT");
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(OpinionSourceType.PCB_REVIEW, "BMS010")));
+        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "BMS010")));
         ReviewOpinionRecord submitted = new ReviewOpinionRecord();
-        submitted.setSourceType(OpinionSourceType.PCB_REVIEW); submitted.setRaisedByEmployeeNo("BMS010"); submitted.setStatus("CONFIRMED_PASS");
+        submitted.setReviewRole(ReviewRole.PCB_EXPERT); submitted.setOpinionType(OpinionType.REVIEW); submitted.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING); submitted.setRaisedByEmployeeNo("BMS010"); submitted.setStatus("CONFIRMED_PASS");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(submitted));
         when(taskMapper.update(any())).thenReturn(1);
         when(flowMapper.nextId()).thenReturn(1L);
@@ -102,9 +102,9 @@ class WorkflowApplicationServiceTest {
         var task = task(TaskStatus.PCB_EXPERT_REVIEWING);
         task.setReviewRoles("PCB_EXPERT");
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(OpinionSourceType.PCB_REVIEW, "BMS010")));
+        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "BMS010")));
         ReviewOpinionRecord submitted = new ReviewOpinionRecord();
-        submitted.setSourceType(OpinionSourceType.PCB_REVIEW); submitted.setRaisedByEmployeeNo("BMS010"); submitted.setStatus("CONFIRMED_PASS");
+        submitted.setReviewRole(ReviewRole.PCB_EXPERT); submitted.setOpinionType(OpinionType.REVIEW); submitted.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING); submitted.setRaisedByEmployeeNo("BMS010"); submitted.setStatus("CONFIRMED_PASS");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(submitted));
         when(taskMapper.update(any())).thenReturn(1);
         when(flowMapper.nextId()).thenReturn(2L);
@@ -125,16 +125,16 @@ class WorkflowApplicationServiceTest {
         task.setAssignedReviewerEmployeeNos("A,B");
         when(taskMapper.findById(1001L)).thenReturn(task);
         ReviewOpinionRecord submitted = new ReviewOpinionRecord();
-        submitted.setSourceType(OpinionSourceType.PCB_REVIEW);
+        submitted.setReviewRole(ReviewRole.PCB_EXPERT); submitted.setOpinionType(OpinionType.REVIEW); submitted.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         submitted.setRaisedByEmployeeNo("A");
         submitted.setStatus("CONFIRMED_PASS");
         ReviewOpinionRecord submittedByB = new ReviewOpinionRecord();
-        submittedByB.setSourceType(OpinionSourceType.PCB_REVIEW);
+        submittedByB.setReviewRole(ReviewRole.PCB_EXPERT); submittedByB.setOpinionType(OpinionType.REVIEW); submittedByB.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         submittedByB.setRaisedByEmployeeNo("B");
         submittedByB.setStatus("CONFIRMED_PASS");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(submitted, submittedByB));
         when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(
-                new ReviewSubmissionRecord(OpinionSourceType.PCB_REVIEW, "A"), new ReviewSubmissionRecord(OpinionSourceType.PCB_REVIEW, "B")));
+                new ReviewSubmissionRecord(TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "A"), new ReviewSubmissionRecord(TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB_EXPERT, "B")));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB_STRUCTURE_REVIEW"))
                 .thenReturn(List.of(new ReviewFileRecord()));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB_PROCESS_REVIEW"))
@@ -170,7 +170,7 @@ class WorkflowApplicationServiceTest {
         ReviewTaskRecord task = task(TaskStatus.PCB_EXPERT_REVIEWING);
         task.setReviewerAssignments("PCB_EXPERT:BMS020");
         ReviewOpinionRecord savedDraft = new ReviewOpinionRecord();
-        savedDraft.setSourceType(OpinionSourceType.PCB_REVIEW);
+        savedDraft.setReviewRole(ReviewRole.PCB_EXPERT); savedDraft.setOpinionType(OpinionType.REVIEW); savedDraft.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         savedDraft.setRaisedByEmployeeNo("BMS020");
         savedDraft.setStatus("PENDING_REPLY");
         savedDraft.setDraft(true);
@@ -187,7 +187,7 @@ class WorkflowApplicationServiceTest {
     void shouldRejectPcbStageReviewWhenPcbReviewOpinionIsNotPassed() {
         when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.PCB_EXPERT_REVIEWING));
         ReviewOpinionRecord opinion = new ReviewOpinionRecord();
-        opinion.setSourceType(OpinionSourceType.PCB_REVIEW);
+        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         opinion.setStatus("PENDING_CONFIRMATION");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
 
@@ -265,7 +265,7 @@ class WorkflowApplicationServiceTest {
     void shouldAcceptCurrentStageFinalFileWithoutUnusedOpinionTimestampCheck() {
         when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.MUTUAL_CHECK_REVIEWING));
         ReviewOpinionRecord opinion = new ReviewOpinionRecord();
-        opinion.setSourceType(OpinionSourceType.MUTUAL_EXTRA);
+        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         opinion.setStatus("CONFIRMED_PASS");
         opinion.setUpdatedAt(LocalDateTime.of(2026, 10, 19, 10, 1));
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
@@ -283,7 +283,7 @@ class WorkflowApplicationServiceTest {
     void shouldRejectPrepareFinishWhenMutualOpinionIsNotPassed() {
         when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.MUTUAL_CHECK_REVIEWING));
         ReviewOpinionRecord opinion = new ReviewOpinionRecord();
-        opinion.setSourceType(OpinionSourceType.MUTUAL_CHECK_ITEM);
+        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         opinion.setStatus("PENDING_CONFIRMATION");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
         assertThatThrownBy(() -> service.transition(1001L, WorkflowAction.PENDING_FINISH, null,
@@ -406,7 +406,7 @@ class WorkflowApplicationServiceTest {
     void shouldRejectPcbMutualAssignmentWhenAProcessOpinionIsNotConfirmed() {
         when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING));
         ReviewOpinionRecord opinion = new ReviewOpinionRecord();
-        opinion.setSourceType(OpinionSourceType.PCB_PROCESS_REVIEW);
+        opinion.setReviewRole(ReviewRole.PROCESS_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         opinion.setStatus("PENDING_CONFIRMATION");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
 
@@ -435,16 +435,16 @@ class WorkflowApplicationServiceTest {
         ReviewTaskRecord task = task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         task.setReviewerAssignments("PROCESS_EXPERT:BMS020");
         ReviewOpinionRecord noOpinion = new ReviewOpinionRecord();
-        noOpinion.setSourceType(OpinionSourceType.PCB_PROCESS_REVIEW);
+        noOpinion.setReviewRole(ReviewRole.PROCESS_EXPERT); noOpinion.setOpinionType(OpinionType.REVIEW); noOpinion.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         noOpinion.setRaisedByEmployeeNo("BMS020");
         noOpinion.setNoOpinion(true);
         noOpinion.setStatus("CONFIRMED_PASS");
         ReviewOpinionRecord pendingPcbOpinion = new ReviewOpinionRecord();
-        pendingPcbOpinion.setSourceType(OpinionSourceType.PCB_REVIEW);
+        pendingPcbOpinion.setReviewRole(ReviewRole.PCB_EXPERT); pendingPcbOpinion.setOpinionType(OpinionType.REVIEW); pendingPcbOpinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         pendingPcbOpinion.setStatus("PENDING_CONFIRMATION");
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(noOpinion, pendingPcbOpinion));
-        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(OpinionSourceType.PCB_PROCESS_REVIEW, "BMS020")));
+        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.PROCESS_EXPERT, "BMS020")));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB_PROCESS_REVIEW")).thenReturn(List.of(new ReviewFileRecord()));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB_STRUCTURE_REVIEW")).thenReturn(List.of(new ReviewFileRecord()));
         when(taskMapper.update(any())).thenReturn(1);
@@ -461,15 +461,15 @@ class WorkflowApplicationServiceTest {
         ReviewTaskRecord task = task(ReviewType.SCHEMATIC, TaskStatus.SCHEMATIC_REVIEWING);
         task.setReviewerAssignments("HARDWARE_EXPERT:BMS020");
         ReviewOpinionRecord schematicOpinion = new ReviewOpinionRecord();
-        schematicOpinion.setSourceType(OpinionSourceType.SCHEMATIC_REVIEW);
+        schematicOpinion.setReviewRole(ReviewRole.HARDWARE_EXPERT); schematicOpinion.setOpinionType(OpinionType.REVIEW); schematicOpinion.setReviewStage(TaskStatus.SCHEMATIC_REVIEWING);
         schematicOpinion.setRaisedByEmployeeNo("BMS020");
         schematicOpinion.setStatus("CONFIRMED_PASS");
         ReviewOpinionRecord pendingMutualOpinion = new ReviewOpinionRecord();
-        pendingMutualOpinion.setSourceType(OpinionSourceType.MUTUAL_EXTRA);
+        pendingMutualOpinion.setReviewRole(ReviewRole.PCB_EXPERT); pendingMutualOpinion.setOpinionType(OpinionType.REVIEW); pendingMutualOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         pendingMutualOpinion.setStatus("PENDING_CONFIRMATION");
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(schematicOpinion, pendingMutualOpinion));
-        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(OpinionSourceType.SCHEMATIC_REVIEW, "BMS020")));
+        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.SCHEMATIC_REVIEWING, ReviewRole.HARDWARE_EXPERT, "BMS020")));
         ReviewFileRecord file = new ReviewFileRecord();
         file.setUploadedStage(TaskStatus.SCHEMATIC_REVIEWING.name());
         file.setUploadedByEmployeeNo("BMS010");
@@ -524,7 +524,7 @@ class WorkflowApplicationServiceTest {
         ReviewTaskRecord task = task(TaskStatus.PCB_EXPERT_REVIEWING);
         task.setReviewerAssignments("PCB_EXPERT:BMS020"); task.setAssignedReviewerEmployeeNos("BMS020");
         when(taskMapper.findById(1001L)).thenReturn(task);
-        var old = new ReviewOpinionRecord(); old.setSourceType(OpinionSourceType.PCB_REVIEW);
+        var old = new ReviewOpinionRecord(); old.setReviewRole(ReviewRole.PCB_EXPERT); old.setOpinionType(OpinionType.REVIEW); old.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         old.setRaisedByEmployeeNo("BMS020"); old.setStatus("CONFIRMED_PASS");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(old));
         var returned = new TaskFlowRecord(); returned.setAction("RETURN"); returned.setToStatus("PCB_EXPERT_REVIEWING");

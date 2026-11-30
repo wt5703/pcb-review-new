@@ -83,3 +83,24 @@ CREATE TABLE pcb_review_branch (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_pcb_review_branch(task_id, branch_type)
 ) COMMENT='PCB工艺结构分支当前进度';
+
+
+-- 2026-11-30：意见分类改为 ReviewRole × OpinionType；本次不迁移或回填历史业务数据。
+-- 旧 source_type 保留但不再读写，改为可空以允许新模型写入。新代码为所有新记录写入三个新字段。
+ALTER TABLE review_opinion
+    MODIFY COLUMN source_type VARCHAR(64) NULL COMMENT '历史来源，仅保留旧数据，不再由应用读写',
+    ADD COLUMN review_role VARCHAR(32) COMMENT '意见专业：ReviewRole五种角色',
+    ADD COLUMN opinion_type VARCHAR(32) COMMENT 'REVIEW评审意见（含额外意见），MUTUAL_CHECK_ITEM互检单意见',
+    ADD COLUMN review_stage VARCHAR(64) COMMENT '产生意见时的流程阶段',
+    ADD INDEX idx_review_opinion_classification(task_id, review_role, opinion_type, review_stage);
+
+ALTER TABLE review_submission
+    DROP INDEX uk_review_submission_active,
+    DROP COLUMN active_source_type,
+    MODIFY COLUMN source_type VARCHAR(64) NULL COMMENT '历史来源，保留旧数据，不再由应用读写',
+    ADD COLUMN review_stage VARCHAR(64) COMMENT '完成对应的流程阶段',
+    ADD COLUMN review_role VARCHAR(32) COMMENT '完成对应的评审专业，两种意见合并完成',
+    ADD COLUMN active_review_stage VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN review_stage ELSE NULL END),
+    ADD UNIQUE KEY uk_review_submission_active(task_id, active_review_stage, review_role, reviewer_employee_no);
+
+ALTER TABLE task_check_item ADD COLUMN review_role VARCHAR(32) COMMENT '检查单所属专业，专家场景按角色隔离';

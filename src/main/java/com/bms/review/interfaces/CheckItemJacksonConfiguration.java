@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 
 import java.io.IOException;
 
-/** 互检单草稿请求使用的 Jackson 反序列化配置。 */
+/** 互检单保存及提交共用的 Jackson 配置：空白检查结果按 null 处理，非空值仍校验枚举。 */
 public final class CheckItemJacksonConfiguration {
     private CheckItemJacksonConfiguration() {
     }
