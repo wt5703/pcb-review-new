@@ -40,7 +40,7 @@ public class TaskCheckItemApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.bms.workflow.application.PcbBranchApplicationService branches;
     private record CheckContext(String scene, String owner, int round, String templateType, ReviewRole reviewRole) { }
-    private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB_EXPERT : ReviewRole.HARDWARE_EXPERT); }
+    private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE); }
     private List<TaskCheckItemRecord> records(long taskId, CheckContext context) {
         if ("EXPERT_REVIEW".equals(context.scene())) return taskCheckItemMapper.findExpertItems(taskId, context.owner(), context.reviewRole());
         return "MAIN".equals(context.scene()) ? taskCheckItemMapper.findByTaskId(taskId)
@@ -103,7 +103,7 @@ public class TaskCheckItemApplicationService {
             }
             context = new CheckContext(scene.name(), owner, historical ? round : branch.getRoundNo(),
                     scene == CheckScene.PROCESS_SELF ? "PROCESS" : "STRUCTURE",
-                    scene == CheckScene.PROCESS_SELF ? ReviewRole.PROCESS_EXPERT : ReviewRole.STRUCTURE_EXPERT);
+                    scene == CheckScene.PROCESS_SELF ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
         }
         if (reviewRole != null && reviewRole != context.reviewRole())
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色与检查单场景不一致，专家检查单请使用 EXPERT_REVIEW 场景");
@@ -349,6 +349,8 @@ public class TaskCheckItemApplicationService {
             if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))
                 throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "工艺结构阶段请使用对应的自检/互检检查单");
             taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);
+            if (opinionMapper.findSubmissionsByTaskId(task.getId()).stream().anyMatch(s->s.matches(TaskStatus.valueOf(task.getStatus()),mainContext(task).reviewRole(),operator)))
+                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,"当前评审阶段已确认提交，不能修改互检单");
         } else if ("EXPERT_REVIEW".equals(item.getCheckScene())) {
             TaskStatus expected = task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.SCHEMATIC_REVIEWING;
             if (!expected.name().equals(task.getStatus())) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不允许修改专家检查单");
@@ -357,14 +359,18 @@ public class TaskCheckItemApplicationService {
             taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);
             if (opinionMapper.findSubmissionsByTaskId(task.getId()).stream().anyMatch(s -> s.matches(expected, item.getReviewRole(), operator)))
                 throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "该角色已经评审完成，不能修改检查单");
-        } else branches.requireCheckWriter(task, item, operator);
+        } else {
+            branches.requireCheckWriter(task, item, operator);
+            // 尚未提交流程时允许修正分支检查单；修改后原评审完成结果失效，需要重新确认。
+            opinionMapper.deleteReviewerSubmission(task.getId(),TaskStatus.valueOf(task.getStatus()),opinionRole(item),operator);
+        }
     }
 
     private ReviewRole opinionRole(TaskCheckItemRecord item) {
         if (item.getReviewRole() != null) return item.getReviewRole();
         return switch (CheckScene.valueOf(item.getCheckScene())) {
-            case PROCESS_SELF -> ReviewRole.PROCESS_EXPERT;
-            case STRUCTURE_SELF, STRUCTURE_MUTUAL -> ReviewRole.STRUCTURE_EXPERT;
+            case PROCESS_SELF -> ReviewRole.PROCESS;
+            case STRUCTURE_SELF, STRUCTURE_MUTUAL -> ReviewRole.STRUCTURE;
             default -> mainContext(requireTaskExists(item.getTaskId())).reviewRole();
         };
     }

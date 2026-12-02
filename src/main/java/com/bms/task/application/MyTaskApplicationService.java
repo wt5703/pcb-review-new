@@ -31,6 +31,8 @@ import java.time.LocalDateTime;
 @Service
 public class MyTaskApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
+    private TaskStatusViewService statusViews;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.bms.workflow.application.PcbBranchApplicationService branches;
 
     private final ReviewTaskMapper taskMapper;
@@ -62,7 +64,8 @@ public class MyTaskApplicationService {
                         .toList());
         for (ReviewTaskRecord task : unfinishedTasks) {
             EnumSet<MyTaskAction> taskActions = EnumSet.noneOf(MyTaskAction.class);
-            if (isReviewingStatus(task) && assignmentAccessMapper.isCurrentTaskProcessor(task.getId(), operatorEmployeeNo)) {
+            if (isReviewingStatus(task) && assignmentAccessMapper.isCurrentTaskProcessor(task.getId(), operatorEmployeeNo)
+                    && opinionMapper.findSubmissionsByTaskId(task.getId()).stream().noneMatch(s -> s.reviewStage()==TaskStatus.valueOf(task.getStatus()) && operatorEmployeeNo.equals(s.reviewerEmployeeNo()))) {
                 taskActions.add(MyTaskAction.REVIEW);
             }
             if (TaskStatus.PENDING_INITIATION.name().equals(task.getStatus())) {
@@ -150,7 +153,7 @@ public class MyTaskApplicationService {
                 reviewerWhitelistApplicationService.findDisplayNameOrDefault(task.getExpertLeaderEmployeeNo(), task.getExpertLeaderName()),
                 TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).stream()
                         .map(assignment -> TaskApplicationService.ReviewerAssignmentView.from(assignment, reviewerProfiles))
-                        .toList(), toMutualCheckReviewers(task.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), actions);
+                        .toList(), toMutualCheckReviewers(task.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), actions, statusViews == null ? List.of() : statusViews.forTask(task));
     }
 
     /** 与任务列表保持一致：互检单人员返回工号、姓名和部门。 */
@@ -176,7 +179,7 @@ public class MyTaskApplicationService {
         if ((task.workflowReviewType() == ReviewType.SCHEMATIC
                 && (status == TaskStatus.MUTUAL_CHECK_REVIEWING || status == TaskStatus.SCHEMATIC_REVIEWING))
                 || (task.workflowReviewType() == ReviewType.PCB
-                && (status == TaskStatus.PCB_EXPERT_REVIEWING || status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
+                && (status == TaskStatus.PCB_EXPERT_REVIEWING || status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING && !task.usesPcbBranches()
                 || status==TaskStatus.MUTUAL_CHECK_REVIEWING))) {
             actions.add(MyTaskAction.SUBMIT_WORKFLOW);
         }
@@ -240,11 +243,12 @@ public class MyTaskApplicationService {
                              @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC") ReviewType ecnReviewType,
                              @Schema(description = "ECN 单选变更原因") String changeReason,
                              @Schema(description = "工艺邮件抄送人工号") List<String> processCcEmployeeNos,
-                             @Schema(description = "结构邮件抄送人工号") List<String> structureCcEmployeeNos) {
+                             @Schema(description = "结构邮件抄送人工号") List<String> structureCcEmployeeNos,
+                             @Schema(description="与任务列表、详情一致的当前状态数组") List<TaskStatusView> statuses) {
         static MyTaskView from(ReviewTaskRecord record, String designerName, String expertLeaderName,
                                List<TaskApplicationService.ReviewerAssignmentView> reviewerAssignments,
                                List<TaskApplicationService.ReviewerView> mutualCheckReviewers,
-                               EnumSet<MyTaskAction> actions) {
+                               EnumSet<MyTaskAction> actions, List<TaskStatusView> statuses) {
             List<ReviewRole> reviewRoles = record.getReviewRoles() == null || record.getReviewRoles().isBlank() ? List.of()
                     : java.util.Arrays.stream(record.getReviewRoles().split(",")).map(ReviewRole::valueOf).toList();
             return new MyTaskView(record.getId(), ReviewType.valueOf(record.getReviewType()), record.getTaskName(), record.getProjectNo(), record.getProjectName(),
@@ -253,7 +257,7 @@ public class MyTaskApplicationService {
                     List.copyOf(mutualCheckReviewers), record.getReviewDescription(), TaskStatus.valueOf(record.getStatus()),
                     List.copyOf(actions), record.getCreatedAt(), TaskApplicationService.DesignerAction.forStatus(
                             record.workflowReviewType(), TaskStatus.valueOf(record.getStatus()), record.isHasReviewOpinions()),
-                    record.reviewOptions().ecnReviewType(), record.getChangeReason(), record.reviewOptions().processCcEmployeeNos(), record.reviewOptions().structureCcEmployeeNos());
+                    record.reviewOptions().ecnReviewType(), record.getChangeReason(), record.reviewOptions().processCcEmployeeNos(), record.reviewOptions().structureCcEmployeeNos(), statuses);
         }
     }
 

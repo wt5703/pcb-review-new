@@ -63,7 +63,7 @@ class MyTaskApplicationServiceTest {
         ReviewTaskRecord myTask = task(2L, "BMS010", TaskStatus.MUTUAL_CHECK_REVIEWING);
         myTask.setCreatedAt(LocalDateTime.of(2026, 10, 19, 15, 30));
         myTask.setReviewerAssignments(TaskReviewerAssignmentCodec.encode(List.of(
-                new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of("BMS099")))));
+                new TaskReviewerAssignment(ReviewRole.PCB, List.of("BMS099")))));
         when(taskMapper.findAllUnfinished()).thenReturn(List.of(completedTask, myTask));
         when(assignmentAccessMapper.isCurrentTaskProcessor(1L, "BMS088")).thenReturn(false);
         when(assignmentAccessMapper.isCurrentTaskProcessor(2L, "BMS088")).thenReturn(true);
@@ -77,7 +77,7 @@ class MyTaskApplicationServiceTest {
         assertThat(tasks.get(0).actions()).containsExactly(MyTaskAction.REVIEW);
         assertThat(tasks.get(0).createdTime()).isEqualTo(LocalDateTime.of(2026, 10, 19, 15, 30));
         assertThat(tasks.get(0).reviewerAssignments()).singleElement().satisfies(assignment -> {
-            assertThat(assignment.reviewRole()).isEqualTo(ReviewRole.PCB_EXPERT);
+            assertThat(assignment.reviewRole()).isEqualTo(ReviewRole.PCB);
             assertThat(assignment.reviewRoleName()).isEqualTo("PCB评审");
             assertThat(assignment.reviewerEmployeeNos()).containsExactly("BMS099");
             assertThat(assignment.reviewers()).singleElement().satisfies(reviewer -> {

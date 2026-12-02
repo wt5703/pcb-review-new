@@ -66,8 +66,14 @@ public class TaskController {
         this.taskLatestFileService = taskLatestFileService;
     }
 
+    @GetMapping("/{taskId}/files/designer-upload-status")
+    @Operation(summary = "查询设计者工艺及结构文件上传情况", description = "返回 STRUCTURE、PROCESS 两个布尔值。仅统计当前关联本任务、未删除、处于最新批次且上传人为任务设计者的文件；无文件返回 false。STRUCTURE_EXPERT 文件不计入。此查询不替代流程推进时对文件时效性的校验。")
+    ApiResponse<Map<FileCategory, Boolean>> designerUploadStatus(@PathVariable long taskId, HttpServletRequest request) {
+        return ApiResponse.ok(taskLatestFileService.designerUploadStatus(taskId), getTraceId(request));
+    }
+
     @GetMapping("/{taskId}/files/latest")
-    @Operation(summary = "查询任务各文件类型最新文件", description = "按 fileCategory 分组返回各文件类型最新版本的文件列表，key 为 PCB_REVIEW=PCB评审、SCHEMATIC_REVIEW=原理图评审、PCB_PROCESS_REVIEW=工艺评审、PCB_STRUCTURE_REVIEW=结构工程师结构文件、PCB_STRUCTURE_DESIGNER_REVIEW=PCB设计者结构文件；无文件的类别以空列表返回")
+    @Operation(summary = "查询任务各文件类型最新文件", description = "按文件类别返回最新批次，key 为 PCB、HARDWARE、STRUCTURE（设计者）、STRUCTURE_EXPERT（结构工程师）、PROCESS；无文件的类别返回空列表")
     ApiResponse<Map<FileCategory, List<TaskLatestFileService.TaskFileView>>> listLatestFiles(
             @Parameter(description = "评审任务 ID", required = true) @PathVariable long taskId,
             @Parameter(description = "当前用户工号", required = true) @NotBlank @RequestHeader("userId") String employeeNo,
@@ -201,7 +207,7 @@ public class TaskController {
         return new TaskApplicationService.CreateTaskCommand(request.reviewType(), request.taskName(), request.projectNo(), request.projectName(), employeeNo,
                 designerName, request.designName(), request.pcbType(), request.expectedCompletedDate() == null ? LocalDate.now() : request.expectedCompletedDate(),
                 leader.employeeNo(), leader.displayName(),
-                request.reviewRoles() == null || request.reviewRoles().isEmpty() ? List.of(ReviewRole.PCB_EXPERT) : request.reviewRoles(),
+                request.reviewRoles() == null || request.reviewRoles().isEmpty() ? List.of(ReviewRole.PCB) : request.reviewRoles(),
                 (request.reviewerAssignments() == null ? List.<ReviewerAssignmentRequest>of() : request.reviewerAssignments()).stream()
                         .map(assignment -> new TaskReviewerAssignment(assignment.reviewRole(), whitelistApplicationService
                                 .findByRoleAndEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.reviewRole()), assignment.reviewerEmployeeNos()).stream()

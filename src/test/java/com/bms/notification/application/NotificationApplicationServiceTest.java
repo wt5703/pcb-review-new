@@ -75,7 +75,7 @@ class NotificationApplicationServiceTest {
         try {
             return new ObjectMapper().writeValueAsString(new MailMessage(notificationType, "测试标题", content,
                     List.of(new MailMessage.MailRecipient("王工", "wang@bms.example.com")), List.of(),
-                    List.of(new MailMessage.MailAttachment("file-001", "PCB评审文件.zip", "PCB_REVIEW", "/files/file-001"))));
+                    List.of(new MailMessage.MailAttachment("file-001", "PCB评审文件.zip", "PCB", "/files/file-001"))));
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             throw new AssertionError(exception);
         }

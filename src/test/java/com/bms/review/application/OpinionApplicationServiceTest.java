@@ -65,8 +65,8 @@ class OpinionApplicationServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"PCB_EXPERT", "EMC_EXPERT", "HARDWARE_EXPERT"})
-    void shouldReleaseEveryInitialExpertRoleOnlyAfterExplicitCompletion(String role) {
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PCB", "EMC", "HARDWARE"})
+    void shouldRecordEveryInitialExpertCompletionWithoutChangingWorkflowAssignments(String role) {
         var task = task("BMS009");
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
         task.setReviewerAssignments(role + ":BMS020");
@@ -80,7 +80,7 @@ class OpinionApplicationServiceTest {
         assertThat(service.summary(1001L, ReviewRole.valueOf(role), null).unsubmittedReviewers()).hasSize(1);
         service.submitNoOpinion(1001L, "BMS020", "张工");
 
-        assertThat(task.getAssignedReviewerEmployeeNos()).isEmpty();
+        assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
         assertThat(service.summary(1001L, ReviewRole.valueOf(role), null).unsubmittedReviewers()).isEmpty();
     }
 
@@ -88,34 +88,34 @@ class OpinionApplicationServiceTest {
     void shouldRequireEveryReviewerToCompleteEvenWhenAllOpinionsPassed() {
         var task = task("BMS009");
         task.setStatus(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name());
-        task.setReviewerAssignments("PROCESS_EXPERT:BMS020;STRUCTURE_EXPERT:BMS021");
+        task.setReviewerAssignments("PROCESS:BMS020;STRUCTURE:BMS021");
         task.setAssignedReviewerEmployeeNos("BMS020,BMS021");
         var started = new com.bms.workflow.infrastructure.TaskFlowRecord();
         started.setAction("START_PCB_PROCESS_STRUCTURE_REVIEW");
         var process = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
-        process.setReviewRole(ReviewRole.PROCESS_EXPERT); process.setOpinionType(OpinionType.REVIEW); process.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
+        process.setReviewRole(ReviewRole.PROCESS); process.setOpinionType(OpinionType.REVIEW); process.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         var structure = opinion(32L, 1001L, "BMS021", OpinionStatus.CONFIRMED_PASS);
-        structure.setReviewRole(ReviewRole.STRUCTURE_EXPERT); structure.setOpinionType(OpinionType.REVIEW); structure.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
+        structure.setReviewRole(ReviewRole.STRUCTURE); structure.setOpinionType(OpinionType.REVIEW); structure.setReviewStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(started));
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(process, structure));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
 
         service.submitNoOpinion(1001L, "BMS020", "张工");
-        assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS021");
+        assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020,BMS021");
         assertThat(service.summary(1001L, null, null).unsubmittedReviewers())
-                .extracting(OpinionApplicationService.OutstandingReviewerView::reviewRole).containsExactly("STRUCTURE_EXPERT");
+                .extracting(OpinionApplicationService.OutstandingReviewerView::reviewRole).containsExactly("STRUCTURE");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.submitNoOpinion(1001L, "BMS020", "张工")).hasMessage("当前评审阶段已确认提交");
 
         service.submitNoOpinion(1001L, "BMS021", "李工");
-        assertThat(task.getAssignedReviewerEmployeeNos()).isEmpty();
+        assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020,BMS021");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void shouldOnlyMarkMutualItemPassedWhenConfirmationPasses(boolean passed) {
         var opinion = opinion(31L, 1001L, "BMS020", OpinionStatus.PENDING_CONFIRMATION);
-        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        opinion.setReviewRole(ReviewRole.PCB); opinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         opinion.setSourceItemId(71L);
         when(opinionMapper.findById(31L)).thenReturn(opinion);
         when(taskMapper.findById(1001L)).thenReturn(task("BMS009"));
@@ -130,19 +130,19 @@ class OpinionApplicationServiceTest {
     @Test
     void shouldShowReturnedExpertsAsUnsubmittedUntilTheySubmitAgain() {
         ReviewTaskRecord task = task("BMS009");
-        task.setStatus("PCB_EXPERT_REVIEWING"); task.setReviewerAssignments("PCB_EXPERT:BMS020");
+        task.setStatus("PCB_EXPERT_REVIEWING"); task.setReviewerAssignments("PCB:BMS020");
         task.setAssignedReviewerEmployeeNos("BMS020");
         var old = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
-        old.setReviewRole(ReviewRole.PCB_EXPERT); old.setOpinionType(OpinionType.REVIEW); old.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
+        old.setReviewRole(ReviewRole.PCB); old.setOpinionType(OpinionType.REVIEW); old.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         var returned = new com.bms.workflow.infrastructure.TaskFlowRecord();
         returned.setAction("RETURN"); returned.setToStatus("PCB_EXPERT_REVIEWING");
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(old));
         when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(returned));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
-        assertThat(service.summary(1001L, ReviewRole.PCB_EXPERT, null).unsubmittedReviewers()).hasSize(1);
+        assertThat(service.summary(1001L, ReviewRole.PCB, null).unsubmittedReviewers()).hasSize(1);
         service.submitNoOpinion(1001L, "BMS020", "专家");
-        assertThat(service.summary(1001L, ReviewRole.PCB_EXPERT, null).unsubmittedReviewers()).isEmpty();
+        assertThat(service.summary(1001L, ReviewRole.PCB, null).unsubmittedReviewers()).isEmpty();
         assertThat(old.getStatus()).isEqualTo("CONFIRMED_PASS");
     }
 
@@ -152,7 +152,7 @@ class OpinionApplicationServiceTest {
         when(opinionMapper.nextOpinionId()).thenReturn(31L);
 
         OpinionApplicationService.OpinionView view = service.raise(new OpinionApplicationService.RaiseOpinionCommand(1001L,
-                ReviewRole.PCB_EXPERT, OpinionType.REVIEW, null, "补充检查发现的问题", "<p>补充检查发现的问题</p>", OpinionSeverity.GENERAL), "BMS020", "BMS020");
+                ReviewRole.PCB, OpinionType.REVIEW, null, "补充检查发现的问题", "<p>补充检查发现的问题</p>", OpinionSeverity.GENERAL), "BMS020", "BMS020");
 
         assertThat(view.id()).isEqualTo(31L);
         assertThat(view.status()).isEqualTo(OpinionStatus.PENDING_REPLY);
@@ -171,7 +171,7 @@ class OpinionApplicationServiceTest {
         when(opinionMapper.nextOpinionId()).thenReturn(31L);
 
         var opinion = service.raise(new OpinionApplicationService.RaiseOpinionCommand(1001L,
-                ReviewRole.PCB_EXPERT, OpinionType.REVIEW, null, "检查说明", richText, OpinionSeverity.GENERAL), "BMS020", "BMS020");
+                ReviewRole.PCB, OpinionType.REVIEW, null, "检查说明", richText, OpinionSeverity.GENERAL), "BMS020", "BMS020");
 
         assertThat(opinion.richText()).isEqualTo("检查说明");
     }
@@ -205,13 +205,13 @@ class OpinionApplicationServiceTest {
     }
 
     @Test
-    void shouldRemoveReviewerFromActiveAssignmentsOnlyAfterConfirmingSubmission() {
+    void shouldRecordCompletionWithoutChangingWorkflowAssignments() {
         ReviewTaskRecord activeTask = task("BMS009");
         activeTask.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
-        activeTask.setReviewerAssignments("PCB_EXPERT:BMS020");
+        activeTask.setReviewerAssignments("PCB:BMS020");
         activeTask.setAssignedReviewerEmployeeNos("BMS020");
         ReviewOpinionRecord opinion = opinion(31L, 1001L, "BMS020", OpinionStatus.PENDING_CONFIRMATION);
-        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
+        opinion.setReviewRole(ReviewRole.PCB); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         OpinionReplyRecord reply = new OpinionReplyRecord();
         reply.setId(41L);
         when(taskMapper.findById(1001L)).thenReturn(activeTask);
@@ -229,18 +229,18 @@ class OpinionApplicationServiceTest {
 
         service.submitNoOpinion(1001L, "BMS020", "BMS020");
 
-        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEmpty();
-        verify(taskMapper).updateAssignedReviewerEmployeeNos(activeTask);
+        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
+        verify(taskMapper, org.mockito.Mockito.never()).updateAssignedReviewerEmployeeNos(any());
     }
 
     @Test
     void shouldRejectSubmissionWhenReviewerHasUnconfirmedOpinion() {
         ReviewTaskRecord activeTask = task("BMS009");
         activeTask.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
-        activeTask.setReviewerAssignments("PCB_EXPERT:BMS020");
+        activeTask.setReviewerAssignments("PCB:BMS020");
         activeTask.setAssignedReviewerEmployeeNos("BMS020");
         ReviewOpinionRecord opinion = opinion(31L, 1001L, "BMS020", OpinionStatus.PENDING_CONFIRMATION);
-        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
+        opinion.setReviewRole(ReviewRole.PCB); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
         when(taskMapper.findById(1001L)).thenReturn(activeTask);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
 
@@ -254,9 +254,9 @@ class OpinionApplicationServiceTest {
         ReviewTaskRecord activeTask = task("BMS009");
         activeTask.setAssignedReviewerEmployeeNos("BMS020");
         ReviewOpinionRecord checkItemOpinion = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
-        checkItemOpinion.setReviewRole(ReviewRole.PCB_EXPERT); checkItemOpinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); checkItemOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        checkItemOpinion.setReviewRole(ReviewRole.PCB); checkItemOpinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); checkItemOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         ReviewOpinionRecord extraOpinion = opinion(32L, 1001L, "BMS020", OpinionStatus.PENDING_CONFIRMATION);
-        extraOpinion.setReviewRole(ReviewRole.PCB_EXPERT); extraOpinion.setOpinionType(OpinionType.REVIEW); extraOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        extraOpinion.setReviewRole(ReviewRole.PCB); extraOpinion.setOpinionType(OpinionType.REVIEW); extraOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         when(taskMapper.findById(1001L)).thenReturn(activeTask);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(checkItemOpinion, extraOpinion));
 
@@ -270,9 +270,9 @@ class OpinionApplicationServiceTest {
         ReviewTaskRecord activeTask = task("BMS009");
         activeTask.setAssignedReviewerEmployeeNos("BMS020");
         ReviewOpinionRecord checkItemOpinion = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
-        checkItemOpinion.setReviewRole(ReviewRole.PCB_EXPERT); checkItemOpinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); checkItemOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        checkItemOpinion.setReviewRole(ReviewRole.PCB); checkItemOpinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM); checkItemOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         ReviewOpinionRecord extraOpinion = opinion(32L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
-        extraOpinion.setReviewRole(ReviewRole.PCB_EXPERT); extraOpinion.setOpinionType(OpinionType.REVIEW); extraOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        extraOpinion.setReviewRole(ReviewRole.PCB); extraOpinion.setOpinionType(OpinionType.REVIEW); extraOpinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         when(taskMapper.findById(1001L)).thenReturn(activeTask);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(checkItemOpinion, extraOpinion));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
@@ -280,8 +280,8 @@ class OpinionApplicationServiceTest {
         OpinionApplicationService.OpinionView view = service.submitNoOpinion(1001L, "BMS020", "BMS020");
 
         assertThat(view.opinionType()).isEqualTo(OpinionType.REVIEW);
-        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEmpty();
-        verify(taskMapper).updateAssignedReviewerEmployeeNos(activeTask);
+        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
+        verify(taskMapper, org.mockito.Mockito.never()).updateAssignedReviewerEmployeeNos(any());
     }
 
     @Test
@@ -304,12 +304,12 @@ class OpinionApplicationServiceTest {
 
         assertThat(view.opinionType()).isEqualTo(OpinionType.REVIEW);
         assertThat(view.status()).isEqualTo(OpinionStatus.CONFIRMED_PASS);
-        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEmpty();
-        verify(taskMapper).updateAssignedReviewerEmployeeNos(activeTask);
+        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
+        verify(taskMapper, org.mockito.Mockito.never()).updateAssignedReviewerEmployeeNos(any());
     }
 
     @Test
-    void shouldReleaseLegacyReviewerAfterNoOpinionSubmission() {
+    void shouldRecordLegacyReviewerCompletionWithoutChangingWorkflowAssignments() {
         ReviewTaskRecord activeTask = task("BMS009");
         activeTask.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
         // 历史任务可能没有 reviewerAssignments 快照，但当前执行人快照仍表明该专家需要处理此节点。
@@ -327,8 +327,8 @@ class OpinionApplicationServiceTest {
 
         service.submitNoOpinion(1001L, "BMS020", "张工");
 
-        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEmpty();
-        verify(taskMapper).updateAssignedReviewerEmployeeNos(activeTask);
+        assertThat(activeTask.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
+        verify(taskMapper, org.mockito.Mockito.never()).updateAssignedReviewerEmployeeNos(any());
     }
 
     @Test
@@ -417,7 +417,7 @@ class OpinionApplicationServiceTest {
         ReviewOpinionRecord opinion = new ReviewOpinionRecord();
         opinion.setId(id);
         opinion.setTaskId(taskId);
-        opinion.setReviewRole(ReviewRole.PCB_EXPERT); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        opinion.setReviewRole(ReviewRole.PCB); opinion.setOpinionType(OpinionType.REVIEW); opinion.setReviewStage(TaskStatus.MUTUAL_CHECK_REVIEWING);
         opinion.setComment("问题");
         opinion.setRaisedByEmployeeNo(raisedByEmployeeNo);
         opinion.setStatus(status.name());

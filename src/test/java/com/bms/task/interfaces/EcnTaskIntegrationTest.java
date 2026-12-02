@@ -55,7 +55,7 @@ class EcnTaskIntegrationTest {
                 .andExpect(jsonPath("$.data.items[0].reviewType").value("ECN"))
                 .andExpect(jsonPath("$.data.items[0].ecnReviewType").value(flow));
         assertThat(files.findLatestByTaskId(taskId)).singleElement()
-                .extracting(ReviewFileRecord::getFileCategory).isEqualTo(flow + "_REVIEW");
+                .extracting(ReviewFileRecord::getFileCategory).isEqualTo((flow.equals("PCB") ? "PCB" : "HARDWARE"));
         MailMessage mail = mail(taskId);
         assertThat(mail.notificationType()).isEqualTo(flow + "_TASK_CREATED");
         assertThat(mail.subject()).isEqualTo("ECN测试任务");
@@ -72,18 +72,20 @@ class EcnTaskIntegrationTest {
                 .andExpect(jsonPath("$.data[0].category.itemName").value(flow + "顶级模板"));
 
         if (flow.equals("PCB")) {
-            mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"PCB_REVIEW\"}").header("userId", "BMS003").header("userName", "专家"))
+            mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\"}").header("userId", "BMS003").header("userName", "专家"))
                     .andExpect(status().isOk());
             // 未选工艺/结构时，不需要上传这些分支文件即可进入 PCB 互检分配。
-            mvc.perform(multipart("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS010")
-                            .param("actions", "START_PCB_MATUAL_ASSIGNMENT"))
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS010")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("START_PCB_MATUAL_ASSIGNMENT")))))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_PENDING_ASSIGNMENT"));
         } else {
-            mvc.perform(multipart("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS001")
-                            .param("actions", "START_SCHEMATIC_MATUAL_REVIEW").param("reviewerEmployeeNos", "BMS007"))
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS001")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("START_SCHEMATIC_MATUAL_REVIEW"), "reviewerEmployeeNos", java.util.Arrays.asList("BMS007")))))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_REVIEWING"));
             mvc.perform(post("/tasks/{id}/opinions", taskId).header("userId", "BMS007").header("userName", "互检专家")
-                            .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"HARDWARE_EXPERT\",\"opinionType\":\"REVIEW\",\"comment\":\"检查信号\",\"severity\":\"GENERAL\"}"))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"HARDWARE\",\"opinionType\":\"REVIEW\",\"comment\":\"检查信号\",\"severity\":\"GENERAL\"}"))
                     .andExpect(status().isOk());
         }
     }
@@ -124,9 +126,9 @@ class EcnTaskIntegrationTest {
             request.remove("ecnReviewType");
             request.remove("changeReason");
         }
-        addRole(request, "EMC_EXPERT", "BMS009");
-        addRole(request, "PROCESS_EXPERT", "BMS005");
-        addRole(request, "STRUCTURE_EXPERT", "BMS004");
+        addRole(request, "EMC", "BMS009");
+        addRole(request, "PROCESS", "BMS005");
+        addRole(request, "STRUCTURE", "BMS004");
         long taskId = save("save", request);
         rejected(taskId, request);
         request.putArray("processCcEmployeeNos").add("BMS006");
@@ -148,12 +150,19 @@ class EcnTaskIntegrationTest {
                 .contains("li.shaocai@bms.example.com", "li.yang@bms.example.com", "guo.zhe@bms.example.com")
                 .doesNotContain("reviewer20@bms.example.com", "wang.tengfei@bms.example.com", "zhang.tengyu@bms.example.com");
         // 工艺结构阶段上传后产生的邮件仍使用任务保存的两类名单。
-        jdbc.update("UPDATE review_task SET task_status='PCB_PROCESS_STRUCTURE_REVIEWING' WHERE id=?", taskId);
+        for (var entry : java.util.Map.of("PCB", "BMS003", "EMC", "BMS009").entrySet()) {
+            mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).header("userId", entry.getValue()).header("userName", "专家")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"" + entry.getKey() + "\",\"opinionType\":\"REVIEW\"}"))
+                    .andExpect(status().isOk());
+        }
         mvc.perform(multipart("/files/upload/grouped")
-                        .file(new org.springframework.mock.web.MockMultipartFile("PCB_PROCESS_REVIEW", "process.pdf", "application/pdf", new byte[]{1,2}))
-                        .header("userId", "BMS010").param("taskId", Long.toString(taskId)).param("fileCategories", "PCB_PROCESS_REVIEW").param("sendMail", "true"))
+                        .file(new org.springframework.mock.web.MockMultipartFile("PROCESS", "process.pdf", "application/pdf", new byte[]{1,2}))
+                        .file(new org.springframework.mock.web.MockMultipartFile("STRUCTURE", "structure.pdf", "application/pdf", new byte[]{1,2}))
+                        .header("userId", "BMS010").param("taskId", Long.toString(taskId)).param("fileCategories", "PROCESS", "STRUCTURE"))
                 .andExpect(status().isOk());
-        assertThat(outbox.findByAggregate("REVIEW_TASK", taskId)).hasSize(2);
+        mvc.perform(post("/tasks/{id}/workflow/transitions", taskId).header("userId", "BMS010")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"actions\":[\"START_PCB_PROCESS_REVIEW\"]}"))
+                .andExpect(status().isOk());
         var optionalMail = json.readValue(outbox.findByAggregate("REVIEW_TASK", taskId).stream()
                 .filter(event -> event.getPayload().contains("PCB_OPTIONAL_REVIEW")).findFirst().orElseThrow().getPayload(), MailMessage.class);
         assertThat(optionalMail.carbonCopies()).extracting(MailMessage.MailRecipient::email)
@@ -164,7 +173,7 @@ class EcnTaskIntegrationTest {
     @Test
     void selectedCopiesMustExistAndHaveEmail() throws Exception {
         ObjectNode request = request("PCB");
-        addRole(request, "STRUCTURE_EXPERT", "BMS004");
+        addRole(request, "STRUCTURE", "BMS004");
         request.putArray("structureCcEmployeeNos").add("UNKNOWN");
         mvc.perform(post("/tasks/submit").header("userId", "BMS010").header("userName", "设计者")
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
@@ -180,10 +189,10 @@ class EcnTaskIntegrationTest {
                 .put("taskName", "ECN测试任务").put("projectName", "BMS").put("designName", "设计图")
                 .put("pcbType", "BMU").put("expectedCompletedDate", "2026-11-30").put("expertLeaderEmployeeNo", "BMS001");
         request.putArray("reviewRoles"); request.putArray("reviewerAssignments");
-        if (flow.equals("PCB")) addRole(request, "PCB_EXPERT", "BMS003");
-        else request.withArray("reviewRoles").add("HARDWARE_EXPERT");
+        if (flow.equals("PCB")) addRole(request, "PCB", "BMS003");
+        else request.withArray("reviewRoles").add("HARDWARE");
         ReviewFileRecord file = new ReviewFileRecord();
-        file.setId(files.nextId()); file.setFileId(java.util.UUID.randomUUID().toString()); file.setFileCategory(flow + "_REVIEW");
+        file.setId(files.nextId()); file.setFileId(java.util.UUID.randomUUID().toString()); file.setFileCategory((flow.equals("PCB") ? "PCB" : "HARDWARE"));
         file.setFileName("design.zip"); file.setFileFormat("zip"); file.setLatest(true); file.setFileSize(10L);
         file.setMd5("test"); file.setResourcePath("resource/design.zip"); file.setUploadedByEmployeeNo("BMS010");
         files.insert(file);

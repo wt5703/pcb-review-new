@@ -42,7 +42,7 @@ class OpinionControllerIntegrationTest {
                         .header("userId", "BMS020")
                         .header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reviewRole\":\"PCB_EXPERT\",\"opinionType\":\"REVIEW\",\"comment\":\"<p>请调整走线</p><img src='data:image/png;base64,AA==' alt='问题截图' />\"}"))
+                        .content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\",\"comment\":\"<p>请调整走线</p><img src='data:image/png;base64,AA==' alt='问题截图' />\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PENDING_REPLY"))
                 .andExpect(jsonPath("$.data.comment").value("<p>请调整走线</p><img src='data:image/png;base64,AA==' alt='问题截图' />"))
@@ -94,7 +94,7 @@ class OpinionControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.confirmedPass").value(1));
 
         // 单条意见确认通过后，专家仍可查看并确认提交当前阶段的全部评审结果。
-        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"PCB_REVIEW\"}")
+        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\"}")
                         .header("userId", "BMS020")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
@@ -122,7 +122,7 @@ class OpinionControllerIntegrationTest {
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
         taskMapper.insert(task);
 
-        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"PCB_REVIEW\"}")
+        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\"}")
                         .header("userId", "BMS020")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
@@ -145,7 +145,7 @@ class OpinionControllerIntegrationTest {
                         .header("userId", "BMS020")
                         .header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reviewRole\":\"PCB_EXPERT\",\"opinionType\":\"REVIEW\",\"severity\":\"GENERAL\",\"comment\":\"原始意见\"}"))
+                        .content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\",\"severity\":\"GENERAL\",\"comment\":\"原始意见\"}"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         long opinionId = ((Number) JsonPath.read(response, "$.data.id")).longValue();
@@ -181,8 +181,8 @@ class OpinionControllerIntegrationTest {
         task.setDesignName("BMS-P1");
         task.setPcbType("BMU");
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
-        task.setReviewRoles("PCB_EXPERT");
-        task.setReviewerAssignments("PCB_EXPERT:BMS020");
+        task.setReviewRoles("PCB");
+        task.setReviewerAssignments("PCB:BMS020");
         task.setAssignedReviewerEmployeeNos("BMS020");
         task.setInitialFileIds("8602");
         task.setVersion(0L);

@@ -26,7 +26,7 @@ class JavaMailGatewayTest {
         JavaMailGateway gateway = new JavaMailGateway(mailSender, resourceServiceClient);
         MailMessage message = new MailMessage("PCB_TASK_CREATED", "PCB 评审", "请评审",
                 List.of(new MailMessage.MailRecipient("张工", "zhang@example.com")), List.of(),
-                List.of(new MailMessage.MailAttachment("file-1", "PCB.zip", "PCB_REVIEW", "/resource/pcb")));
+                List.of(new MailMessage.MailAttachment("file-1", "PCB.zip", "PCB", "/resource/pcb")));
 
         assertThatThrownBy(() -> gateway.send(message))
                 .isInstanceOf(IllegalStateException.class)

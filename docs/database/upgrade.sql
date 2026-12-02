@@ -104,3 +104,57 @@ ALTER TABLE review_submission
     ADD UNIQUE KEY uk_review_submission_active(task_id, active_review_stage, review_role, reviewer_employee_no);
 
 ALTER TABLE task_check_item ADD COLUMN review_role VARCHAR(32) COMMENT '检查单所属专业，专家场景按角色隔离';
+
+
+-- 2026-12-02：统一评审角色及文件类型编码；仅重命名已有明确分类，不推断历史意见来源。白名单角色不变。
+UPDATE review_opinion SET review_role = CASE review_role
+    WHEN 'EMC_EXPERT' THEN 'EMC'
+    WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE'
+    WHEN 'STRUCTURE_EXPERT' THEN 'STRUCTURE'
+    WHEN 'PROCESS_EXPERT' THEN 'PROCESS'
+    WHEN 'PCB_EXPERT' THEN 'PCB'
+    ELSE review_role END WHERE review_role IN ('EMC_EXPERT','HARDWARE_EXPERT','STRUCTURE_EXPERT','PROCESS_EXPERT','PCB_EXPERT');
+
+UPDATE review_submission SET review_role = CASE review_role
+    WHEN 'EMC_EXPERT' THEN 'EMC'
+    WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE'
+    WHEN 'STRUCTURE_EXPERT' THEN 'STRUCTURE'
+    WHEN 'PROCESS_EXPERT' THEN 'PROCESS'
+    WHEN 'PCB_EXPERT' THEN 'PCB'
+    ELSE review_role END WHERE review_role IN ('EMC_EXPERT','HARDWARE_EXPERT','STRUCTURE_EXPERT','PROCESS_EXPERT','PCB_EXPERT');
+
+UPDATE task_check_item SET review_role = CASE review_role
+    WHEN 'EMC_EXPERT' THEN 'EMC'
+    WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE'
+    WHEN 'STRUCTURE_EXPERT' THEN 'STRUCTURE'
+    WHEN 'PROCESS_EXPERT' THEN 'PROCESS'
+    WHEN 'PCB_EXPERT' THEN 'PCB'
+    ELSE review_role END WHERE review_role IN ('EMC_EXPERT','HARDWARE_EXPERT','STRUCTURE_EXPERT','PROCESS_EXPERT','PCB_EXPERT');
+
+UPDATE review_task SET review_roles = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(review_roles, 'EMC_EXPERT', 'EMC'), 'HARDWARE_EXPERT', 'HARDWARE'), 'STRUCTURE_EXPERT', 'STRUCTURE'), 'PROCESS_EXPERT', 'PROCESS'), 'PCB_EXPERT', 'PCB'),
+    reviewer_assignments = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(reviewer_assignments, 'EMC_EXPERT', 'EMC'), 'HARDWARE_EXPERT', 'HARDWARE'), 'STRUCTURE_EXPERT', 'STRUCTURE'), 'PROCESS_EXPERT', 'PROCESS'), 'PCB_EXPERT', 'PCB');
+
+UPDATE review_file
+SET file_category = CASE file_category
+    WHEN 'PCB_REVIEW' THEN 'PCB'
+    WHEN 'SCHEMATIC_REVIEW' THEN 'HARDWARE'
+    WHEN 'PCB_PROCESS_REVIEW' THEN 'PROCESS'
+    WHEN 'PCB_STRUCTURE_DESIGNER_REVIEW' THEN 'STRUCTURE'
+    WHEN 'PCB_STRUCTURE_REVIEW' THEN CASE WHEN uploaded_by_employee_no=(SELECT t.designer_employee_no FROM review_task t WHERE t.id=review_file.task_id) THEN 'STRUCTURE' ELSE 'STRUCTURE_EXPERT' END
+    ELSE file_category END
+WHERE file_category IN ('PCB_REVIEW','SCHEMATIC_REVIEW','PCB_PROCESS_REVIEW','PCB_STRUCTURE_DESIGNER_REVIEW','PCB_STRUCTURE_REVIEW');
+
+-- 流程重入后的文件新旧校验需要微秒时间，避免同秒上传或退回混淆。
+ALTER TABLE review_file MODIFY COLUMN uploaded_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+ALTER TABLE task_flow_record MODIFY COLUMN create_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
+
+-- 2026-12-02：互检候选人统一使用专家白名单；保留旧人员，不产生重复角色。
+INSERT INTO reviewer_whitelist_role (employee_no, review_role, created_by_employee_no)
+SELECT employee_no,
+       CASE review_role WHEN 'PCB_MUTUAL_CHECK' THEN 'PCB_EXPERT' ELSE 'HARDWARE_EXPERT' END,
+       created_by_employee_no
+FROM reviewer_whitelist_role
+WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK')
+ON DUPLICATE KEY UPDATE delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL;
+UPDATE reviewer_whitelist_role SET delete_status=1
+WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK');

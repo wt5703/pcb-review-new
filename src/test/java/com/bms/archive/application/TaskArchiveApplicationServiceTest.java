@@ -42,7 +42,7 @@ class TaskArchiveApplicationServiceTest {
         ReviewFileRecord file = new ReviewFileRecord();
         file.setId(101L);
         file.setTaskId(1001L);
-        file.setFileCategory("PCB_REVIEW");
+        file.setFileCategory("PCB");
         file.setFileName("BMU_Control_V2.PCB");
         file.setUploadedByEmployeeNo("BMS009");
         file.setUploadedAt(time);

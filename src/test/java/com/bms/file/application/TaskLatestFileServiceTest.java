@@ -15,18 +15,18 @@ class TaskLatestFileServiceTest {
 
     @Test
     void groupsAllLatestBatchFilesByCategoryAndResolvesNames() {
-        when(files.listLatestByCategory(1L, FileCategory.PCB_REVIEW, "viewer"))
-                .thenReturn(List.of(file(1L, FileCategory.PCB_REVIEW), file(2L, FileCategory.PCB_REVIEW)));
-        when(files.listLatestByCategory(1L, FileCategory.PCB_STRUCTURE_REVIEW, "viewer"))
-                .thenReturn(List.of(file(3L, FileCategory.PCB_STRUCTURE_REVIEW)));
+        when(files.listLatestByCategory(1L, FileCategory.PCB, "viewer"))
+                .thenReturn(List.of(file(1L, FileCategory.PCB), file(2L, FileCategory.PCB)));
+        when(files.listLatestByCategory(1L, FileCategory.STRUCTURE_EXPERT, "viewer"))
+                .thenReturn(List.of(file(3L, FileCategory.STRUCTURE_EXPERT)));
         when(users.getByEmployeeNos(anyList())).thenReturn(Map.of("u1",
                 new UserCenterUserProfileClient.UserProfile("u1", "张工", null, null, null)));
         var result = service.list(1L, "viewer");
         assertThat(result).containsOnlyKeys(FileCategory.values());
-        assertThat(result.get(FileCategory.PCB_REVIEW)).extracting(TaskLatestFileService.TaskFileView::id).containsExactly(1L, 2L);
-        assertThat(result.get(FileCategory.PCB_STRUCTURE_REVIEW)).extracting(TaskLatestFileService.TaskFileView::id).containsExactly(3L);
-        assertThat(result.get(FileCategory.PCB_PROCESS_REVIEW)).isEmpty();
-        assertThat(result.get(FileCategory.SCHEMATIC_REVIEW)).isEmpty();
+        assertThat(result.get(FileCategory.PCB)).extracting(TaskLatestFileService.TaskFileView::id).containsExactly(1L, 2L);
+        assertThat(result.get(FileCategory.STRUCTURE_EXPERT)).extracting(TaskLatestFileService.TaskFileView::id).containsExactly(3L);
+        assertThat(result.get(FileCategory.PROCESS)).isEmpty();
+        assertThat(result.get(FileCategory.HARDWARE)).isEmpty();
         assertThat(result.values().stream().flatMap(List::stream).toList())
                 .extracting(TaskLatestFileService.TaskFileView::uploadedByName).containsOnly("张工");
         for (FileCategory category : FileCategory.values()) verify(files).listLatestByCategory(1L, category, "viewer");
@@ -41,7 +41,7 @@ class TaskLatestFileServiceTest {
 
     @Test
     void propagatesAccessFailureBeforeLookingUpNames() {
-        when(files.listLatestByCategory(1L, FileCategory.PCB_REVIEW, "viewer"))
+        when(files.listLatestByCategory(1L, FileCategory.PCB, "viewer"))
                 .thenThrow(new com.bms.common.BusinessException(com.bms.common.ErrorCode.FORBIDDEN, "无权访问"));
         assertThatThrownBy(() -> service.list(1L, "viewer")).hasMessage("无权访问");
         verifyNoInteractions(users);

@@ -44,10 +44,10 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         ReviewTaskRecord task = new ReviewTaskRecord();
         task.setReviewType("PCB");
         task.setId(101L); task.setProjectName("BMS"); task.setDesignName("控制板"); task.setStatus("FINISHED");
-        task.setReviewerAssignments("EMC_EXPERT:BMS010;STRUCTURE_EXPERT:BMS011");
-        ReviewOpinionRecord emcOpinion = opinion(1L, ReviewRole.EMC_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS010", "王工", OpinionSeverity.SERIOUS,
+        task.setReviewerAssignments("EMC:BMS010;STRUCTURE:BMS011");
+        ReviewOpinionRecord emcOpinion = opinion(1L, ReviewRole.EMC, TaskStatus.PCB_EXPERT_REVIEWING, "BMS010", "王工", OpinionSeverity.SERIOUS,
                 "<p>CANH<br/>CANL</p><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9J6v8AAAAASUVORK5CYII=' />", "CAN 总线问题");
-        ReviewOpinionRecord structureOpinion = opinion(2L, ReviewRole.STRUCTURE_EXPERT, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, "BMS011", "张工", OpinionSeverity.GENERAL,
+        ReviewOpinionRecord structureOpinion = opinion(2L, ReviewRole.STRUCTURE, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, "BMS011", "张工", OpinionSeverity.GENERAL,
                 "<p>结构位置第一行<br/>结构位置第二行<br/>结构位置第三行<br/>结构位置第四行</p>", "结构问题");
         OpinionReplyRecord firstReply = reply(21L, "ACCEPT", "已调整"); OpinionReplyRecord secondReply = reply(22L, "REJECT", "保留原设计");
         OpinionConfirmationRecord confirmation = new OpinionConfirmationRecord(); confirmation.setId(31L); confirmation.setReplyId(21L); confirmation.setPassed(true); confirmation.setComment("确认通过");
@@ -101,7 +101,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setDesignerEmployeeNo("BMS001");
         task.setDesignerName("设计者");
         task.setReviewType("SCHEMATIC");
-        task.setReviewRoles("EMC_EXPERT,HARDWARE_EXPERT");
+        task.setReviewRoles("EMC,HARDWARE");
         task.setStatus("FINISHED");
         when(taskMapper.findById(102L)).thenReturn(task);
         // 即使底层实现异常地返回 null，也应生成可打开的空检查表，而不是返回错误文本。
@@ -121,7 +121,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         pcbTask.setId(103L);
         pcbTask.setProjectName("PCB任务");
         pcbTask.setStatus("FINISHED");
-        ReviewOpinionRecord noOpinion = opinion(3L, ReviewRole.PCB_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS012", "李工",
+        ReviewOpinionRecord noOpinion = opinion(3L, ReviewRole.PCB, TaskStatus.PCB_EXPERT_REVIEWING, "BMS012", "李工",
                 OpinionSeverity.GENERAL, "无意见，确认提交", "无意见，确认提交");
         noOpinion.setNoOpinion(true);
         when(taskMapper.findById(103L)).thenReturn(pcbTask);
@@ -148,9 +148,9 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setDesignerEmployeeNo("BMS001");
         task.setDesignerName("设计者");
         task.setReviewType("SCHEMATIC");
-        task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT");
+        task.setReviewRoles("HARDWARE,EMC");
         task.setStatus("FINISHED");
-        ReviewOpinionRecord noOpinion = opinion(4L, ReviewRole.HARDWARE_EXPERT, TaskStatus.SCHEMATIC_REVIEWING, "BMS013", "赵工",
+        ReviewOpinionRecord noOpinion = opinion(4L, ReviewRole.HARDWARE, TaskStatus.SCHEMATIC_REVIEWING, "BMS013", "赵工",
                 OpinionSeverity.GENERAL, "无意见，确认提交", "无意见，确认提交");
         noOpinion.setNoOpinion(true);
         when(taskMapper.findById(104L)).thenReturn(task);
@@ -175,7 +175,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setReviewType("PCB");
         task.setId(106L);
         task.setProjectName("PCB任务");
-        task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT,PCB_EXPERT,STRUCTURE_EXPERT,PROCESS_EXPERT");
+        task.setReviewRoles("HARDWARE,EMC,PCB,STRUCTURE,PROCESS");
         task.setStatus("FINISHED");
         when(taskMapper.findById(106L)).thenReturn(task);
         when(opinionMapper.findByTaskId(106L)).thenReturn(List.of());
@@ -199,7 +199,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
         task.setId(105L);
         task.setProjectName("PCB任务");
         task.setStatus("FINISHED");
-        ReviewOpinionRecord opinion = opinion(5L, ReviewRole.HARDWARE_EXPERT, TaskStatus.PCB_EXPERT_REVIEWING, "BMS014", "陈工",
+        ReviewOpinionRecord opinion = opinion(5L, ReviewRole.HARDWARE, TaskStatus.PCB_EXPERT_REVIEWING, "BMS014", "陈工",
                 OpinionSeverity.GENERAL, "位置", "问题描述");
         when(taskMapper.findById(105L)).thenReturn(task);
         when(opinionMapper.findByTaskId(105L)).thenReturn(List.of(opinion));

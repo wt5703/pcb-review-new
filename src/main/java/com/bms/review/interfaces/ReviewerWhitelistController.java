@@ -60,7 +60,7 @@ public class ReviewerWhitelistController {
     }
 
     @PostMapping
-    @Operation(summary = "批量新增评审人员白名单", description = "按角色批量新增白名单。硬件评审=HARDWARE_EXPERT、EMC评审=EMC_EXPERT、结构评审=STRUCTURE_EXPERT、工艺评审=PROCESS_EXPERT、PCB评审=PCB_EXPERT、PCB互检=PCB_MUTUAL_CHECK、原理图互检=SCHEMATIC_MUTUAL_CHECK")
+    @Operation(summary = "批量新增评审人员白名单", description = "按角色批量新增白名单。硬件评审=HARDWARE_EXPERT、EMC评审=EMC_EXPERT、结构评审=STRUCTURE_EXPERT、工艺评审=PROCESS_EXPERT、PCB评审=PCB_EXPERT；各专业互检共用对应的专家白名单角色")
     ApiResponse<ReviewerWhitelistApplicationService.SaveResult> add(
             @Valid @RequestBody AddReviewerWhitelistRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {

@@ -29,9 +29,7 @@ public class ReviewerWhitelistApplicationService {
             ReviewerWhitelistRole.EMC_EXPERT,
             ReviewerWhitelistRole.STRUCTURE_EXPERT,
             ReviewerWhitelistRole.PROCESS_EXPERT,
-            ReviewerWhitelistRole.PCB_EXPERT,
-            ReviewerWhitelistRole.PCB_MUTUAL_CHECK,
-            ReviewerWhitelistRole.SCHEMATIC_MUTUAL_CHECK);
+            ReviewerWhitelistRole.PCB_EXPERT);
     private static final Set<ReviewerWhitelistRole> SUPPORTED_ROLES = Set.copyOf(SUPPORTED_ROLE_ORDER);
 
     private final ReviewerWhitelistMapper whitelistMapper;

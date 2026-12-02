@@ -44,6 +44,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class TaskApplicationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private TaskStatusViewService statusViews;
     private final ReviewTaskMapper taskMapper;
     private final TaskFlowMapper flowMapper;
     private final ReviewerWhitelistApplicationService reviewerWhitelistApplicationService;
@@ -306,7 +308,8 @@ public class TaskApplicationService {
 
     private TaskView toTaskSummary(ReviewTask task) {
         return TaskView.from(task, task.designerName(),
-                lookupEmployeeName(task.expertLeaderEmployeeNo(), task.expertLeaderName()), List.of());
+                lookupEmployeeName(task.expertLeaderEmployeeNo(), task.expertLeaderName()), List.of(), null, null, Map.of(), List.of(), List.of(), null,
+                statusViews == null ? List.of() : statusViews.forTask(task.id()));
     }
 
     /** 任务列表批量读取评审人与互检人的白名单姓名、部门，避免逐条查询。 */
@@ -316,7 +319,7 @@ public class TaskApplicationService {
         LocalDate createdDate = record.getCreatedAt() == null ? null : record.getCreatedAt().toLocalDate();
         return TaskView.from(task, task.designerName(), task.expertLeaderName(), List.of(), createdDate, record.getCreatedAt(), reviewerProfiles,
                 toReviewerViews(record.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), List.of(),
-                DesignerAction.forTask(task, record.isHasReviewOpinions()));
+                DesignerAction.forTask(task, record.isHasReviewOpinions()), statusViews == null ? List.of() : statusViews.forTask(record));
     }
 
     private TaskView toTaskDetailView(ReviewTask task, String mutualCheckReviewerEmployeeNos, List<TaskFlowRecordView> flowRecords,
@@ -332,7 +335,7 @@ public class TaskApplicationService {
         return TaskView.from(task, task.designerName(),
                 lookupEmployeeName(task.expertLeaderEmployeeNo(), task.expertLeaderName()), flowRecords,
                 createdAt == null ? null : createdAt.toLocalDate(), createdAt, reviewerProfiles == null ? Map.of() : reviewerProfiles,
-                toReviewerViews(mutualCheckReviewerEmployeeNos, reviewerProfiles), files, null);
+                toReviewerViews(mutualCheckReviewerEmployeeNos, reviewerProfiles), files, null, statusViews == null ? List.of() : statusViews.forTask(task.id()));
     }
 
     private List<TaskFileView> taskFiles(long taskId) {
@@ -467,9 +470,9 @@ public class TaskApplicationService {
     private void validateReviewerAssignments(CreateTaskCommand command) {
         if (command.workflowReviewType() == null) return; // ECN 草稿可暂未选择具体流程，提交时必填。
         Set<ReviewRole> allowedRoles = command.workflowReviewType() == ReviewType.PCB
-                ? EnumSet.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.PCB_EXPERT,
-                ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT)
-                : EnumSet.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT);
+                ? EnumSet.of(ReviewRole.HARDWARE, ReviewRole.EMC, ReviewRole.PCB,
+                ReviewRole.PROCESS, ReviewRole.STRUCTURE)
+                : EnumSet.of(ReviewRole.HARDWARE, ReviewRole.EMC);
         List<ReviewRole> roles = command.reviewRoles() == null ? List.of() : command.reviewRoles();
         if (roles.isEmpty() || roles.stream().anyMatch(role -> !allowedRoles.contains(role))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, command.workflowReviewType() == ReviewType.PCB
@@ -484,7 +487,7 @@ public class TaskApplicationService {
                 TaskReviewerAssignment::reviewRole, TaskReviewerAssignment::reviewerEmployeeNos,
                 (left, right) -> { throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一评审角色只能选择一组专家"); }));
         Set<ReviewRole> rolesAssignedByHardwareManager = command.workflowReviewType() == ReviewType.SCHEMATIC
-                ? EnumSet.of(ReviewRole.HARDWARE_EXPERT) : Set.of();
+                ? EnumSet.of(ReviewRole.HARDWARE) : Set.of();
         if (reviewersByRole.keySet().stream().anyMatch(rolesAssignedByHardwareManager::contains)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "原理图任务的硬件评审人员由硬件部开发经理在互检结束后分配");
         }
@@ -495,8 +498,8 @@ public class TaskApplicationService {
                 || reviewersByRole.values().stream().anyMatch(List::isEmpty)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每个已勾选的评审角色都必须选择至少一名专家");
         }
-        if (reviewersByRole.containsKey(ReviewRole.STRUCTURE_EXPERT)
-                && reviewersByRole.get(ReviewRole.STRUCTURE_EXPERT).size() != 1) {
+        if (reviewersByRole.containsKey(ReviewRole.STRUCTURE)
+                && reviewersByRole.get(ReviewRole.STRUCTURE).size() != 1) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构评审只允许选择一名结构工程师");
         }
         for (ReviewRole role : rolesRequiringCreationAssignment) {
@@ -564,7 +567,7 @@ public class TaskApplicationService {
         }
         public CreateTaskCommand(ReviewType reviewType, String taskName, String projectName, String designerEmployeeNo, String designName, String pcbType) {
             this(reviewType, taskName, "", projectName, designerEmployeeNo, designerEmployeeNo, designName, pcbType, LocalDate.now(),
-                    designerEmployeeNo, designerEmployeeNo, List.of(ReviewRole.PCB_EXPERT), List.of(), null);
+                    designerEmployeeNo, designerEmployeeNo, List.of(ReviewRole.PCB), List.of(), null);
         }
     }
 
@@ -599,7 +602,8 @@ public class TaskApplicationService {
                            @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC；普通任务为空") ReviewType ecnReviewType,
                            @Schema(description = "ECN 单选变更原因") String changeReason,
                            @Schema(description = "任务指定的工艺邮件抄送人工号，用于编辑回显") List<String> processCcEmployeeNos,
-                           @Schema(description = "任务指定的结构邮件抄送人工号，用于编辑回显") List<String> structureCcEmployeeNos) {
+                           @Schema(description = "任务指定的结构邮件抄送人工号，用于编辑回显") List<String> structureCcEmployeeNos,
+                           @Schema(description="当前状态数组：并行阶段每个已选角色一项；非并行阶段一项。status 主状态字段保持兼容") List<TaskStatusView> statuses) {
         static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords) {
             return from(task, designerName, expertLeaderName, flowRecords, (LocalDate) null);
         }
@@ -631,20 +635,20 @@ public class TaskApplicationService {
                                      Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
                                      List<ReviewerView> mutualCheckReviewers) {
             return from(task, designerName, expertLeaderName, flowRecords, createdDate, createdTime, reviewerProfiles,
-                    mutualCheckReviewers, List.of(), null);
+                    mutualCheckReviewers, List.of(), null, List.of());
         }
 
         private static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords,
                                      LocalDate createdDate, java.time.LocalDateTime createdTime,
                                      Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
-                                     List<ReviewerView> mutualCheckReviewers, List<TaskFileView> files, DesignerAction designerAction) {
+                                     List<ReviewerView> mutualCheckReviewers, List<TaskFileView> files, DesignerAction designerAction, List<TaskStatusView> statuses) {
             return new TaskView(task.id(), task.reviewType(), task.taskName(), task.projectNo(), task.projectName(), task.designerEmployeeNo(), designerName,
                     task.designName(), task.pcbType(), task.expectedCompletedDate(), task.expertLeaderEmployeeNo(), expertLeaderName,
                     task.reviewRoles(), task.reviewerAssignments().stream()
                     .map(assignment -> ReviewerAssignmentView.from(assignment, reviewerProfiles)).toList(),
                     task.reviewDescription(), task.status().name(), List.copyOf(mutualCheckReviewers), List.copyOf(flowRecords), createdDate, createdTime,
                     List.copyOf(files), designerAction, task.reviewOptions().ecnReviewType(), task.reviewOptions().changeReason(),
-                    task.reviewOptions().processCcEmployeeNos(), task.reviewOptions().structureCcEmployeeNos());
+                    task.reviewOptions().processCcEmployeeNos(), task.reviewOptions().structureCcEmployeeNos(), statuses);
         }
     }
 
@@ -828,7 +832,7 @@ public class TaskApplicationService {
     /** 将数据库记录恢复为领域任务；空字段按存量数据兼容规则补足。 */
     private ReviewTask restoreTask(ReviewTaskRecord record) {
         List<Long> fileIds = parseInitialFileIds(record.getInitialFileIds());
-        List<ReviewRole> roles = record.getReviewRoles() == null || record.getReviewRoles().isBlank() ? List.of(ReviewRole.PCB_EXPERT)
+        List<ReviewRole> roles = record.getReviewRoles() == null || record.getReviewRoles().isBlank() ? List.of(ReviewRole.PCB)
                 : java.util.Arrays.stream(record.getReviewRoles().split(",")).map(ReviewRole::valueOf).toList();
         List<TaskReviewerAssignment> reviewerAssignments = TaskReviewerAssignmentCodec.decode(record.getReviewerAssignments());
         return ReviewTask.restore(record.getId(), ReviewType.valueOf(record.getReviewType()), record.getTaskName(), record.getProjectNo(), record.getProjectName(), record.getDesignerEmployeeNo(),
@@ -859,8 +863,8 @@ public class TaskApplicationService {
             return List.of();
         }
         List<String> employeeNos = task.reviewerAssignments().stream()
-                .filter(assignment -> assignment.reviewRole() == ReviewRole.PCB_EXPERT
-                        || assignment.reviewRole() == ReviewRole.EMC_EXPERT || assignment.reviewRole()==ReviewRole.HARDWARE_EXPERT)
+                .filter(assignment -> assignment.reviewRole() == ReviewRole.PCB
+                        || assignment.reviewRole() == ReviewRole.EMC || assignment.reviewRole()==ReviewRole.HARDWARE)
                 .flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
                 .distinct()
                 .toList();

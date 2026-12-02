@@ -17,7 +17,7 @@ INSERT INTO reviewer_whitelist (employee_no, display_name, email, mobile, depart
 INSERT INTO reviewer_whitelist_role (employee_no, review_role, created_by_employee_no) VALUES
     ('BMS002', 'HARDWARE_EXPERT', 'BMS001'), ('BMS003', 'PCB_EXPERT', 'BMS001'),
     ('BMS004', 'STRUCTURE_EXPERT', 'BMS001'), ('BMS005', 'PROCESS_EXPERT', 'BMS001'),
-    ('BMS006', 'PCB_MUTUAL_CHECK', 'BMS001'), ('BMS007', 'SCHEMATIC_MUTUAL_CHECK', 'BMS001'),
+    ('BMS006', 'PCB_EXPERT', 'BMS001'), ('BMS007', 'HARDWARE_EXPERT', 'BMS001'),
     ('BMS009', 'EMC_EXPERT', 'BMS001'), ('BMS010', 'EMC_EXPERT', 'BMS001'),
     ('BMS011', 'EMC_EXPERT', 'BMS001');
 -- 白名单中人员身份统一使用 employee_no；请勿在此文件维护重复数据。

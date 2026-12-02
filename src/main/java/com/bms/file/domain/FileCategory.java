@@ -7,13 +7,14 @@ import com.bms.identity.domain.Permission;
  * @date 2026-09-16
  * @description 定义评审任务文件的业务类别，并将每类文件映射到权限矩阵中的上传和下载功能权限，避免在接口层散落类别判断。
  */
+@io.swagger.v3.oas.annotations.media.Schema(description = "文件类型：PCB PCB设计文件；HARDWARE 原理图文件；STRUCTURE 设计者结构文件；STRUCTURE_EXPERT 结构工程师文件；PROCESS 工艺文件", enumAsRef = true)
 public enum FileCategory {
-    PCB_REVIEW(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE),
-    PCB_PROCESS_REVIEW(Permission.UPLOAD_PROCESS_FILE, Permission.DOWNLOAD_PROCESS_FILE),
-    /** PCB设计者在结构意见全部通过后上传的结构文件，与结构工程师文件分别保留最新批次。 */
-    PCB_STRUCTURE_DESIGNER_REVIEW(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
-    PCB_STRUCTURE_REVIEW(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
-    SCHEMATIC_REVIEW(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE);
+    PCB(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE),
+    PROCESS(Permission.UPLOAD_PROCESS_FILE, Permission.DOWNLOAD_PROCESS_FILE),
+    /** PCB设计者开启结构评审前上传的结构文件及意见通过后的结构终版，与结构工程师文件分别保留最新批次。 */
+    STRUCTURE(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
+    STRUCTURE_EXPERT(Permission.UPLOAD_STRUCTURE_FILE, Permission.DOWNLOAD_STRUCTURE_FILE),
+    HARDWARE(Permission.UPLOAD_PCB_SCHEMATIC_FILE, Permission.DOWNLOAD_PCB_SCHEMATIC_FILE);
 
     private final Permission uploadPermission;
     private final Permission downloadPermission;

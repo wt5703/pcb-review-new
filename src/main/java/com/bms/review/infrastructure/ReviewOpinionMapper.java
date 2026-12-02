@@ -68,8 +68,8 @@ public interface ReviewOpinionMapper {
     String PAGE_FILTER = "<where>delete_status=0 AND task_id=#{taskId} AND is_no_opinion=FALSE AND is_draft=FALSE "
             + "<if test='severity != null'>AND severity=#{severity} </if>"
             + "<if test='status != null'>AND opinion_status=#{status} </if>"
-            + "<if test='reviewRole != null'>AND review_role=#{reviewRole} </if>"
-            + "<if test='opinionType != null'>AND opinion_type=#{opinionType} </if>"
+            + "<if test='reviewRole != null and !reviewRole.isEmpty()'>AND review_role IN <foreach collection='reviewRole' item='role' open='(' separator=',' close=')'>#{role}</foreach> </if>"
+            + "<if test='opinionType != null and !opinionType.isEmpty()'>AND opinion_type IN <foreach collection='opinionType' item='type' open='(' separator=',' close=')'>#{type}</foreach> </if>"
             + "<if test='reviewStage != null'>AND review_stage=#{reviewStage} </if>"
             + "<if test='raisedByEmployeeNo != null'>AND raised_by_employee_no=#{raisedByEmployeeNo} </if></where>";
     String OPINION_COLUMNS = "id, task_id AS taskId, review_role AS reviewRole, opinion_type AS opinionType, review_stage AS reviewStage, "
@@ -79,15 +79,15 @@ public interface ReviewOpinionMapper {
 
     @Select("<script>SELECT COUNT(*) FROM review_opinion " + PAGE_FILTER + "</script>")
     long countPage(@Param("taskId") long taskId, @Param("severity") com.bms.review.domain.OpinionSeverity severity,
-                   @Param("status") String status, @Param("reviewRole") ReviewRole reviewRole,
-                   @Param("opinionType") OpinionType opinionType, @Param("reviewStage") TaskStatus reviewStage,
+                   @Param("status") String status, @Param("reviewRole") List<ReviewRole> reviewRole,
+                   @Param("opinionType") List<OpinionType> opinionType, @Param("reviewStage") TaskStatus reviewStage,
                    @Param("raisedByEmployeeNo") String raisedByEmployeeNo);
 
     @Select("<script>SELECT " + OPINION_COLUMNS + " FROM review_opinion " + PAGE_FILTER
             + " ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<ReviewOpinionRecord> findPage(@Param("taskId") long taskId, @Param("severity") com.bms.review.domain.OpinionSeverity severity,
-                                      @Param("status") String status, @Param("reviewRole") ReviewRole reviewRole,
-                                      @Param("opinionType") OpinionType opinionType, @Param("reviewStage") TaskStatus reviewStage,
+                                      @Param("status") String status, @Param("reviewRole") List<ReviewRole> reviewRole,
+                                      @Param("opinionType") List<OpinionType> opinionType, @Param("reviewStage") TaskStatus reviewStage,
                                       @Param("raisedByEmployeeNo") String raisedByEmployeeNo,
                                       @Param("offset") long offset, @Param("limit") int limit);
 

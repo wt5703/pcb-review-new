@@ -87,11 +87,11 @@ public class TaskArchiveApplicationService {
     private String stageNameForFileCategory(String category) {
         try {
             return switch (FileCategory.valueOf(category)) {
-                case PCB_REVIEW -> "PCB评审";
-                case SCHEMATIC_REVIEW -> "原理图评审";
-                case PCB_PROCESS_REVIEW -> "PCB工艺评审";
-                case PCB_STRUCTURE_REVIEW -> "结构工程师结构文件";
-                case PCB_STRUCTURE_DESIGNER_REVIEW -> "PCB设计者结构文件";
+                case PCB -> "PCB评审";
+                case HARDWARE -> "原理图评审";
+                case PROCESS -> "PCB工艺评审";
+                case STRUCTURE_EXPERT -> "结构工程师结构文件";
+                case STRUCTURE -> "PCB设计者结构文件";
             };
         } catch (IllegalArgumentException exception) {
             return category;

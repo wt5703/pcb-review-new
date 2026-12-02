@@ -74,12 +74,12 @@ class OpenApiIntegrationTest {
                 .andExpect(jsonPath("$.data.pcbTypes[5]").value("储能板"))
                 .andExpect(jsonPath("$.data.pcbTypes[6]").value("其他"))
                 .andExpect(jsonPath("$.data.reviewRoles[*].code").value(org.hamcrest.Matchers.contains(
-                        "HARDWARE_EXPERT", "EMC_EXPERT", "PCB_EXPERT", "PROCESS_EXPERT", "STRUCTURE_EXPERT")))
+                        "HARDWARE", "EMC", "PCB", "PROCESS", "STRUCTURE")))
                 .andExpect(jsonPath("$.data.taskStatuses[*].code").value(org.hamcrest.Matchers.contains(
                         "DRAFT", "PENDING_INITIATION", "PCB_EXPERT_REVIEWING", "PCB_PROCESS_STRUCTURE_REVIEWING",
                         "MUTUAL_CHECK_PENDING_ASSIGNMENT", "MUTUAL_CHECK_REVIEWING",
                         "SCHEMATIC_EXPERT_PENDING_ASSIGNMENT", "SCHEMATIC_REVIEWING", "PENDING_FINISH", "FINISHED", "TERMINATED")))
                 .andExpect(jsonPath("$.data.taskStatuses[*].name").value(org.hamcrest.Matchers.contains(
-                        "草稿", "待发起", "专家评审", "工艺/结构评审", "互检单待分配", "互检单评审", "硬件专家分配", "原理图评审", "待结束", "结束", "终止")));
+                        "草稿", "待发起", "专家评审", "工艺/结构评审", "互检单待分配", "互检单评审", "待分配硬件专家", "原理图评审", "待审核", "结束", "终止")));
     }
 }

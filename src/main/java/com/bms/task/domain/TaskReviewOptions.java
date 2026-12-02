@@ -26,8 +26,8 @@ public record TaskReviewOptions(ReviewType ecnReviewType, String changeReason,
     }
 
     public List<String> ccEmployeeNos(List<ReviewRole> roles) {
-        return Stream.concat(roles.contains(ReviewRole.PROCESS_EXPERT) ? processCcEmployeeNos.stream() : Stream.empty(),
-                roles.contains(ReviewRole.STRUCTURE_EXPERT) ? structureCcEmployeeNos.stream() : Stream.empty()).distinct().toList();
+        return Stream.concat(roles.contains(ReviewRole.PROCESS) ? processCcEmployeeNos.stream() : Stream.empty(),
+                roles.contains(ReviewRole.STRUCTURE) ? structureCcEmployeeNos.stream() : Stream.empty()).distinct().toList();
     }
 
     public void validateSubmission(ReviewType reviewType, List<ReviewRole> roles) {
@@ -35,10 +35,10 @@ public record TaskReviewOptions(ReviewType ecnReviewType, String changeReason,
             if (ecnReviewType == null) throw new IllegalArgumentException("ECN 变更必须选择 PCB 或原理图流程");
             if (changeReason == null || changeReason.isBlank()) throw new IllegalArgumentException("ECN 变更必须选择变更原因");
         }
-        if (roles.contains(ReviewRole.PROCESS_EXPERT) && processCcEmployeeNos.isEmpty()) {
+        if (roles.contains(ReviewRole.PROCESS) && processCcEmployeeNos.isEmpty()) {
             throw new IllegalArgumentException("选择工艺评审时必须选择工艺邮件抄送人");
         }
-        if (roles.contains(ReviewRole.STRUCTURE_EXPERT) && structureCcEmployeeNos.isEmpty()) {
+        if (roles.contains(ReviewRole.STRUCTURE) && structureCcEmployeeNos.isEmpty()) {
             throw new IllegalArgumentException("选择结构评审时必须选择结构邮件抄送人");
         }
     }

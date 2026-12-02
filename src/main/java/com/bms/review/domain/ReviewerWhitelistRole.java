@@ -8,13 +8,11 @@ import java.util.Arrays;
  * @description 白名单可配置的人员类别
  */
 public enum ReviewerWhitelistRole {
-    HARDWARE_EXPERT("硬件评审", ReviewRole.HARDWARE_EXPERT),
-    EMC_EXPERT("EMC评审", ReviewRole.EMC_EXPERT),
-    PCB_EXPERT("PCB评审", ReviewRole.PCB_EXPERT),
-    PROCESS_EXPERT("工艺评审", ReviewRole.PROCESS_EXPERT),
-    STRUCTURE_EXPERT("结构评审", ReviewRole.STRUCTURE_EXPERT),
-    PCB_MUTUAL_CHECK("PCB互检单评审", null),
-    SCHEMATIC_MUTUAL_CHECK("原理图互检单评审", null);
+    HARDWARE_EXPERT("硬件评审", ReviewRole.HARDWARE),
+    EMC_EXPERT("EMC评审", ReviewRole.EMC),
+    PCB_EXPERT("PCB评审", ReviewRole.PCB),
+    PROCESS_EXPERT("工艺评审", ReviewRole.PROCESS),
+    STRUCTURE_EXPERT("结构评审", ReviewRole.STRUCTURE);
 
     private final String displayName;
     private final ReviewRole reviewRole;

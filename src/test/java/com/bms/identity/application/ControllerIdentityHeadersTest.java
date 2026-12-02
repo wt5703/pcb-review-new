@@ -22,7 +22,7 @@ class ControllerIdentityHeadersTest {
                 "DictionaryController.opinionOptions", "DictionaryController.taskOptions", "DictionaryController.pcbBranchOptions", "WorkflowController.branches", "WorkflowController.listAssignableReviewers",
                 "WorkflowController.listMutualCheckReviewers", "ReviewerWhitelistController.list",
                 "ReviewerWhitelistController.people", "CheckItemTemplateController.checkExistence",
-                "TaskController.list", "TaskController.detail", "TaskController.listFlowRecords",
+                "TaskController.designerUploadStatus", "TaskController.list", "TaskController.detail", "TaskController.listFlowRecords",
                 "CheckItemController.list", "OpinionController.summary",
                 "TaskArchiveController.exportOpinions", "TaskArchiveController.get",
                 "CheckItemTemplateController.importWorkbook", "CheckItemTemplateController.get",

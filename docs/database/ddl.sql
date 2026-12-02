@@ -40,7 +40,7 @@ CREATE TABLE review_opinion (
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     task_id BIGINT NOT NULL,
     review_role VARCHAR(32) NOT NULL COMMENT '意见专业：EMC/HARDWARE/STRUCTURE/PROCESS/PCB_EXPERT',
-    opinion_type VARCHAR(32) NOT NULL COMMENT 'REVIEW评审意见（含额外意见），MUTUAL_CHECK_ITEM互检单意见',
+    opinion_type VARCHAR(32) NOT NULL COMMENT 'REVIEW评审意见，MUTUAL_CHECK_ITEM互检单意见，EXTRA额外意见',
     review_stage VARCHAR(64) NOT NULL COMMENT '意见产生的流程阶段，独立于分类',
     source_item_id BIGINT,
     severity VARCHAR(32) NOT NULL,
@@ -63,7 +63,7 @@ CREATE TABLE review_submission (
     task_id BIGINT NOT NULL COMMENT '评审任务 ID',
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     review_stage VARCHAR(64) NOT NULL COMMENT '本次评审完成对应的流程阶段',
-    review_role VARCHAR(32) NOT NULL COMMENT '本次完成的评审专业，同一角色的两种意见合并完成',
+    review_role VARCHAR(32) NOT NULL COMMENT '本次完成的评审专业，同一角色的三种意见合并完成',
     reviewer_employee_no VARCHAR(64) NOT NULL COMMENT '点击评审完成的人员工号',
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '点击评审完成的时间',
     active_review_stage VARCHAR(64) GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN review_stage ELSE NULL END),
@@ -86,7 +86,7 @@ CREATE TABLE review_file (
     is_latest BOOLEAN NOT NULL,
     uploaded_stage VARCHAR(64),
     uploaded_by_employee_no VARCHAR(64) NOT NULL,
-    uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    uploaded_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX idx_review_file_latest (task_id, file_category, is_latest),
     INDEX idx_review_file_owner (uploaded_by_employee_no, uploaded_at)
 ) COMMENT='评审文件表';
@@ -167,7 +167,7 @@ CREATE TABLE task_flow_record (
     to_status VARCHAR(64),
     next_operator_employee_nos TEXT,
     approval_role VARCHAR(64),
-    create_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    create_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX idx_task_flow_record_task (task_id, create_at)
 ) COMMENT='任务流程流转记录表';
 

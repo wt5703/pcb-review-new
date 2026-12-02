@@ -29,17 +29,21 @@ class UpgradeMigrationTest {
         for (String table : List.of("review_file", "opinion_reply", "opinion_confirmation", "notification_send_record", "task_archive_snapshot")) {
             jdbc.execute("CREATE TABLE " + table + " (id BIGINT PRIMARY KEY)");
         }
-        jdbc.execute("CREATE TABLE review_task (id BIGINT PRIMARY KEY, assigned_reviewer_employee_nos VARCHAR(2000), review_description VARCHAR(2000))");
+        jdbc.execute("ALTER TABLE review_file ADD COLUMN task_id BIGINT");
+        jdbc.execute("ALTER TABLE review_file ADD COLUMN uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
+        jdbc.execute("ALTER TABLE review_file ADD COLUMN file_category VARCHAR(64)");
+        jdbc.execute("ALTER TABLE review_file ADD COLUMN uploaded_by_employee_no VARCHAR(64)");
+        jdbc.execute("CREATE TABLE review_task (id BIGINT PRIMARY KEY, assigned_reviewer_employee_nos VARCHAR(2000), review_roles VARCHAR(2000), reviewer_assignments VARCHAR(2000), designer_employee_no VARCHAR(64), review_description VARCHAR(2000))");
         jdbc.execute("CREATE TABLE review_opinion (id BIGINT PRIMARY KEY, task_id BIGINT NOT NULL, source_type VARCHAR(64) NOT NULL, raised_by_employee_no VARCHAR(64) NOT NULL, opinion_status VARCHAR(64) NOT NULL, is_draft BOOLEAN NOT NULL DEFAULT FALSE, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
-        jdbc.execute("CREATE TABLE task_flow_record (id BIGINT PRIMARY KEY)");
+        jdbc.execute("CREATE TABLE task_flow_record (id BIGINT PRIMARY KEY, create_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         jdbc.execute("CREATE TABLE check_item_template (id BIGINT PRIMARY KEY, item_name VARCHAR(200) NOT NULL)");
         jdbc.execute("CREATE TABLE outbox_event (id BIGINT PRIMARY KEY, aggregate_type VARCHAR(64), aggregate_id BIGINT)");
         jdbc.execute("CREATE TABLE reviewer_whitelist (id BIGINT PRIMARY KEY, deleted BOOLEAN NOT NULL DEFAULT FALSE)");
-        jdbc.execute("CREATE TABLE reviewer_whitelist_role (id BIGINT PRIMARY KEY, deleted BOOLEAN NOT NULL DEFAULT FALSE)");
+        jdbc.execute("CREATE TABLE reviewer_whitelist_role (id BIGINT AUTO_INCREMENT PRIMARY KEY, deleted BOOLEAN NOT NULL DEFAULT FALSE, employee_no VARCHAR(64), review_role VARCHAR(64), created_by_employee_no VARCHAR(64), deleted_at TIMESTAMP, deleted_by_employee_no VARCHAR(64), UNIQUE KEY uk_roles(employee_no,review_role))");
         jdbc.execute("CREATE TABLE task_check_item (id BIGINT PRIMARY KEY, task_id BIGINT NOT NULL, item_id BIGINT NOT NULL, UNIQUE KEY uk_task_check_item(task_id,item_id))");
         jdbc.update("INSERT INTO review_task (id,assigned_reviewer_employee_nos) VALUES (1,'BMS001')");
         jdbc.update("INSERT INTO reviewer_whitelist VALUES (1,FALSE),(2,TRUE)");
-        jdbc.update("INSERT INTO reviewer_whitelist_role VALUES (1,FALSE),(2,TRUE)");
+        jdbc.update("INSERT INTO reviewer_whitelist_role (id,deleted) VALUES (1,FALSE),(2,TRUE)");
         jdbc.update("INSERT INTO task_check_item VALUES (1,1,10)");
         for (int i = 1; i <= 5; i++) {
             jdbc.update("INSERT INTO review_opinion (id,task_id,source_type,raised_by_employee_no,opinion_status,is_draft) VALUES (?,1,?,?,'CONFIRMED_PASS',?)",
@@ -107,6 +111,39 @@ class UpgradeMigrationTest {
         jdbc.update("UPDATE review_task SET review_description=?, ecn_review_type='PCB', change_reason='变更原因', process_cc_employee_nos='P1', structure_cc_employee_nos='S1' WHERE id=1", html);
         assertThat(jdbc.queryForObject("SELECT review_description FROM review_task WHERE id=1", String.class)).isEqualTo(html);
         assertThat(jdbc.queryForObject("SELECT change_reason FROM review_task WHERE id=1", String.class)).isEqualTo("变更原因");
+    }
+
+    @Test
+    void renamesKnownRoleAndFileCodesWithoutChangingWhitelistOrDeleteStatus() throws Exception {
+        migrate();
+        jdbc.update("UPDATE review_task SET review_roles='PCB_EXPERT,STRUCTURE_EXPERT', reviewer_assignments='PCB_EXPERT:D;STRUCTURE_EXPERT:E', designer_employee_no='D' WHERE id=1");
+        jdbc.update("INSERT INTO review_file (id,task_id,file_category,uploaded_by_employee_no,delete_status) VALUES (1,1,'PCB_STRUCTURE_REVIEW','D',0),(2,1,'PCB_STRUCTURE_REVIEW','E',1),(3,1,'PCB_REVIEW','D',0),(4,1,'SCHEMATIC_REVIEW','D',0)");
+        jdbc.update("UPDATE review_opinion SET review_role='EMC_EXPERT' WHERE id=1");
+        String sql = java.nio.file.Files.readString(java.nio.file.Path.of("docs/database/upgrade.sql"));
+        var migration = new ResourceDatabasePopulator(new org.springframework.core.io.ByteArrayResource(
+                sql.substring(sql.indexOf("-- 2026-12-02：")).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        migration.execute(dataSource);
+        assertThat(jdbc.queryForObject("SELECT review_roles FROM review_task WHERE id=1", String.class)).isEqualTo("PCB,STRUCTURE");
+        assertThat(jdbc.queryForObject("SELECT reviewer_assignments FROM review_task WHERE id=1", String.class)).isEqualTo("PCB:D;STRUCTURE:E");
+        assertThat(jdbc.queryForObject("SELECT review_role FROM review_opinion WHERE id=1", String.class)).isEqualTo("EMC");
+        assertThat(jdbc.queryForList("SELECT file_category FROM review_file ORDER BY id", String.class))
+                .containsExactly("STRUCTURE", "STRUCTURE_EXPERT", "PCB", "HARDWARE");
+        assertThat(jdbc.queryForObject("SELECT delete_status FROM review_file WHERE id=2", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void mergesLegacyMutualRolesWithoutDuplicatesAndDoesNotRestoreDeletedLegacyRoles() throws Exception {
+        migrate();
+        jdbc.update("INSERT INTO reviewer_whitelist_role (employee_no,review_role,created_by_employee_no,delete_status) VALUES ('A','PCB_MUTUAL_CHECK','ADMIN',0),('A','PCB_EXPERT','ADMIN',0),('B','SCHEMATIC_MUTUAL_CHECK','ADMIN',0),('B','HARDWARE_EXPERT','ADMIN',1),('C','PCB_MUTUAL_CHECK','ADMIN',1),('D','PCB_MUTUAL_CHECK','ADMIN',0)");
+        String sql=java.nio.file.Files.readString(java.nio.file.Path.of("docs/database/upgrade.sql"));
+        var migration=new ResourceDatabasePopulator(new org.springframework.core.io.ByteArrayResource(
+                sql.substring(sql.indexOf("-- 2026-12-02：互检候选人")).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        migration.execute(dataSource); migration.execute(dataSource);
+        assertThat(jdbc.queryForList("SELECT employee_no FROM reviewer_whitelist_role WHERE delete_status=0 AND review_role='PCB_EXPERT' ORDER BY employee_no",String.class)).containsExactly("A","D");
+        assertThat(jdbc.queryForList("SELECT employee_no FROM reviewer_whitelist_role WHERE delete_status=0 AND review_role='HARDWARE_EXPERT'",String.class)).containsExactly("B");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reviewer_whitelist_role WHERE employee_no='A' AND review_role='PCB_EXPERT'",Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reviewer_whitelist_role WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK')",Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reviewer_whitelist_role WHERE employee_no='C' AND review_role='PCB_EXPERT'",Integer.class)).isZero();
     }
 
     private void migrate() {

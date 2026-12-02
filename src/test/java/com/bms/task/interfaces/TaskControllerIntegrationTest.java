@@ -44,8 +44,8 @@ class TaskControllerIntegrationTest {
         request.put("designName", "BMS-P1");
         request.put("pcbType", "BMU");
         request.put("expectedCompletedDate", "2026-11-30");
-        request.putArray("reviewRoles").add("PCB_EXPERT");
-        request.putArray("reviewerAssignments").addObject().put("reviewRole", "PCB_EXPERT")
+        request.putArray("reviewRoles").add("PCB");
+        request.putArray("reviewerAssignments").addObject().put("reviewRole", "PCB")
                 .putArray("reviewerEmployeeNos").add("BMS003");
         request.putArray("files").add(fileId);
         String html = "<p><strong>检查电源与信号</strong>，版本 A&amp;B</p>\n".repeat(1500)
@@ -96,7 +96,7 @@ class TaskControllerIntegrationTest {
         reviewFileMapper.insert(pending(pcbFileId, "BMS-P2.pcb", 8L, "company-p2-pcb"));
         reviewFileMapper.insert(pending(schematicFileId, "BMS-P2.sch", 13L, "company-p2-sch"));
         String request = """
-                {"reviewType":"PCB","taskName":"多文件一体化创建","projectName":"BMS","designName":"BMS-P2","pcbType":"BMU","expectedCompletedDate":"2026-09-30","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000001","c778c14e-6f1a-4f4f-9f11-100000000002"]}
+                {"reviewType":"PCB","taskName":"多文件一体化创建","projectName":"BMS","designName":"BMS-P2","pcbType":"BMU","expectedCompletedDate":"2026-09-30","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000001","c778c14e-6f1a-4f4f-9f11-100000000002"]}
                 """;
 
         String response = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(request)
@@ -119,7 +119,7 @@ class TaskControllerIntegrationTest {
         reviewFileMapper.insert(pending(firstFileId, "BMS-DRAFT-A.pcb", 8L, "company-draft-a"));
         reviewFileMapper.insert(pending(secondFileId, "BMS-DRAFT-B.sch", 13L, "company-draft-b"));
         String request = """
-                {"reviewType":"PCB","taskName":"多文件草稿保存","projectName":"BMS","designName":"BMS-DRAFT","pcbType":"BMU","expectedCompletedDate":"2026-09-30","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000021","c778c14e-6f1a-4f4f-9f11-100000000022"]}
+                {"reviewType":"PCB","taskName":"多文件草稿保存","projectName":"BMS","designName":"BMS-DRAFT","pcbType":"BMU","expectedCompletedDate":"2026-09-30","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000021","c778c14e-6f1a-4f4f-9f11-100000000022"]}
                 """;
 
         String response = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(request)
@@ -151,7 +151,7 @@ class TaskControllerIntegrationTest {
     @Test
     void shouldCreateSubmitAndQueryTaskThroughRestApi() throws Exception {
         String taskRequest = """
-                {"reviewType":"PCB","taskName":"REST-BMS PCB评审","projectNo":"PRJ-REST-001","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}]}
+                {"reviewType":"PCB","taskName":"REST-BMS PCB评审","projectNo":"PRJ-REST-001","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                 """;
         String createResponse = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
                         .header("userId", "BMS010")
@@ -162,7 +162,7 @@ class TaskControllerIntegrationTest {
         long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(createResponse, "$.data.id")).longValue();
 
         String updateTaskRequest = """
-                {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}]}
+                {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                 """;
         mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(updateTaskRequest)
                         .param("taskId", String.valueOf(taskId))
@@ -174,7 +174,7 @@ class TaskControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.projectNo").value("PRJ-REST-002"));
 
         String submitTaskRequest = """
-                {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000003"]}
+                {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000003"]}
                 """;
         reviewFileMapper.insert(pending("c778c14e-6f1a-4f4f-9f11-100000000003", "BMS-P1.pcb", 8L, "company-p1"));
         mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(submitTaskRequest)
@@ -212,7 +212,7 @@ class TaskControllerIntegrationTest {
     @Test
     void shouldPreferDesignerNameFromRequestBodyOverRequestHeader() throws Exception {
         String taskRequest = """
-                {"reviewType":"PCB","taskName":"设计者名称来源","projectName":"BMS","designerName":"设计师张三","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}]}
+                {"reviewType":"PCB","taskName":"设计者名称来源","projectName":"BMS","designerName":"设计师张三","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                 """;
         mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
                         .header("userId", "BMS010")
@@ -227,8 +227,8 @@ class TaskControllerIntegrationTest {
         String response = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"reviewType":"PCB","taskName":"批量文件任务","projectName":"BMS","designName":"BMS-P1",
-                                 "pcbType":"BMU","reviewRoles":["PCB_EXPERT"],
-                                 "reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}]}
+                                 "pcbType":"BMU","reviewRoles":["PCB"],
+                                 "reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                                 """)
                         .header("userId", "BMS010").header("userName", "设计者"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -236,7 +236,7 @@ class TaskControllerIntegrationTest {
         var first = new org.springframework.mock.web.MockMultipartFile("files", "A.pcb", "application/octet-stream", new byte[]{1});
         var second = new org.springframework.mock.web.MockMultipartFile("files", "B.pcb", "application/octet-stream", new byte[]{2});
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/files/upload/batch")
-                        .file(first).file(second).param("taskId", String.valueOf(taskId)).param("fileCategory", "PCB_REVIEW")
+                        .file(first).file(second).param("taskId", String.valueOf(taskId)).param("fileCategory", "PCB")
                         .header("userId", "BMS010"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
         org.assertj.core.api.Assertions.assertThat(reviewFileMapper.findLatestByTaskId(taskId))
@@ -246,10 +246,10 @@ class TaskControllerIntegrationTest {
         mockMvc.perform(get("/tasks").param("taskId", String.valueOf(taskId))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].designerAction").value("WITHDRAW"));
         jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, raised_by_employee_no, raised_by_name, opinion_status) "
-                + "VALUES (10001, ?, 'PCB_EXPERT_REVIEWING', 'PCB_EXPERT', 'REVIEW', 'GENERAL', 'BMS003', '专家', 'PENDING_REPLY')", taskId);
+                + "VALUES (10001, ?, 'PCB_EXPERT_REVIEWING', 'PCB', 'REVIEW', 'GENERAL', 'BMS003', '专家', 'PENDING_REPLY')", taskId);
         jdbcTemplate.update("INSERT INTO task_flow_record (id, task_id, action_code, action_name, operate_employee_no) "
                 + "VALUES (10001, ?, 'CREATE', '创建任务', 'BMS010')", taskId);
-        jdbcTemplate.update("INSERT INTO review_submission (task_id, review_stage, review_role, reviewer_employee_no) VALUES (?, 'PCB_EXPERT_REVIEWING', 'PCB_EXPERT', 'BMS003')", taskId);
+        jdbcTemplate.update("INSERT INTO review_submission (task_id, review_stage, review_role, reviewer_employee_no) VALUES (?, 'PCB_EXPERT_REVIEWING', 'PCB', 'BMS003')", taskId);
         mockMvc.perform(get("/tasks").param("taskId", String.valueOf(taskId))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].designerAction").value("TERMINATE"));
         jdbcTemplate.update("UPDATE review_task SET task_status=? WHERE id=?", "FINISHED", taskId);
@@ -273,7 +273,7 @@ class TaskControllerIntegrationTest {
 
     private ReviewFileRecord pending(String fileId, String fileName, long fileSize, String resourcePath) {
         ReviewFileRecord record = new ReviewFileRecord();
-        record.setId(reviewFileMapper.nextId()); record.setFileId(fileId); record.setTaskId(null); record.setFileCategory("PCB_REVIEW");
+        record.setId(reviewFileMapper.nextId()); record.setFileId(fileId); record.setTaskId(null); record.setFileCategory("PCB");
         record.setFileName(fileName); record.setFileFormat("pcb"); record.setLatest(true);
         record.setFileSize(fileSize); record.setMd5("test-md5-" + fileId); record.setResourcePath(resourcePath); record.setUploadedByEmployeeNo("BMS010");
         return record;

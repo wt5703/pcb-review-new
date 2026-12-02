@@ -31,25 +31,23 @@ public class DictionaryController {
             new DictionaryItem(ReviewerWhitelistRole.EMC_EXPERT.name(), ReviewerWhitelistRole.EMC_EXPERT.displayName()),
             new DictionaryItem(ReviewerWhitelistRole.STRUCTURE_EXPERT.name(), ReviewerWhitelistRole.STRUCTURE_EXPERT.displayName()),
             new DictionaryItem(ReviewerWhitelistRole.PROCESS_EXPERT.name(), ReviewerWhitelistRole.PROCESS_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.PCB_EXPERT.name(), ReviewerWhitelistRole.PCB_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.PCB_MUTUAL_CHECK.name(), ReviewerWhitelistRole.PCB_MUTUAL_CHECK.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.SCHEMATIC_MUTUAL_CHECK.name(), ReviewerWhitelistRole.SCHEMATIC_MUTUAL_CHECK.displayName()));
+            new DictionaryItem(ReviewerWhitelistRole.PCB_EXPERT.name(), ReviewerWhitelistRole.PCB_EXPERT.displayName()));
 
     private static final List<DictionaryItem> TASK_STATUSES = java.util.Arrays.stream(TaskStatus.values())
             .map(status -> new DictionaryItem(status.name(), status.displayName()))
             .toList();
 
     @GetMapping("/task-options")
-    @Operation(summary = "查询任务字典", description = "返回任务类型、ECN 具体流程、变更原因及 PCB 板类型、创建任务可选的评审角色、白名单可配置角色和全部任务状态。code 是接口传参值，name 是前端显示中文名称；PCB/原理图互检职责只在白名单及分配流程使用，不在创建页选择。")
+    @Operation(summary = "查询任务字典", description = "返回任务类型、ECN 具体流程、变更原因及 PCB 板类型、创建任务可选的评审角色、白名单可配置角色和全部任务状态。code 是接口传参值，name 是前端显示中文名称；互检候选人与对应专业的专家共用白名单角色。")
     public ApiResponse<TaskOptionsView> taskOptions(HttpServletRequest request) {
         return ApiResponse.ok(new TaskOptionsView(
                 List.of("BMU板", "BSU板", "分流器板", "高压板", "转接板", "储能板", "其他"),
                 List.of(
-                        new DictionaryItem(ReviewRole.HARDWARE_EXPERT.name(), ReviewRole.HARDWARE_EXPERT.displayName()),
-                        new DictionaryItem(ReviewRole.EMC_EXPERT.name(), ReviewRole.EMC_EXPERT.displayName()),
-                        new DictionaryItem(ReviewRole.PCB_EXPERT.name(), ReviewRole.PCB_EXPERT.displayName()),
-                        new DictionaryItem(ReviewRole.PROCESS_EXPERT.name(), ReviewRole.PROCESS_EXPERT.displayName()),
-                        new DictionaryItem(ReviewRole.STRUCTURE_EXPERT.name(), ReviewRole.STRUCTURE_EXPERT.displayName())),
+                        new DictionaryItem(ReviewRole.HARDWARE.name(), ReviewRole.HARDWARE.displayName()),
+                        new DictionaryItem(ReviewRole.EMC.name(), ReviewRole.EMC.displayName()),
+                        new DictionaryItem(ReviewRole.PCB.name(), ReviewRole.PCB.displayName()),
+                        new DictionaryItem(ReviewRole.PROCESS.name(), ReviewRole.PROCESS.displayName()),
+                        new DictionaryItem(ReviewRole.STRUCTURE.name(), ReviewRole.STRUCTURE.displayName())),
                 REVIEWER_WHITELIST_ROLES,
                 TASK_STATUSES,
                 List.of(new DictionaryItem("PCB", "PCB评审"), new DictionaryItem("SCHEMATIC", "原理图评审"), new DictionaryItem("ECN", "ECN变更")),
@@ -58,7 +56,7 @@ public class DictionaryController {
     }
 
     @GetMapping("/opinion-options")
-    @Operation(summary = "查询意见分类字典", description = "reviewRoles 五个专业与 opinionTypes 两种产生方式自由组合为十种分类。额外意见统一归 REVIEW；code 用于接口传参，name 用于展示。")
+    @Operation(summary = "查询意见分类字典", description = "reviewRoles 五个专业与 opinionTypes 三种类型组合为十五种分类。EXTRA 表示额外意见；code 用于接口传参，name 用于展示。")
     public ApiResponse<OpinionOptionsView> opinionOptions(HttpServletRequest request) {
         return ApiResponse.ok(new OpinionOptionsView(
                 java.util.Arrays.stream(ReviewRole.values()).map(r -> new DictionaryItem(r.name(), r.displayName())).toList(),
@@ -66,7 +64,7 @@ public class DictionaryController {
     }
     @Schema(description = "意见的两个独立分类维度")
     public record OpinionOptionsView(@Schema(description = "五种评审专业") List<DictionaryItem> reviewRoles,
-                                      @Schema(description = "两种意见类型") List<DictionaryItem> opinionTypes) { }
+                                      @Schema(description = "三种意见类型") List<DictionaryItem> opinionTypes) { }
 
     @GetMapping("/pcb-branch-options")
     @Operation(summary="查询工艺结构分支字典", description="模板类型独立于任务类型；结构自检和互检共用 STRUCTURE 模板，检查结果按 checkScene、人员和轮次隔离。")
@@ -77,12 +75,12 @@ public class DictionaryController {
                         new DictionaryItem("EMC","EMC评审")),
                 List.of(new DictionaryItem("MAIN","PCB/原理图互检"), new DictionaryItem("EXPERT_REVIEW","专家按角色填写检查单"), new DictionaryItem("PROCESS_SELF","工艺自检"),
                         new DictionaryItem("STRUCTURE_SELF","结构自检"), new DictionaryItem("STRUCTURE_MUTUAL","结构互检")),
-                List.of(new DictionaryItem("NOT_STARTED","未开启"), new DictionaryItem("SELF_CHECK","结构自检"),
-                        new DictionaryItem("REVIEWING","工艺自检及评审"), new DictionaryItem("PENDING_ASSIGNMENT","待结构组长分配"),
-                        new DictionaryItem("MUTUAL_REVIEWING","结构互检及答复"), new DictionaryItem("PENDING_DESIGNER_FILE","待PCB设计者上传结构终版"),
-                        new DictionaryItem("PENDING_ENGINEER_FILE","待结构工程师上传终版"), new DictionaryItem("FINISHED","分支已结束")),
-                List.of(new DictionaryItem("PCB_STRUCTURE_REVIEW","结构工程师结构文件"),
-                        new DictionaryItem("PCB_STRUCTURE_DESIGNER_REVIEW","PCB设计者结构文件"))),traceId(request));
+                List.of(new DictionaryItem("NOT_STARTED","未开启"), new DictionaryItem("SELF_CHECK","评审中"),
+                        new DictionaryItem("REVIEWING","评审中"), new DictionaryItem("PENDING_ASSIGNMENT","待分配互检单"),
+                        new DictionaryItem("MUTUAL_REVIEWING","互检中"), new DictionaryItem("PENDING_DESIGNER_FILE","待上传结构文件"),
+                        new DictionaryItem("PENDING_ENGINEER_FILE","待装配结构文件"), new DictionaryItem("FINISHED","评审完成")),
+                List.of(new DictionaryItem("STRUCTURE_EXPERT","结构工程师结构文件"),
+                        new DictionaryItem("STRUCTURE","PCB设计者结构文件"))),traceId(request));
     }
     @Schema(description="PCB工艺结构分支页面所需字典")
     public record BranchOptionsView(@Schema(description="模板管理 reviewType 参数选项") List<DictionaryItem> templateTypes,

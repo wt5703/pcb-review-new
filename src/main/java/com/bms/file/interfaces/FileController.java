@@ -45,7 +45,7 @@ public class FileController {
     @Operation(summary = "上传文件", description = "上传文件统一调用该接口 创建任务的时候上传文件，此时taskId可不传")
     ApiResponse<UploadFileView> upload(@RequestPart("file") MultipartFile multipartFile,
                                        @RequestParam(required = false) Long taskId,
-                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB_REVIEW，PCB工艺评审=PCB_PROCESS_REVIEW，结构工程师结构文件=PCB_STRUCTURE_REVIEW，PCB设计者结构文件=PCB_STRUCTURE_DESIGNER_REVIEW，原理图评审=SCHEMATIC_REVIEW", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
+                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB，PCB工艺评审=PROCESS，结构工程师结构文件=STRUCTURE_EXPERT，PCB设计者结构文件=STRUCTURE，原理图评审=HARDWARE", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
                                        @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         if (taskId == null) {
             FileApplicationService.UploadedFileView uploaded = fileApplicationService.uploadPendingInitialFile(multipartFile, fileCategory, employeeNo);
@@ -66,10 +66,9 @@ public class FileController {
     }
 
     @PostMapping(value = "/files/upload/grouped", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "按多个文件类型批量上传", description = "传 taskId 和多个 fileCategories 参数。文件 part 名称使用对应 FileCategory 编码，每类可重复多个文件，例如 fileCategories=PCB_REVIEW&fileCategories=PCB_STRUCTURE_REVIEW，文件字段 PCB_REVIEW=a.zip、PCB_REVIEW=b.pdf、PCB_STRUCTURE_REVIEW=c.zip。每类至少一个文件，响应按类型分组。同类旧文件转历史，本批全部为最新。sendMail 默认 false；工艺/结构评审开启后传 true，在所有分组文件均上传、落库成功后，向本次涉及的工艺/结构评审人员发送一封评审邮件，附件仅包含对应工艺/结构类型的最新批次文件。")
+    @Operation(summary = "按多个文件类型批量上传", description = "传 taskId 和多个 fileCategories 参数。文件 part 名称使用对应 FileCategory 编码，每类可重复多个文件，例如 fileCategories=PCB&fileCategories=STRUCTURE，文件字段 PCB=a.zip、PCB=b.pdf、STRUCTURE=c.zip。每类至少一个文件，响应按类型分组。同类旧文件转历史，本批全部为最新。上传仅保存文件；评审邮件由流程推进接口发送。")
     ApiResponse<List<UploadFileGroupView>> uploadGrouped(@RequestParam long taskId,
             @RequestParam @NotEmpty List<FileCategory> fileCategories,
-            @RequestParam(defaultValue = "false") @Schema(description = "是否发送工艺/结构评审邮件，默认 false；传 true 时任务须处于工艺/结构评审阶段，且本次须包含工艺或结构评审文件") boolean sendMail,
             org.springframework.web.multipart.MultipartHttpServletRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo) {
         java.util.Map<FileCategory, List<MultipartFile>> groups = new java.util.LinkedHashMap<>();
@@ -81,7 +80,7 @@ public class FileController {
         if (!request.getMultiFileMap().keySet().equals(groups.keySet().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()))) {
             throw new com.bms.common.BusinessException(com.bms.common.ErrorCode.VALIDATION_ERROR, "文件字段名必须与 fileCategories 对应且每类均有文件");
         }
-        var result = fileApplicationService.uploadGrouped(taskId, groups, employeeNo, sendMail).stream()
+        var result = fileApplicationService.uploadGrouped(taskId, groups, employeeNo).stream()
                 .map(group -> new UploadFileGroupView(group.fileCategory(), group.files().stream()
                         .map(file -> new UploadFileView(file.fileId(), file.id(), file.fileName(), file.fileSize(), file.category())).toList())).toList();
         return ApiResponse.ok(result, traceId(request));

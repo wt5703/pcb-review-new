@@ -93,7 +93,7 @@ public class TaskArchiveOpinionExportApplicationService {
         taskOpinions(task.getId()).stream().filter(opinion -> !opinion.isDraft()).filter(this::isExpertOpinion)
                 .sorted(Comparator.comparing(ReviewOpinionRecord::getId)).forEach(opinion ->
                         addRows(result, configuredRoles, rolesForOpinion(opinion, configuredRoles), rowsForOpinion(opinion)));
-        return result.isEmpty() ? Map.of(ReviewRole.HARDWARE_EXPERT, List.of()) : result;
+        return result.isEmpty() ? Map.of(ReviewRole.HARDWARE, List.of()) : result;
     }
 
     /** 原理图同样按创建任务时勾选的角色拆分，每个工作表使用“评审问题记录”模板。 */
@@ -108,7 +108,7 @@ public class TaskArchiveOpinionExportApplicationService {
                 .sorted(Comparator.comparing(ReviewOpinionRecord::getId))
                 .forEach(opinion -> addRows(result, configuredRoles, rolesForOpinion(opinion, configuredRoles),
                         schematicRowsForOpinion(opinion, reviewObject, responsiblePerson)));
-        return result.isEmpty() ? Map.of(ReviewRole.HARDWARE_EXPERT, List.of()) : result;
+        return result.isEmpty() ? Map.of(ReviewRole.HARDWARE, List.of()) : result;
     }
 
     private <T> Map<ReviewRole, List<T>> emptyRowsByConfiguredRole(List<ReviewRole> configuredRoles) {

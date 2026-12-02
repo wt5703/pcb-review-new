@@ -50,9 +50,9 @@ class FileApplicationServiceTest {
                 .thenReturn(new ResourceServiceClient.StoredResource("first", "/first"))
                 .thenThrow(new com.bms.common.BusinessException(com.bms.common.ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "上传失败"));
         var groups = new java.util.LinkedHashMap<FileCategory, List<MultipartFile>>();
-        groups.put(FileCategory.PCB_PROCESS_REVIEW, List.of(multipart("first.zip", "first")));
-        groups.put(FileCategory.PCB_STRUCTURE_REVIEW, List.of(multipart("second.zip", "second")));
-        assertThatThrownBy(() -> service.uploadGrouped(1L, groups, "10", true))
+        groups.put(FileCategory.PROCESS, List.of(multipart("first.zip", "first")));
+        groups.put(FileCategory.STRUCTURE, List.of(multipart("second.zip", "second")));
+        assertThatThrownBy(() -> service.uploadGrouped(1L, groups, "10"))
                 .hasMessage("上传失败");
         org.mockito.Mockito.verifyNoInteractions(mailService);
         verify(fileMapper).insert(any());
@@ -65,15 +65,15 @@ class FileApplicationServiceTest {
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
         when(resourceServiceClient.upload(any(MultipartFile.class), anyString()))
                 .thenReturn(new ResourceServiceClient.StoredResource("/company/BMS.pcb", "/company/BMS.pcb"));
-        FileApplicationService.FileView first = service.upload(1L, FileCategory.PCB_REVIEW,
+        FileApplicationService.FileView first = service.upload(1L, FileCategory.PCB,
                 multipart("BMS.pcb", "first"), "10");
 
-        FileApplicationService.FileView second = service.upload(1L, FileCategory.PCB_REVIEW,
+        FileApplicationService.FileView second = service.upload(1L, FileCategory.PCB,
                 multipart("BMS-v2.pcb", "second"), "10");
 
         assertThat(first.id()).isEqualTo(101L);
         assertThat(second.id()).isEqualTo(102L);
-        verify(fileMapper, org.mockito.Mockito.times(2)).markLatestAsHistorical(1L, FileCategory.PCB_REVIEW.name());
+        verify(fileMapper, org.mockito.Mockito.times(2)).markLatestAsHistorical(1L, FileCategory.PCB.name());
         verify(fileMapper, org.mockito.Mockito.times(2)).insert(any(ReviewFileRecord.class));
     }
 
@@ -97,7 +97,7 @@ class FileApplicationServiceTest {
         finished.setStatus(TaskStatus.FINISHED.name());
         when(taskMapper.findById(1L)).thenReturn(finished);
 
-        assertThatThrownBy(() -> service.upload(1L, FileCategory.PCB_REVIEW, multipart("BMS.pcb", "content"), "10"))
+        assertThatThrownBy(() -> service.upload(1L, FileCategory.PCB, multipart("BMS.pcb", "content"), "10"))
                 .isInstanceOf(com.bms.common.BusinessException.class)
                 .hasMessage("已结束任务不允许上传新文件");
     }
@@ -106,7 +106,7 @@ class FileApplicationServiceTest {
     void shouldRejectAnotherDesignerUploadingPcbFile() {
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
 
-        assertThatThrownBy(() -> service.upload(1L, FileCategory.PCB_REVIEW,
+        assertThatThrownBy(() -> service.upload(1L, FileCategory.PCB,
                 multipart("BMS.pcb", "content"), "11"))
                 .isInstanceOf(com.bms.common.BusinessException.class)
                 .hasMessage("仅任务设计者可以上传该任务的 PCB 或原理图文件");
@@ -116,7 +116,7 @@ class FileApplicationServiceTest {
     void shouldReuseFileAlreadyBoundToCurrentTask() {
         String fileId = "b4466fe0-2c68-44b5-92d2-100000000001";
         ReviewFileRecord pending = new ReviewFileRecord();
-        pending.setFileId(fileId); pending.setFileCategory(FileCategory.PCB_REVIEW.name()); pending.setFileName("BMS.pcb");
+        pending.setFileId(fileId); pending.setFileCategory(FileCategory.PCB.name()); pending.setFileName("BMS.pcb");
         pending.setFileSize(100L); pending.setMd5("md5-a"); pending.setResourcePath("/company/BMS.pcb"); pending.setUploadedByEmployeeNo("10");
         pending.setTaskId(1L);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
@@ -152,7 +152,7 @@ class FileApplicationServiceTest {
         when(fileMapper.findByFileId(fileId)).thenReturn(latest);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
         when(fileMapper.unbindFromTask(1L, fileId)).thenReturn(1);
-        when(fileMapper.findLatestHistoricalByTaskIdAndCategory(1L, FileCategory.PCB_REVIEW.name())).thenReturn(historical);
+        when(fileMapper.findLatestHistoricalByTaskIdAndCategory(1L, FileCategory.PCB.name())).thenReturn(historical);
 
         service.unbindFile(1L, fileId, "10");
 
@@ -176,7 +176,7 @@ class FileApplicationServiceTest {
                 .extracting(FileApplicationService.FileView::id)
                 .containsExactly(102L, 103L, 104L);
 
-        verify(fileMapper).markOmittedInitialFilesAsHistorical(1L, FileCategory.PCB_REVIEW.name(),
+        verify(fileMapper).markOmittedInitialFilesAsHistorical(1L, FileCategory.PCB.name(),
                 List.of(102L, 103L, 104L));
         verify(fileMapper).bindToTask(d);
         org.mockito.Mockito.verifyNoMoreInteractions(
@@ -189,7 +189,7 @@ class FileApplicationServiceTest {
         ReviewFileRecord record = new ReviewFileRecord();
         record.setId(id);
         record.setTaskId(1L);
-        record.setFileCategory(FileCategory.PCB_REVIEW.name());
+        record.setFileCategory(FileCategory.PCB.name());
         record.setFileName("BMS.pcb");
         record.setFileSize(100L);
         record.setMd5(md5);

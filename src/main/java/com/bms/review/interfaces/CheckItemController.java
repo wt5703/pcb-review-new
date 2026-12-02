@@ -52,7 +52,7 @@ public class CheckItemController {
             @org.springframework.web.bind.annotation.RequestParam(required=false) String checkerEmployeeNo,
             @io.swagger.v3.oas.annotations.Parameter(description="可选历史轮次；默认当前轮次，历史轮次仅可读")
             @org.springframework.web.bind.annotation.RequestParam(required=false) Integer branchRound,
-            @io.swagger.v3.oas.annotations.Parameter(description="EXPERT_REVIEW 必传角色：EMC_EXPERT 使用 EMC 模板、HARDWARE_EXPERT 使用 SCHEMATIC 模板、PCB_EXPERT 使用 PCB 模板；其他场景按 MAIN 或工艺结构分支确定角色")
+            @io.swagger.v3.oas.annotations.Parameter(description="EXPERT_REVIEW 必传角色：EMC 使用 EMC 模板、HARDWARE 使用 SCHEMATIC 模板、PCB 使用 PCB 模板；其他场景按 MAIN 或工艺结构分支确定角色")
             @org.springframework.web.bind.annotation.RequestParam(required=false) com.bms.review.domain.ReviewRole reviewRole,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(taskCheckItemApplicationService.list(taskId, checkScene, checkerEmployeeNo, branchRound, reviewRole), traceId(servletRequest));

@@ -103,7 +103,7 @@ public final class ReviewTask {
     public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectName,
                                    String designerEmployeeNo, String designName, String pcbType) {
         return draft(id, reviewType, taskName, projectName, designerEmployeeNo, designerEmployeeNo, designName, pcbType,
-                LocalDate.now(), designerEmployeeNo, designerEmployeeNo, List.of(ReviewRole.PCB_EXPERT), null);
+                LocalDate.now(), designerEmployeeNo, designerEmployeeNo, List.of(ReviewRole.PCB), null);
     }
 
     public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectName, String designerEmployeeNo,

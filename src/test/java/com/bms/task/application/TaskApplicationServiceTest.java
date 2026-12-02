@@ -86,8 +86,8 @@ class TaskApplicationServiceTest {
 
         TaskApplicationService.TaskView result = service.saveNewTask(new TaskApplicationService.CreateTaskCommand(
                 ReviewType.PCB, "BMS PCB评审", "PRJ-001", null, DESIGNER_NO, "设计者", "BMS-P1", "BMU", LocalDate.now(),
-                LEADER_NO, "组长", List.of(ReviewRole.PCB_EXPERT),
-                List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of(DESIGNER_NO))), null), List.of(), false, DESIGNER_NO);
+                LEADER_NO, "组长", List.of(ReviewRole.PCB),
+                List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(DESIGNER_NO))), null), List.of(), false, DESIGNER_NO);
 
         assertThat(result.id()).isEqualTo(101L);
         assertThat(result.projectNo()).isEqualTo("PRJ-001");
@@ -107,12 +107,12 @@ class TaskApplicationServiceTest {
 
         service.saveNewTask(new TaskApplicationService.CreateTaskCommand(
                 ReviewType.SCHEMATIC, "VCU 原理图评审", "PRJ-VCU", "VCU", DESIGNER_NO, "设计者", "VCU-SCH", null,
-                LocalDate.now(), LEADER_NO, "硬件部开发经理", List.of(ReviewRole.HARDWARE_EXPERT, ReviewRole.EMC_EXPERT),
-                List.of(new TaskReviewerAssignment(ReviewRole.EMC_EXPERT, List.of("BMS012"))), null), List.of(), false, DESIGNER_NO);
+                LocalDate.now(), LEADER_NO, "硬件部开发经理", List.of(ReviewRole.HARDWARE, ReviewRole.EMC),
+                List.of(new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS012"))), null), List.of(), false, DESIGNER_NO);
 
         ArgumentCaptor<ReviewTaskRecord> recordCaptor = ArgumentCaptor.forClass(ReviewTaskRecord.class);
         verify(taskMapper).insert(recordCaptor.capture());
-        assertThat(recordCaptor.getValue().getReviewerAssignments()).isEqualTo("EMC_EXPERT:BMS012");
+        assertThat(recordCaptor.getValue().getReviewerAssignments()).isEqualTo("EMC:BMS012");
     }
 
     @Test
@@ -132,11 +132,11 @@ class TaskApplicationServiceTest {
     @Test
     void shouldOnlyActivatePcbAndEmcReviewersWhenPcbTaskIsSubmitted() {
         ReviewTaskRecord task = record(101L, "BMS PCB评审", TaskStatus.DRAFT, 0L);
-        task.setReviewRoles("PCB_EXPERT,EMC_EXPERT,PROCESS_EXPERT,STRUCTURE_EXPERT");
+        task.setReviewRoles("PCB,EMC,PROCESS,STRUCTURE");
         task.setProcessCcEmployeeNos("CC1"); task.setStructureCcEmployeeNos("CC1");
         when(reviewerWhitelistApplicationService.findByEmployeeNo("CC1")).thenReturn(
                 new ReviewerWhitelistApplicationService.WhitelistPersonView("CC1", "抄送人", "cc@example.com", null, null));
-        task.setReviewerAssignments("PCB_EXPERT:BMS011;EMC_EXPERT:BMS012;PROCESS_EXPERT:BMS013;STRUCTURE_EXPERT:BMS014");
+        task.setReviewerAssignments("PCB:BMS011;EMC:BMS012;PROCESS:BMS013;STRUCTURE:BMS014");
         when(taskMapper.findById(101L)).thenReturn(task);
         when(taskMapper.update(any())).thenReturn(1);
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
@@ -150,7 +150,7 @@ class TaskApplicationServiceTest {
         ArgumentCaptor<ReviewTaskRecord> taskCaptor = ArgumentCaptor.forClass(ReviewTaskRecord.class);
         verify(taskMapper).update(taskCaptor.capture());
         assertThat(taskCaptor.getValue().getReviewerAssignments())
-                .isEqualTo("PCB_EXPERT:BMS011;EMC_EXPERT:BMS012;PROCESS_EXPERT:BMS013;STRUCTURE_EXPERT:BMS014");
+                .isEqualTo("PCB:BMS011;EMC:BMS012;PROCESS:BMS013;STRUCTURE:BMS014");
     }
 
     @Test
@@ -222,8 +222,8 @@ class TaskApplicationServiceTest {
     @Test
     void shouldIncludeReviewerAssignmentsInTaskListItems() {
         ReviewTaskRecord task = record(1L, "BMS PCB评审", TaskStatus.DRAFT, 0L);
-        task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT");
-        task.setReviewerAssignments("HARDWARE_EXPERT:BMS101,BMS102;EMC_EXPERT:BMS103");
+        task.setReviewRoles("HARDWARE,EMC");
+        task.setReviewerAssignments("HARDWARE:BMS101,BMS102;EMC:BMS103");
         mockTaskPage(1, List.of(task));
         when(reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(List.of("BMS101", "BMS102", "BMS103")))
                 .thenReturn(Map.of("BMS101", new ReviewerWhitelistApplicationService.ReviewerProfile("硬件甲", "硬件部"),
@@ -233,10 +233,10 @@ class TaskApplicationServiceTest {
         TaskApplicationService.TaskPage page = service.listTasks(null);
 
         assertThat(page.items()).singleElement().satisfies(item -> assertThat(item.reviewerAssignments()).containsExactly(
-                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.HARDWARE_EXPERT, "硬件评审", List.of("BMS101", "BMS102"),
+                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.HARDWARE, "硬件评审", List.of("BMS101", "BMS102"),
                         List.of(new TaskApplicationService.ReviewerView("BMS101", "硬件甲", "硬件部"),
                                 new TaskApplicationService.ReviewerView("BMS102", "硬件乙", "硬件部"))),
-                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.EMC_EXPERT, "EMC评审", List.of("BMS103"),
+                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.EMC, "EMC评审", List.of("BMS103"),
                         List.of(new TaskApplicationService.ReviewerView("BMS103", "EMC甲", "EMC部")))));
     }
 
@@ -261,8 +261,8 @@ class TaskApplicationServiceTest {
     @Test
     void shouldIncludeRoleNamesInTaskDetailAssignments() throws Exception {
         ReviewTaskRecord task = record(101L, "BMS PCB评审", TaskStatus.DRAFT, 0L);
-        task.setReviewRoles("HARDWARE_EXPERT,EMC_EXPERT,PCB_EXPERT,PROCESS_EXPERT,STRUCTURE_EXPERT");
-        task.setReviewerAssignments("HARDWARE_EXPERT:BMS101;EMC_EXPERT:BMS102;PCB_EXPERT:BMS103;PROCESS_EXPERT:BMS104;STRUCTURE_EXPERT:BMS105");
+        task.setReviewRoles("HARDWARE,EMC,PCB,PROCESS,STRUCTURE");
+        task.setReviewerAssignments("HARDWARE:BMS101;EMC:BMS102;PCB:BMS103;PROCESS:BMS104;STRUCTURE:BMS105");
         when(taskMapper.findById(101L)).thenReturn(task);
         when(reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(List.of("BMS101", "BMS102", "BMS103", "BMS104", "BMS105")))
                 .thenReturn(Map.of("BMS101", new ReviewerWhitelistApplicationService.ReviewerProfile("硬件专家", "硬件部"),
@@ -276,7 +276,7 @@ class TaskApplicationServiceTest {
         assertThat(detail.reviewerAssignments()).extracting(TaskApplicationService.ReviewerAssignmentView::reviewRoleName)
                 .containsExactly("硬件评审", "EMC评审", "PCB评审", "工艺评审", "结构评审");
         var json = new ObjectMapper().registerModule(new JavaTimeModule()).valueToTree(detail);
-        assertThat(json.path("reviewerAssignments").get(0).path("reviewRole").asText()).isEqualTo("HARDWARE_EXPERT");
+        assertThat(json.path("reviewerAssignments").get(0).path("reviewRole").asText()).isEqualTo("HARDWARE");
         assertThat(json.path("reviewerAssignments").get(0).path("reviewRoleName").asText()).isEqualTo("硬件评审");
         assertThat(json.path("reviewerAssignments").get(0).path("reviewerEmployeeNos").get(0).asText()).isEqualTo("BMS101");
         assertThat(json.path("reviewerAssignments").get(0).path("reviewers").get(0).path("employeeNo").asText()).isEqualTo("BMS101");
@@ -326,7 +326,7 @@ class TaskApplicationServiceTest {
         ReviewFileRecord file = new ReviewFileRecord();
         file.setFileId("file-uuid-101");
         file.setFileName("BMS-P1.pcb");
-        file.setFileCategory("PCB_REVIEW");
+        file.setFileCategory("PCB");
         file.setUploadedAt(LocalDateTime.of(2026, 10, 19, 16, 0));
         when(reviewFileMapper.findByTaskId(101L)).thenReturn(List.of(file));
 
@@ -341,7 +341,7 @@ class TaskApplicationServiceTest {
         assertThat(result.createdDate()).isEqualTo(LocalDate.of(2026, 10, 19));
         assertThat(result.createdTime()).isEqualTo(LocalDateTime.of(2026, 10, 19, 15, 30));
         assertThat(result.files()).containsExactly(new TaskApplicationService.TaskFileView(
-                "file-uuid-101", "BMS-P1.pcb", "PCB_REVIEW", LocalDateTime.of(2026, 10, 19, 16, 0)));
+                "file-uuid-101", "BMS-P1.pcb", "PCB", LocalDateTime.of(2026, 10, 19, 16, 0)));
         String json = new ObjectMapper().registerModule(new JavaTimeModule()).writeValueAsString(result);
         assertThat(json).contains("\"createdTime\":\"2026-10-19 15:30:00\"", "\"fileId\":\"file-uuid-101\"");
     }
@@ -371,7 +371,7 @@ class TaskApplicationServiceTest {
                 .thenReturn(List.of(assignableReviewer("BMS011", "原专家", ReviewerWhitelistRole.PCB_EXPERT),
                         assignableReviewer("BMS012", "新专家", ReviewerWhitelistRole.PCB_EXPERT)));
         var result = service.updateTaskBasicInfo(101L, new TaskApplicationService.UpdateTaskCommand("NEW", "新项目", List.of(),
-                null, List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of(changed ? "BMS012" : "BMS011"))), null), DESIGNER_NO);
+                null, List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(changed ? "BMS012" : "BMS011"))), null), DESIGNER_NO);
         assertThat(result.status()).isEqualTo("PCB_EXPERT_REVIEWING");
         verify(flowMapper).insert(any());
         if (changed) verify(reviewMailNotificationApplicationService).enqueueTaskResubmitted(any());
@@ -404,8 +404,8 @@ class TaskApplicationServiceTest {
         record.setExpectedCompletedDate(LocalDate.of(2026, 10, 1));
         record.setExpertLeaderEmployeeNo(LEADER_NO);
         record.setExpertLeaderName("组长");
-        record.setReviewRoles("PCB_EXPERT");
-        record.setReviewerAssignments("PCB_EXPERT:BMS011");
+        record.setReviewRoles("PCB");
+        record.setReviewerAssignments("PCB:BMS011");
         record.setAssignedReviewerEmployeeNos("");
         record.setStatus(status.name());
         record.setInitialFileIds("");

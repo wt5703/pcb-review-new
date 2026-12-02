@@ -13,23 +13,23 @@ public final class ExpertReviewAssignments {
 
     public static List<ReviewRole> roles(ReviewTaskRecord task, String employeeNo) {
         if (employeeNo == null || employeeNo.isBlank()) return List.of();
-        List<ReviewRole> allowed = List.of(ReviewRole.PCB_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.HARDWARE_EXPERT);
+        List<ReviewRole> allowed = List.of(ReviewRole.PCB, ReviewRole.EMC, ReviewRole.HARDWARE);
         var assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
         if (!assignments.isEmpty()) return assignments.stream().filter(a -> a.reviewerEmployeeNos().contains(employeeNo))
                 .map(TaskReviewerAssignment::reviewRole).filter(allowed::contains).distinct().toList();
         if (!employeeNo.equals(task.getExpertLeaderEmployeeNo()) && !TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()).contains(employeeNo)) return List.of();
         if (task.getReviewRoles() != null && !task.getReviewRoles().isBlank()) return allowed.stream()
                 .filter(role -> Arrays.stream(task.getReviewRoles().split(",")).anyMatch(value -> role.name().equals(value.trim()))).toList();
-        return List.of(task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB_EXPERT : ReviewRole.HARDWARE_EXPERT);
+        return List.of(task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE);
     }
 
     public static String templateType(ReviewRole role) {
         return switch (role) {
-            case PCB_EXPERT -> "PCB";
-            case HARDWARE_EXPERT -> "SCHEMATIC";
-            case EMC_EXPERT -> "EMC";
-            case PROCESS_EXPERT -> "PROCESS";
-            case STRUCTURE_EXPERT -> "STRUCTURE";
+            case PCB -> "PCB";
+            case HARDWARE -> "SCHEMATIC";
+            case EMC -> "EMC";
+            case PROCESS -> "PROCESS";
+            case STRUCTURE -> "STRUCTURE";
         };
     }
 }

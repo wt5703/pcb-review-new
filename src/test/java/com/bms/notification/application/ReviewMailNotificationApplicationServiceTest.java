@@ -50,12 +50,12 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "王鹏飞", "wang@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(user(2L, "BMS002", "刘满红", "liu@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS003")).thenReturn(user(3L, "BMS003", "章俊", "zhang@bms.example.com"));
-        when(fileMapper.findById(101L)).thenReturn(file(101L, "初版PCB.zip", "PCB_REVIEW"));
+        when(fileMapper.findById(101L)).thenReturn(file(101L, "初版PCB.zip", "PCB"));
         ReviewTask task = ReviewTask.draft(10L, ReviewType.PCB, "任务", "BMS", "BMS009", "设计者", "P1", "BMU", LocalDate.now(),
-                "BMS009", "组长", List.of(ReviewRole.PCB_EXPERT, ReviewRole.EMC_EXPERT, ReviewRole.PROCESS_EXPERT),
-                List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of("BMS001")),
-                        new TaskReviewerAssignment(ReviewRole.EMC_EXPERT, List.of("BMS002")),
-                        new TaskReviewerAssignment(ReviewRole.PROCESS_EXPERT, List.of("BMS003"))), null);
+                "BMS009", "组长", List.of(ReviewRole.PCB, ReviewRole.EMC, ReviewRole.PROCESS),
+                List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of("BMS001")),
+                        new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS002")),
+                        new TaskReviewerAssignment(ReviewRole.PROCESS, List.of("BMS003"))), null);
         task.addInitialFile(101L);
 
         service.enqueueTaskCreated(task);
@@ -76,10 +76,10 @@ class ReviewMailNotificationApplicationServiceTest {
     void shouldUsePersistedReviewerAssignmentsForTaskCreatedMail() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "王鹏飞", "wang@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(user(2L, "BMS002", "刘满红", "liu@bms.example.com"));
-        when(fileMapper.findById(101L)).thenReturn(file(101L, "初版PCB.zip", "PCB_REVIEW"));
-        ReviewTaskRecord task = task(10L, "PCB", "BMS", "PCB_EXPERT:BMS001;EMC_EXPERT:BMS002");
+        when(fileMapper.findById(101L)).thenReturn(file(101L, "初版PCB.zip", "PCB"));
+        ReviewTaskRecord task = task(10L, "PCB", "BMS", "PCB:BMS001;EMC:BMS002");
         task.setInitialFileIds("101");
-        task.setReviewRoles("PCB_EXPERT,EMC_EXPERT");
+        task.setReviewRoles("PCB,EMC");
 
         service.enqueueTaskCreated(task);
 
@@ -91,7 +91,7 @@ class ReviewMailNotificationApplicationServiceTest {
     @Test
     void shouldIncludeTodoLinkWhenSchematicTaskCreated() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "王鹏飞", "wang@bms.example.com"));
-        ReviewTaskRecord task = task(11L, "SCHEMATIC", "VCU", "HARDWARE_EXPERT:BMS001");
+        ReviewTaskRecord task = task(11L, "SCHEMATIC", "VCU", "HARDWARE:BMS001");
 
         service.enqueueTaskCreated(task);
 
@@ -105,11 +105,11 @@ class ReviewMailNotificationApplicationServiceTest {
     void shouldNotifyHardwareAndEmcExpertsAfterSchematicManagerAssignment() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "硬件专家", "hardware@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(user(2L, "BMS002", "EMC专家", "emc@bms.example.com"));
-        when(fileMapper.findLatestByTaskIdAndCategory(12L, "SCHEMATIC_REVIEW"))
-                .thenReturn(List.of(file(120L, "VCU原理图.zip", "SCHEMATIC_REVIEW")));
+        when(fileMapper.findLatestByTaskIdAndCategory(12L, "HARDWARE"))
+                .thenReturn(List.of(file(120L, "VCU原理图.zip", "HARDWARE")));
 
         service.enqueueSchematicReviewStarted(task(12L, "SCHEMATIC", "VCU",
-                "HARDWARE_EXPERT:BMS001;EMC_EXPERT:BMS002;PCB_EXPERT:BMS003"));
+                "HARDWARE:BMS001;EMC:BMS002;PCB:BMS003"));
 
         MailMessage message = payload();
         assertThat(message.recipients()).extracting(MailMessage.MailRecipient::email)
@@ -121,7 +121,7 @@ class ReviewMailNotificationApplicationServiceTest {
     void shouldCarbonCopyHardwareDepartmentMembers() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "王鹏飞", "wang@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(user(2L, "BMS002", "刘满红", "liu@bms.example.com"));
-        service.enqueueTaskCreated(task(10L, "PCB", "BMS", "PCB_EXPERT:BMS001;EMC_EXPERT:BMS002"));
+        service.enqueueTaskCreated(task(10L, "PCB", "BMS", "PCB:BMS001;EMC:BMS002"));
 
         MailMessage message = payload();
         assertThat(message.carbonCopies()).extracting(MailMessage.MailRecipient::email)
@@ -132,12 +132,12 @@ class ReviewMailNotificationApplicationServiceTest {
     void shouldAttachOnlyProcessAndStructureFilesWhenOpeningTheirReviews() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS003")).thenReturn(user(3L, "BMS003", "章俊", "zhang@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS004")).thenReturn(user(4L, "BMS004", "陈远杰", "chen@bms.example.com"));
-        when(fileMapper.findLatestByTaskIdAndCategory(20L, "PCB_PROCESS_REVIEW")).thenReturn(List.of(file(201L, "工艺.zip", "PCB_PROCESS_REVIEW")));
-        when(fileMapper.findLatestByTaskIdAndCategory(20L, "PCB_STRUCTURE_REVIEW")).thenReturn(List.of(file(202L, "结构.zip", "PCB_STRUCTURE_REVIEW")));
-        ReviewTaskRecord task = task(20L, "PCB", "BMS", "PROCESS_EXPERT:BMS003;STRUCTURE_EXPERT:BMS004");
+        when(fileMapper.findLatestByTaskIdAndCategory(20L, "PROCESS")).thenReturn(List.of(file(201L, "工艺.zip", "PROCESS")));
+        when(fileMapper.findLatestByTaskIdAndCategory(20L, "STRUCTURE")).thenReturn(List.of(file(202L, "结构.zip", "STRUCTURE")));
+        ReviewTaskRecord task = task(20L, "PCB", "BMS", "PROCESS:BMS003;STRUCTURE:BMS004");
 
-        service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PCB_PROCESS_REVIEW,
-                com.bms.file.domain.FileCategory.PCB_STRUCTURE_REVIEW));
+        service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS,
+                com.bms.file.domain.FileCategory.STRUCTURE));
 
         MailMessage message = payload();
         assertThat(message.subject()).isEqualTo(task.getTaskName());
@@ -150,11 +150,11 @@ class ReviewMailNotificationApplicationServiceTest {
     @Test
     void shouldNotifyOnlyStructureExpertsWhenOnlyStructureReviewIsOpened() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS004")).thenReturn(user(4L, "BMS004", "陈远杰", "chen@bms.example.com"));
-        when(fileMapper.findLatestByTaskIdAndCategory(20L, "PCB_STRUCTURE_REVIEW"))
-                .thenReturn(List.of(file(202L, "结构.zip", "PCB_STRUCTURE_REVIEW")));
-        ReviewTaskRecord task = task(20L, "PCB", "BMS", "PROCESS_EXPERT:BMS003;STRUCTURE_EXPERT:BMS004");
+        when(fileMapper.findLatestByTaskIdAndCategory(20L, "STRUCTURE"))
+                .thenReturn(List.of(file(202L, "结构.zip", "STRUCTURE")));
+        ReviewTaskRecord task = task(20L, "PCB", "BMS", "PROCESS:BMS003;STRUCTURE:BMS004");
 
-        service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PCB_STRUCTURE_REVIEW));
+        service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.STRUCTURE));
 
         MailMessage message = payload();
         assertThat(message.subject()).isEqualTo(task.getTaskName());
@@ -170,7 +170,7 @@ class ReviewMailNotificationApplicationServiceTest {
         for (com.bms.file.domain.FileCategory category : com.bms.file.domain.FileCategory.values()) {
             when(fileMapper.findLatestByTaskIdAndCategory(30L, category.name())).thenReturn(List.of(file(300L + category.ordinal(), category.name() + ".zip", category.name())));
         }
-        service.enqueueTaskFinished(task(30L, "SCHEMATIC", "VCU", "HARDWARE_EXPERT:BMS001;EMC_EXPERT:BMS002"));
+        service.enqueueTaskFinished(task(30L, "SCHEMATIC", "VCU", "HARDWARE:BMS001;EMC:BMS002"));
 
         MailMessage message = payload();
         assertThat(message.notificationType()).isEqualTo("SCHEMATIC_TASK_FINISHED");
@@ -185,14 +185,14 @@ class ReviewMailNotificationApplicationServiceTest {
     void shouldAttachOnlyPcbDesignFilesWhenPcbTaskFinishes() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("BMS003"))
                 .thenReturn(user(3L, "BMS003", "PCB 专家", "pcb@bms.example.com"));
-        when(fileMapper.findLatestByTaskIdAndCategory(31L, "PCB_REVIEW"))
-                .thenReturn(List.of(file(311L, "PCB.zip", "PCB_REVIEW")));
-        when(fileMapper.findLatestByTaskIdAndCategory(31L, "PCB_PROCESS_REVIEW"))
-                .thenReturn(List.of(file(312L, "工艺.zip", "PCB_PROCESS_REVIEW")));
-        when(fileMapper.findLatestByTaskIdAndCategory(31L, "PCB_STRUCTURE_REVIEW"))
-                .thenReturn(List.of(file(313L, "结构.zip", "PCB_STRUCTURE_REVIEW")));
+        when(fileMapper.findLatestByTaskIdAndCategory(31L, "PCB"))
+                .thenReturn(List.of(file(311L, "PCB.zip", "PCB")));
+        when(fileMapper.findLatestByTaskIdAndCategory(31L, "PROCESS"))
+                .thenReturn(List.of(file(312L, "工艺.zip", "PROCESS")));
+        when(fileMapper.findLatestByTaskIdAndCategory(31L, "STRUCTURE"))
+                .thenReturn(List.of(file(313L, "结构.zip", "STRUCTURE")));
 
-        service.enqueueTaskFinished(task(31L, "PCB", "BMS", "PCB_EXPERT:BMS003"));
+        service.enqueueTaskFinished(task(31L, "PCB", "BMS", "PCB:BMS003"));
 
         MailMessage message = payload();
         assertThat(message.notificationType()).isEqualTo("PCB_TASK_FINISHED");
@@ -211,10 +211,10 @@ class ReviewMailNotificationApplicationServiceTest {
         ReviewerWhitelistRecord other = user(3L, "L3", "其他", "other@example.com");
         other.setRoles("EMC-LEADER-OTHER");
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(leader, duplicate, other));
-        ReviewTaskRecord task = task(1L, "PCB", "BMS", "PCB_EXPERT:P1;EMC_EXPERT:E1;PROCESS_EXPERT:T1");
+        ReviewTaskRecord task = task(1L, "PCB", "BMS", "PCB:P1;EMC:E1;PROCESS:T1");
         switch (stage) {
             case "created" -> service.enqueueTaskCreated(task);
-            case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PCB_PROCESS_REVIEW));
+            case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS));
             case "finished" -> service.enqueueTaskFinished(task);
             default -> { task.setReviewType("SCHEMATIC"); service.enqueueSchematicReviewStarted(task); }
         }
@@ -225,14 +225,14 @@ class ReviewMailNotificationApplicationServiceTest {
     @Test
     void shouldUseSingleRecipientGreetingAndResubmissionNotice() throws Exception {
         when(whitelistMapper.findActiveByEmployeeNo("P1")).thenReturn(user(1L, "P1", "张工", "zhang@example.com"));
-        service.enqueueTaskResubmitted(task(1L, "PCB", "BMS", "PCB_EXPERT:P1"));
+        service.enqueueTaskResubmitted(task(1L, "PCB", "BMS", "PCB:P1"));
         assertThat(payload().content()).contains("张工您好", "本任务已撤回并重新发起，专家分配已调整");
     }
 
     @Test
     void shouldNotFallbackToOldMailboxWhenDepartmentIsEmpty() throws Exception {
         when(whitelistMapper.findActiveByDepartmentName("BMS硬件开发部")).thenReturn(List.of());
-        service.enqueueTaskCreated(task(1L, "PCB", "BMS", "PCB_EXPERT:P1"));
+        service.enqueueTaskCreated(task(1L, "PCB", "BMS", "PCB:P1"));
         assertThat(payload().carbonCopies()).isEmpty();
     }
 
@@ -248,9 +248,9 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(leader, duplicate, unrelated));
         when(whitelistMapper.findActiveByEmployeeNo("P1")).thenReturn(user(204L, "P1", "专家", "expert@example.com"));
         var task = task(1L, entry.startsWith("schematic") ? "SCHEMATIC" : "PCB", "BMS",
-                "PCB_EXPERT:P1;PROCESS_EXPERT:P1;HARDWARE_EXPERT:P1");
+                "PCB:P1;PROCESS:P1;HARDWARE:P1");
         // 人工选择的普通白名单人员参与全部邮件；未选中的 STRUCTURE-LEADER 不自动加入。
-        task.setReviewRoles("PCB_EXPERT,PROCESS_EXPERT,STRUCTURE_EXPERT");
+        task.setReviewRoles("PCB,PROCESS,STRUCTURE");
         task.setProcessCcEmployeeNos("CC1");
         task.setStructureCcEmployeeNos("CC2");
         when(whitelistMapper.findActiveByEmployeeNos(List.of("CC1", "CC2"))).thenReturn(List.of(
@@ -258,11 +258,11 @@ class ReviewMailNotificationApplicationServiceTest {
                 user(206L, "CC2", "结构抄送人", "structure-copy@example.com")));
         switch (entry) {
             case "domain", "schematicDomain" -> service.enqueueTaskCreated(ReviewTask.draft(task.getId(), ReviewType.valueOf(task.getReviewType()), task.getTaskName(), "", "BMS", "D1", "设计者", "P1", "BMU", LocalDate.now(),
-                    "P1", "专家", List.of(ReviewRole.PCB_EXPERT, ReviewRole.PROCESS_EXPERT, ReviewRole.STRUCTURE_EXPERT),
-                    List.of(new TaskReviewerAssignment(ReviewRole.PCB_EXPERT, List.of("P1"))), null, task.reviewOptions()));
+                    "P1", "专家", List.of(ReviewRole.PCB, ReviewRole.PROCESS, ReviewRole.STRUCTURE),
+                    List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of("P1"))), null, task.reviewOptions()));
             case "created", "schematicCreated" -> service.enqueueTaskCreated(task);
             case "resubmitted", "schematicResubmitted" -> service.enqueueTaskResubmitted(task);
-            case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PCB_PROCESS_REVIEW));
+            case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS));
             case "schematicStarted" -> service.enqueueSchematicReviewStarted(task);
             default -> service.enqueueTaskFinished(task);
         }
@@ -286,7 +286,7 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("B")).thenReturn(emc);
         when(whitelistMapper.findActiveByEmployeeNo("C")).thenReturn(structure);
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(emc, structure, remaining));
-        var task = task(1L, "PCB", "BMS", "PCB_EXPERT:A;EMC_EXPERT:B,C;STRUCTURE_EXPERT:D");
+        var task = task(1L, "PCB", "BMS", "PCB:A;EMC:B,C;STRUCTURE:D");
         task.setStructureCcEmployeeNos("C,D");
         when(whitelistMapper.findActiveByEmployeeNos(List.of("C", "D"))).thenReturn(List.of(structure, remaining));
         service.enqueueTaskCreated(task);

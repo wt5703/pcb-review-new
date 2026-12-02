@@ -36,38 +36,38 @@ class GroupedFileUploadIntegrationTest {
     @Test
     void uploadsMultipleTypesAndExposesLatestFilesToUnassignedUsers() throws Exception {
         mvc.perform(multipart("/files/upload/grouped")
-                        .file(file("PCB_REVIEW", "a.pcb")).file(file("PCB_REVIEW", "b.pdf"))
-                        .file(file("PCB_STRUCTURE_REVIEW", "c.zip")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB_REVIEW", "PCB_STRUCTURE_REVIEW"))
+                        .file(file("PCB", "a.pcb")).file(file("PCB", "b.pdf"))
+                        .file(file("STRUCTURE", "c.zip")).header("userId", "BMS010")
+                        .param("taskId", "9901").param("fileCategories", "PCB", "STRUCTURE"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].fileCategory").value("PCB_REVIEW"))
+                .andExpect(jsonPath("$.data[0].fileCategory").value("PCB"))
                 .andExpect(jsonPath("$.data[0].files.length()").value(2))
-                .andExpect(jsonPath("$.data[1].fileCategory").value("PCB_STRUCTURE_REVIEW"))
+                .andExpect(jsonPath("$.data[1].fileCategory").value("STRUCTURE"))
                 .andExpect(jsonPath("$.data[1].files.length()").value(1));
         mvc.perform(get("/tasks/9901/files/latest").header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isMap())
                 .andExpect(jsonPath("$.data.length()").value(5))
-                .andExpect(jsonPath("$.data.PCB_REVIEW[*].fileName").value(org.hamcrest.Matchers.containsInAnyOrder("a.pcb", "b.pdf")))
-                .andExpect(jsonPath("$.data.PCB_REVIEW[*].fileCategory").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PCB_REVIEW"))))
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW.length()").value(1))
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW[0].fileName").value("c.zip"))
-                .andExpect(jsonPath("$.data.PCB_PROCESS_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_DESIGNER_REVIEW").isEmpty());
+                .andExpect(jsonPath("$.data.PCB[*].fileName").value(org.hamcrest.Matchers.containsInAnyOrder("a.pcb", "b.pdf")))
+                .andExpect(jsonPath("$.data.PCB[*].fileCategory").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PCB"))))
+                .andExpect(jsonPath("$.data.STRUCTURE.length()").value(1))
+                .andExpect(jsonPath("$.data.STRUCTURE[0].fileName").value("c.zip"))
+                .andExpect(jsonPath("$.data.PROCESS").isEmpty())
+                .andExpect(jsonPath("$.data.HARDWARE").isEmpty())
+                .andExpect(jsonPath("$.data.STRUCTURE_EXPERT").isEmpty());
         long id = files.findLatestByTaskId(9901L).get(0).getId();
         mvc.perform(post("/files/download").param("fileId", Long.toString(id)).header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk());
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB_REVIEW", "new.pcb")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB_REVIEW"))
+        mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "new.pcb")).header("userId", "BMS010")
+                        .param("taskId", "9901").param("fileCategories", "PCB"))
                 .andExpect(status().isOk());
         assertThat(files.findLatestByTaskId(9901L)).extracting(record -> record.getFileName()).containsExactlyInAnyOrder("new.pcb", "c.zip");
         mvc.perform(get("/tasks/9901/files/latest").header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.PCB_REVIEW.length()").value(1))
-                .andExpect(jsonPath("$.data.PCB_REVIEW[0].fileName").value("new.pcb"))
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW.length()").value(1))
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW[0].fileName").value("c.zip"));
+                .andExpect(jsonPath("$.data.PCB.length()").value(1))
+                .andExpect(jsonPath("$.data.PCB[0].fileName").value("new.pcb"))
+                .andExpect(jsonPath("$.data.STRUCTURE.length()").value(1))
+                .andExpect(jsonPath("$.data.STRUCTURE[0].fileName").value("c.zip"));
     }
 
     @Test
@@ -76,103 +76,81 @@ class GroupedFileUploadIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isMap())
                 .andExpect(jsonPath("$.data.length()").value(5))
-                .andExpect(jsonPath("$.data.PCB_REVIEW").isArray())
-                .andExpect(jsonPath("$.data.PCB_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.PCB_PROCESS_REVIEW").isArray())
-                .andExpect(jsonPath("$.data.PCB_PROCESS_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW").isArray())
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isArray())
-                .andExpect(jsonPath("$.data.SCHEMATIC_REVIEW").isEmpty())
-                .andExpect(jsonPath("$.data.PCB_STRUCTURE_DESIGNER_REVIEW").isEmpty());
+                .andExpect(jsonPath("$.data.PCB").isArray())
+                .andExpect(jsonPath("$.data.PCB").isEmpty())
+                .andExpect(jsonPath("$.data.PROCESS").isArray())
+                .andExpect(jsonPath("$.data.PROCESS").isEmpty())
+                .andExpect(jsonPath("$.data.STRUCTURE_EXPERT").isArray())
+                .andExpect(jsonPath("$.data.STRUCTURE_EXPERT").isEmpty())
+                .andExpect(jsonPath("$.data.HARDWARE").isArray())
+                .andExpect(jsonPath("$.data.HARDWARE").isEmpty())
+                .andExpect(jsonPath("$.data.STRUCTURE").isEmpty());
     }
 
     @Test
     void rejectsIncompleteGroupsAndNonDesignerUploads() throws Exception {
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB_REVIEW", "a.pcb")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB_REVIEW", "PCB_STRUCTURE_REVIEW"))
+        mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "a.pcb")).header("userId", "BMS010")
+                        .param("taskId", "9901").param("fileCategories", "PCB", "STRUCTURE_EXPERT"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB_REVIEW", "a.pcb")).header("userId", "UNASSIGNED")
-                        .param("taskId", "9901").param("fileCategories", "PCB_REVIEW"))
+        mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "a.pcb")).header("userId", "UNASSIGNED")
+                        .param("taskId", "9901").param("fileCategories", "PCB"))
                 .andExpect(status().isForbidden());
         assertThat(files.findByTaskId(9901L)).isEmpty();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = com.bms.file.domain.FileCategory.class,
-            names = {"PCB_PROCESS_REVIEW", "PCB_STRUCTURE_REVIEW"})
-    void sendsOptionalReviewMailOnlyWhenRequestedAfterGroupedUpload(com.bms.file.domain.FileCategory category) throws Exception {
-        var task = tasks.findById(9901L);
-        task.setStatus("PCB_PROCESS_STRUCTURE_REVIEWING");
-        task.setReviewerAssignments("PROCESS_EXPERT:BMS003;STRUCTURE_EXPERT:BMS004");
-        tasks.update(task);
-        mvc.perform(multipart("/files/upload/grouped").file(file(category.name(), "old.zip"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", category.name()))
+    @Test
+    void groupedUploadNeverSendsMailAndReportsDesignerFiles() throws Exception {
+        mvc.perform(get("/tasks/9901/files/designer-upload-status"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.STRUCTURE").value(false))
+                .andExpect(jsonPath("$.data.PROCESS").value(false));
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "process.zip"))
+                        .file(file("STRUCTURE", "structure.zip")).header("userId", "BMS010")
+                        .param("taskId", "9901").param("fileCategories", "PROCESS", "STRUCTURE").param("sendMail", "true"))
                 .andExpect(status().isOk());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
-
-        mvc.perform(multipart("/files/upload/grouped").file(file(category.name(), "a.zip")).file(file(category.name(), "b.pdf"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", category.name()).param("sendMail", "true"))
+        mvc.perform(get("/tasks/9901/files/designer-upload-status"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.STRUCTURE").value(true))
+                .andExpect(jsonPath("$.data.PROCESS").value(true));
+        var structural = files.findLatestByTaskIdAndCategory(9901L, "STRUCTURE").get(0);
+        mvc.perform(delete("/files").param("taskId", "9901").param("fileId", structural.getFileId()).header("userId", "BMS010"))
                 .andExpect(status().isOk());
-        var events = outbox.findByAggregate("REVIEW_TASK", 9901L);
-        assertThat(events).hasSize(1);
-        var mail = json.readValue(events.get(0).getPayload(), com.bms.notification.domain.MailMessage.class);
-        assertThat(mail.notificationType()).isEqualTo("PCB_OPTIONAL_REVIEW");
-        assertThat(mail.subject()).isEqualTo(task.getTaskName());
-        assertThat(mail.content()).contains(category == com.bms.file.domain.FileCategory.PCB_PROCESS_REVIEW ? "工艺评审" : "结构评审");
-        assertThat(mail.attachments()).extracting(com.bms.notification.domain.MailMessage.MailAttachment::fileName)
-                .containsExactlyInAnyOrder("a.zip", "b.pdf");
-        assertThat(mail.attachments()).extracting(com.bms.notification.domain.MailMessage.MailAttachment::fileCategory).containsOnly(category.name());
-
-        mvc.perform(multipart("/files/upload/grouped").file(file(category.name(), "silent.zip"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", category.name()).param("sendMail", "false"))
-                .andExpect(status().isOk());
-        assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).hasSize(1);
+        mvc.perform(get("/tasks/9901/files/designer-upload-status"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.STRUCTURE").value(false));
     }
 
     @Test
-    void doesNotSendOptionalMailBeforeStageStartsOrWhenAnyGroupIsInvalid() throws Exception {
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB_PROCESS_REVIEW", "a.zip"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PCB_PROCESS_REVIEW").param("sendMail", "true"))
-                .andExpect(status().isConflict());
+    void sendsOneMailOnlyAfterJsonTransitionAndUsesLatestDesignerFiles() throws Exception {
         var task = tasks.findById(9901L);
-        task.setStatus("PCB_PROCESS_STRUCTURE_REVIEWING");
-        tasks.update(task);
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB_PROCESS_REVIEW", "a.zip"))
-                        .file(new MockMultipartFile("PCB_STRUCTURE_REVIEW", "empty.zip", "application/octet-stream", new byte[0]))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PCB_PROCESS_REVIEW", "PCB_STRUCTURE_REVIEW").param("sendMail", "true"))
-                .andExpect(status().isBadRequest());
-        assertThat(files.findByTaskId(9901L)).isEmpty();
+        task.setReviewRoles("PROCESS,STRUCTURE");
+        task.setReviewerAssignments("PROCESS:BMS003;STRUCTURE:BMS004"); tasks.update(task);
+        var body = "{\"actions\":[\"START_PCB_PROCESS_REVIEW\",\"START_PCB_STRUCTURE_REVIEW\"]}";
+        mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
+                        .contentType("application/json").content(body)).andExpect(status().isConflict());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
-    }
-
-    @Test
-    void combinesProcessAndStructureGroupsInOneMailAfterAllFilesAreStored() throws Exception {
-        var task = tasks.findById(9901L);
-        task.setStatus("PCB_PROCESS_STRUCTURE_REVIEWING");
-        task.setReviewerAssignments("PROCESS_EXPERT:BMS003;STRUCTURE_EXPERT:BMS004");
-        tasks.update(task);
-        mvc.perform(multipart("/files/upload/grouped")
-                        .file(file("PCB_PROCESS_REVIEW", "process.zip")).file(file("PCB_PROCESS_REVIEW", "process.pdf"))
-                        .file(file("PCB_STRUCTURE_REVIEW", "structure.zip")).file(file("PCB_REVIEW", "layout.pcb"))
-                        .header("userId", "BMS010").param("taskId", "9901")
-                        .param("fileCategories", "PCB_PROCESS_REVIEW", "PCB_STRUCTURE_REVIEW", "PCB_REVIEW").param("sendMail", "true"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(3));
-        assertThat(files.findLatestByTaskId(9901L)).hasSize(4);
-        var events = outbox.findByAggregate("REVIEW_TASK", 9901L);
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "old.zip"))
+                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PROCESS"))
+                .andExpect(status().isOk());
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "process.zip"))
+                        .file(file("PROCESS", "process.pdf")).file(file("STRUCTURE", "structure.zip"))
+                        .file(file("PCB", "layout.pcb")).header("userId", "BMS010").param("taskId", "9901")
+                        .param("fileCategories", "PROCESS", "STRUCTURE", "PCB"))
+                .andExpect(status().isOk());
+        assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
+        mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
+                        .contentType("application/json").content(body)).andExpect(status().isOk());
+        var events = outbox.findByAggregate("REVIEW_TASK", 9901L).stream()
+                .filter(e -> com.bms.notification.application.ReviewMailNotificationApplicationService.REVIEW_MAIL_EVENT.equals(e.getEventType())).toList();
         assertThat(events).hasSize(1);
         var mail = json.readValue(events.get(0).getPayload(), com.bms.notification.domain.MailMessage.class);
-        assertThat(mail.subject()).isEqualTo(task.getTaskName());
-        assertThat(mail.content()).contains("工艺评审与结构评审");
-        assertThat(mail.recipients()).hasSize(2);
         assertThat(mail.attachments()).extracting(com.bms.notification.domain.MailMessage.MailAttachment::fileName)
                 .containsExactlyInAnyOrder("process.zip", "process.pdf", "structure.zip");
+        assertThat(mail.recipients()).hasSize(2);
     }
 
     @Test
     void batchUploadKeepsItsOriginalBehaviorAndDoesNotSendMail() throws Exception {
         mvc.perform(multipart("/files/upload/batch").file(file("files", "a.zip")).file(file("files", "b.pdf"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategory", "PCB_PROCESS_REVIEW")
+                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategory", "PROCESS")
                         .param("sendMail", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();

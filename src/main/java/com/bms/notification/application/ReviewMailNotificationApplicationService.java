@@ -62,11 +62,11 @@ public class ReviewMailNotificationApplicationService {
             List<TaskReviewerAssignment> receivers = filter(assignments,
                     assignment -> isPcbInitialReviewRole(assignment.reviewRole()));
             enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.PCB_TASK_CREATED, task.taskName(), task.reviewOptions(), receivers,
-                    initialAttachments(task.initialFileIds(), FileCategory.PCB_REVIEW), Map.of("projectName", task.projectName()));
+                    initialAttachments(task.initialFileIds(), FileCategory.PCB), Map.of("projectName", task.projectName()));
             return;
         }
         enqueue(reviewRoles(task.reviewRoles(), task.reviewerAssignments()), task.id(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.taskName(), task.reviewOptions(), assignments,
-                initialAttachments(task.initialFileIds(), FileCategory.SCHEMATIC_REVIEW), Map.of("projectName", task.projectName()));
+                initialAttachments(task.initialFileIds(), FileCategory.HARDWARE), Map.of("projectName", task.projectName()));
     }
 
     /**
@@ -89,27 +89,27 @@ public class ReviewMailNotificationApplicationService {
             List<TaskReviewerAssignment> receivers = filter(assignments,
                     assignment -> isPcbInitialReviewRole(assignment.reviewRole()));
             enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_CREATED, task.getTaskName(), task.reviewOptions(), receivers,
-                    initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.PCB_REVIEW),
+                    initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.PCB),
                     variables);
             return;
         }
         enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), task.reviewOptions(), assignments,
-                initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.SCHEMATIC_REVIEW),
+                initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.HARDWARE),
                 variables);
     }
 
     /** PCB 设计者开启工艺和/或结构评审后，仅通知本次实际开启阶段的评审人员。 */
     public void enqueuePcbStageReview(ReviewTaskRecord task, Collection<FileCategory> requestedCategories) {
         List<FileCategory> categories = requestedCategories.stream()
-                .filter(category -> category == FileCategory.PCB_PROCESS_REVIEW || category == FileCategory.PCB_STRUCTURE_REVIEW)
+                .filter(category -> category == FileCategory.PROCESS || category == FileCategory.STRUCTURE)
                 .distinct().toList();
         if (categories.isEmpty()) {
             return;
         }
-        boolean hasProcess = categories.contains(FileCategory.PCB_PROCESS_REVIEW);
-        boolean hasStructure = categories.contains(FileCategory.PCB_STRUCTURE_REVIEW);
-        List<TaskReviewerAssignment> receivers = filter(assignments(task), assignment -> (hasProcess && assignment.reviewRole() == ReviewRole.PROCESS_EXPERT)
-                || (hasStructure && assignment.reviewRole() == ReviewRole.STRUCTURE_EXPERT));
+        boolean hasProcess = categories.contains(FileCategory.PROCESS);
+        boolean hasStructure = categories.contains(FileCategory.STRUCTURE);
+        List<TaskReviewerAssignment> receivers = filter(assignments(task), assignment -> (hasProcess && assignment.reviewRole() == ReviewRole.PROCESS)
+                || (hasStructure && assignment.reviewRole() == ReviewRole.STRUCTURE));
         String reviewName = hasProcess && hasStructure ? "工艺评审与结构评审" : hasProcess ? "工艺评审" : "结构评审";
         enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_OPTIONAL_REVIEW, task.getTaskName(), task.reviewOptions(), receivers,
                 latestAttachments(task.getId(), categories), Map.of("projectName", task.getProjectName(), "reviewName", reviewName));
@@ -118,10 +118,10 @@ public class ReviewMailNotificationApplicationService {
     /** 硬件部开发经理完成原理图硬件专家分配后，通知刚进入评审阶段的全部实际专家。 */
     public void enqueueSchematicReviewStarted(ReviewTaskRecord task) {
         List<TaskReviewerAssignment> receivers = filter(assignments(task), assignment ->
-                assignment.reviewRole() == ReviewRole.HARDWARE_EXPERT || assignment.reviewRole() == ReviewRole.EMC_EXPERT);
-        List<MailMessage.MailAttachment> attachments = latestAttachments(task.getId(), List.of(FileCategory.SCHEMATIC_REVIEW));
+                assignment.reviewRole() == ReviewRole.HARDWARE || assignment.reviewRole() == ReviewRole.EMC);
+        List<MailMessage.MailAttachment> attachments = latestAttachments(task.getId(), List.of(FileCategory.HARDWARE));
         if (attachments.isEmpty()) {
-            attachments = initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.SCHEMATIC_REVIEW);
+            attachments = initialAttachments(parseInitialFileIds(task.getInitialFileIds()), FileCategory.HARDWARE);
         }
         enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_CREATED, task.getTaskName(), task.reviewOptions(), receivers,
                 attachments,
@@ -133,14 +133,14 @@ public class ReviewMailNotificationApplicationService {
         ReviewType reviewType = task.workflowReviewType();
         if (reviewType == ReviewType.PCB) {
             List<TaskReviewerAssignment> hardwareReceivers = filter(assignments(task),
-                    assignment -> assignment.reviewRole() == ReviewRole.PCB_EXPERT
-                            || assignment.reviewRole() == ReviewRole.HARDWARE_EXPERT);
+                    assignment -> assignment.reviewRole() == ReviewRole.PCB
+                            || assignment.reviewRole() == ReviewRole.HARDWARE);
             enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.PCB_TASK_FINISHED, task.getTaskName(), task.reviewOptions(), hardwareReceivers,
-                    latestAttachments(task.getId(), List.of(FileCategory.PCB_REVIEW)), Map.of("projectName", task.getProjectName()));
+                    latestAttachments(task.getId(), List.of(FileCategory.PCB)), Map.of("projectName", task.getProjectName()));
             return;
         }
         enqueue(reviewRoles(parseRoles(task.getReviewRoles()), assignments(task)), task.getId(), ReviewMailType.SCHEMATIC_TASK_FINISHED, task.getTaskName(), task.reviewOptions(), assignments(task),
-                latestAttachments(task.getId(), List.of(FileCategory.SCHEMATIC_REVIEW)), Map.of("projectName", task.getProjectName()));
+                latestAttachments(task.getId(), List.of(FileCategory.HARDWARE)), Map.of("projectName", task.getProjectName()));
     }
 
     /** 所有评审邮件的标题统一使用所属任务名称。 */
@@ -172,7 +172,7 @@ public class ReviewMailNotificationApplicationService {
      */
     private List<MailMessage.MailRecipient> carbonCopies(ReviewMailType type, java.util.Set<ReviewRole> taskRoles, TaskReviewOptions options,
                                                        List<MailMessage.MailRecipient> recipients) {
-        boolean hasEmc = taskRoles.contains(ReviewRole.EMC_EXPERT);
+        boolean hasEmc = taskRoles.contains(ReviewRole.EMC);
         java.util.Set<String> leaderRoles = new java.util.LinkedHashSet<>();
         if (hasEmc) leaderRoles.add("EMC-LEADER");
         Map<String, MailMessage.MailRecipient> copies = new LinkedHashMap<>();
@@ -219,7 +219,7 @@ public class ReviewMailNotificationApplicationService {
         if (fallbackEmployeeNo == null || fallbackEmployeeNo.isBlank()) {
             return List.of();
         }
-        ReviewRole fallbackRole = roles.isEmpty() ? ReviewRole.HARDWARE_EXPERT : roles.get(0);
+        ReviewRole fallbackRole = roles.isEmpty() ? ReviewRole.HARDWARE : roles.get(0);
         return List.of(new TaskReviewerAssignment(fallbackRole, List.of(fallbackEmployeeNo)));
     }
 
@@ -237,7 +237,7 @@ public class ReviewMailNotificationApplicationService {
 
     /** PCB 现行首阶段使用 PCB、EMC 两类专家；HARDWARE_EXPERT 仅兼容历史任务。 */
     private boolean isPcbInitialReviewRole(ReviewRole role) {
-        return role == ReviewRole.PCB_EXPERT || role == ReviewRole.EMC_EXPERT || role == ReviewRole.HARDWARE_EXPERT;
+        return role == ReviewRole.PCB || role == ReviewRole.EMC || role == ReviewRole.HARDWARE;
     }
 
     private List<Long> parseInitialFileIds(String initialFileIds) {

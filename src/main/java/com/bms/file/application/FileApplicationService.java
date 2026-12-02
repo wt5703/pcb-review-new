@@ -153,8 +153,8 @@ public class FileApplicationService {
     /** 上传尚未创建任务的初始文件，持久化元数据并返回前端后续保存任务唯一需要携带的 UUID。 */
     @Transactional
     public UploadedFileView uploadPendingInitialFile(MultipartFile file, FileCategory category, String operatorEmployeeNo) {
-        if (category != FileCategory.PCB_REVIEW && category != FileCategory.SCHEMATIC_REVIEW) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "未关联任务的上传仅允许 PCB_REVIEW 或 SCHEMATIC_REVIEW");
+        if (category != FileCategory.PCB && category != FileCategory.HARDWARE) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "未关联任务的上传仅允许 PCB 或 HARDWARE");
         }
         if (file == null || file.isEmpty() || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "上传文件不能为空");
@@ -178,12 +178,6 @@ public class FileApplicationService {
     /** 按类别整体上传；先校验全部文件，避免后面的空分组导致前面的文件已上传。 */
     @Transactional
     public List<FileGroupView> uploadGrouped(long taskId, java.util.Map<FileCategory, List<MultipartFile>> groups, String operatorEmployeeNo) {
-        return uploadGrouped(taskId, groups, operatorEmployeeNo, false);
-    }
-
-    /** 所有分组文件成功落库后，按需统一登记本次涉及的工艺/结构评审邮件。 */
-    @Transactional
-    public List<FileGroupView> uploadGrouped(long taskId, java.util.Map<FileCategory, List<MultipartFile>> groups, String operatorEmployeeNo, boolean sendMail) {
         if (groups == null || groups.isEmpty() || groups.entrySet().stream().anyMatch(entry -> entry.getKey() == null
                 || entry.getValue() == null || entry.getValue().isEmpty() || entry.getValue().stream().anyMatch(file -> file == null
                 || file.isEmpty() || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()))) {
@@ -191,20 +185,20 @@ public class FileApplicationService {
         }
         taskMapper.lockById(taskId);
         groups.keySet().forEach(category -> requireTaskAccess(taskId, operatorEmployeeNo, category, true));
-        ReviewTaskRecord task = requireTask(taskId);
-        List<FileCategory> reviewCategories = groups.keySet().stream()
-                .filter(category -> category == FileCategory.PCB_PROCESS_REVIEW || category == FileCategory.PCB_STRUCTURE_REVIEW).toList();
-        if (sendMail && reviewCategories.isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "发送评审邮件须包含工艺或结构评审文件");
-        }
-        if (sendMail && (task.workflowReviewType() != com.bms.task.domain.ReviewType.PCB
-                || !TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))) {
-            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请先开启工艺或结构评审，再上传文件并发送邮件");
-        }
         List<FileGroupView> uploaded = groups.entrySet().stream().map(entry -> new FileGroupView(entry.getKey(),
                 uploadBatch(taskId, entry.getKey(), entry.getValue(), operatorEmployeeNo))).toList();
-        if (sendMail) reviewMailNotificationApplicationService.enqueuePcbStageReview(task, reviewCategories);
         return uploaded;
+    }
+
+    /** 只统计仍关联任务、未删除且为最新批次的设计者上传文件。 */
+    public java.util.Map<FileCategory, Boolean> designerUploadStatus(long taskId) {
+        ReviewTaskRecord task = requireTask(taskId);
+        var result = new java.util.EnumMap<FileCategory, Boolean>(FileCategory.class);
+        for (FileCategory category : List.of(FileCategory.STRUCTURE, FileCategory.PROCESS)) {
+            result.put(category, fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream()
+                    .anyMatch(file -> java.util.Objects.equals(task.getDesignerEmployeeNo(), file.getUploadedByEmployeeNo())));
+        }
+        return result;
     }
 
     public record FileGroupView(FileCategory fileCategory, List<FileView> files) { }
@@ -325,13 +319,13 @@ public class FileApplicationService {
             branches.requireFileUpload(task, category, operatorEmployeeNo);
             return task;
         }
-        if (upload && category == FileCategory.PCB_STRUCTURE_DESIGNER_REVIEW)
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该文件类型仅用于新版 PCB 结构评审");
-        if (upload && (category == FileCategory.PCB_REVIEW || category == FileCategory.SCHEMATIC_REVIEW
-                || category == FileCategory.PCB_PROCESS_REVIEW || category == FileCategory.PCB_STRUCTURE_REVIEW)
+        if (upload && (category == FileCategory.PCB || category == FileCategory.HARDWARE
+                || category == FileCategory.PROCESS || category == FileCategory.STRUCTURE)
                 && !task.getDesignerEmployeeNo().equals(operatorEmployeeNo)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅任务设计者可以上传该任务的 PCB 或原理图文件");
         }
+        if (upload && category == FileCategory.STRUCTURE_EXPERT)
+            throw new BusinessException(ErrorCode.FORBIDDEN, "结构工程师文件须在结构分支中上传");
         return task;
     }
 
@@ -351,7 +345,7 @@ public class FileApplicationService {
         if (task.workflowReviewType() == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "关联初始文件前，请先选择 ECN 的 PCB 或原理图流程");
         }
-        return task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? FileCategory.PCB_REVIEW : FileCategory.SCHEMATIC_REVIEW;
+        return task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? FileCategory.PCB : FileCategory.HARDWARE;
     }
 
     private String md5(MultipartFile file) {

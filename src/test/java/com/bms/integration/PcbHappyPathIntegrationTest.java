@@ -37,7 +37,7 @@ class PcbHappyPathIntegrationTest {
     @Test
     void shouldCompletePcbTaskFromCreationToImmutableArchive() throws Exception {
         long taskId = createAndSubmitTask();
-        submitNoOpinion(taskId, "PCB_REVIEW", "BMS003");
+        submitNoOpinion(taskId, "PCB", "BMS003");
         registerLatestPcbFile(taskId);
 
         transition(taskId, "START_PCB_MATUAL_ASSIGNMENT", "BMS010", "DESIGNER");
@@ -48,7 +48,7 @@ class PcbHappyPathIntegrationTest {
         mockMvc.perform(multipart("/files/upload")
                         .file(new MockMultipartFile("file", "BMS-final.pcb", "application/octet-stream", new byte[]{1, 2, 3}))
                         .param("taskId", Long.toString(taskId))
-                        .param("fileCategory", "PCB_REVIEW")
+                        .param("fileCategory", "PCB")
                         .header("userId", "BMS010").header("userName", "测试用户"))
                 .andExpect(status().isOk());
         transition(taskId, "PENDING_FINISH", "BMS010", "DESIGNER");
@@ -64,10 +64,9 @@ class PcbHappyPathIntegrationTest {
                 .andExpect(jsonPath("$.data.flowNodes").isArray())
                 .andExpect(jsonPath("$.data.flowNodes.length()").value(6));
 
-        mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
-                        .header("userId", "BMS001")
-                        .header("userName", "测试用户")
-                        .param("actions", "FINISH"))
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS001").header("userName", "测试用户")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("FINISH")))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TASK_STATUS_CONFLICT"));
     }
@@ -75,12 +74,12 @@ class PcbHappyPathIntegrationTest {
     private long createAndSubmitTask() throws Exception {
         String fileId = "c778c14e-6f1a-4f4f-9f11-100000000004";
         ReviewFileRecord pending = new ReviewFileRecord();
-        pending.setId(reviewFileMapper.nextId()); pending.setFileId(fileId); pending.setTaskId(null); pending.setFileCategory("PCB_REVIEW");
+        pending.setId(reviewFileMapper.nextId()); pending.setFileId(fileId); pending.setTaskId(null); pending.setFileCategory("PCB");
         pending.setFileName("BMS-P1.pcb"); pending.setFileFormat("pcb"); pending.setLatest(true);
         pending.setFileSize(8L); pending.setMd5("happy-path-md5"); pending.setResourcePath("company-pcb-p1"); pending.setUploadedByEmployeeNo("BMS010");
         reviewFileMapper.insert(pending);
         String taskRequest = """
-                {"reviewType":"PCB","taskName":"PCB 全链路验收","projectName":"BMS","designerId":10,"designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB_EXPERT"],"reviewerAssignments":[{"reviewRole":"PCB_EXPERT","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000004"]}
+                {"reviewType":"PCB","taskName":"PCB 全链路验收","projectName":"BMS","designerId":10,"designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000004"]}
                 """;
         MvcResult result = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
                         .header("userId", "BMS010")
@@ -92,32 +91,30 @@ class PcbHappyPathIntegrationTest {
     }
 
     private void assignAndTransition(long taskId, String action, String reviewerEmployeeNo, String operatorEmployeeNo, String operatorRole) throws Exception {
-        mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
-                        .header("userId", operatorEmployeeNo)
-                        .header("userName", "测试用户")
-                        .param("actions", action).param("reviewerEmployeeNos", reviewerEmployeeNo))
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", operatorEmployeeNo).header("userName", "测试用户")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(action), "reviewerEmployeeNos", java.util.Arrays.asList(reviewerEmployeeNo)))))
                 .andExpect(status().isOk());
     }
 
     private void transition(long taskId, String action, String employeeNo, String role) throws Exception {
-        mockMvc.perform(multipart("/tasks/{taskId}/workflow/transitions", taskId)
-                        .header("userId", employeeNo)
-                        .header("userName", "测试用户")
-                        .param("actions", action))
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", employeeNo).header("userName", "测试用户")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(action)))))
                 .andExpect(status().isOk());
     }
 
     private void submitNoOpinion(long taskId, String sourceType, String employeeNo) throws Exception {
-        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"sourceType\":\"" + sourceType + "\"}")
+        mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"PCB\",\"opinionType\":\"REVIEW\"}")
                         .header("userId", employeeNo)
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk());
     }
 
     private void registerLatestPcbFile(long taskId) {
-        registerLatestFile(taskId, "PCB_REVIEW", "BMS-P1-最新版本.pcb", "pcb-file-latest");
-        registerLatestFile(taskId, "PCB_PROCESS_REVIEW", "BMS-P1-工艺图.zip", "process-file-latest");
-        registerLatestFile(taskId, "PCB_STRUCTURE_REVIEW", "BMS-P1-结构图.zip", "structure-file-latest");
+        registerLatestFile(taskId, "PCB", "BMS-P1-最新版本.pcb", "pcb-file-latest");
+        registerLatestFile(taskId, "PROCESS", "BMS-P1-工艺图.zip", "process-file-latest");
+        registerLatestFile(taskId, "STRUCTURE_EXPERT", "BMS-P1-结构图.zip", "structure-file-latest");
     }
 
     private void registerLatestFile(long taskId, String fileCategory, String fileName, String fileId) {
