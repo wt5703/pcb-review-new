@@ -3,7 +3,6 @@ package com.bms.review.infrastructure;
 import com.bms.review.domain.OpinionSeverity;
 import com.bms.review.domain.OpinionType;
 import com.bms.review.domain.ReviewRole;
-import com.bms.task.domain.TaskStatus;
 
 import java.time.LocalDateTime;
 
@@ -17,7 +16,6 @@ public class ReviewOpinionRecord {
     private Long taskId;
     private ReviewRole reviewRole;
     private OpinionType opinionType;
-    private TaskStatus reviewStage;
     private Long sourceItemId;
     private OpinionSeverity severity;
     private boolean noOpinion;
@@ -39,8 +37,6 @@ public class ReviewOpinionRecord {
     public void setReviewRole(ReviewRole reviewRole) { this.reviewRole = reviewRole; }
     public OpinionType getOpinionType() { return opinionType; }
     public void setOpinionType(OpinionType opinionType) { this.opinionType = opinionType; }
-    public TaskStatus getReviewStage() { return reviewStage; }
-    public void setReviewStage(TaskStatus reviewStage) { this.reviewStage = reviewStage; }
     public Long getSourceItemId() { return sourceItemId; }
     public void setSourceItemId(Long sourceItemId) { this.sourceItemId = sourceItemId; }
     public OpinionSeverity getSeverity() { return severity; }

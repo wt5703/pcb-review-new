@@ -50,7 +50,7 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions")
-    @Operation(summary = "提出评审意见", description = "使用 reviewRole（五种专业）与 opinionType（三种类型）组合分类。手工新增的额外意见使用 EXTRA；关联检查项的问题使用 MUTUAL_CHECK_ITEM 并传 sourceItemId。后端校验当前阶段的人员角色和检查项归属，并自动记录 reviewStage。")
+    @Operation(summary = "提出评审意见", description = "使用 reviewRole（五种专业）与 opinionType（三种类型）组合分类。手工新增的额外意见使用 EXTRA；关联检查项的问题使用 MUTUAL_CHECK_ITEM 并传 sourceItemId。后端校验当前阶段的人员角色和检查项归属，意见不记录流程阶段。")
     ApiResponse<OpinionApplicationService.OpinionView> raise(@PathVariable long taskId, @Valid @RequestBody RaiseOpinionRequest request,
                                                                @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
@@ -59,7 +59,7 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions/no-opinion")
-    @Operation(summary = "评审完成（确认提交评审结果）", description = "reviewRole 与 opinionType 均为必填单值。检查本人当前专业、当前阶段全部三类意见已通过或撤回且无草稿，然后记录完成结果；无意见时保存指定类型的审计记录。此接口不选择组长、不校验流程文件、不更新任务或分支状态、不修改当前处理人、不写流程日志。后续显式推进统一调用 workflow/transitions。")
+    @Operation(summary = "评审完成（确认提交评审结果）", description = "reviewRole 与 opinionType 均为必填单值。检查本人当前专业、当前阶段全部三类意见已通过或撤回且无草稿，然后记录完成结果；无意见时保存指定类型的审计记录。此接口统一承担专家评审完成，不再额外提交 workflow 完成动作。后端在同一事务通知 workflow：工艺全员完成后结束工艺分支；结构互检人完成后转待设计者上传结构终版，检查单未提交等校验失败时完成记录一起回滚。结构首轮完成后仍须通过结构流程接口提交自检、初始文件并选择组长。此接口不上传文件、不选择组长，也不自动进入 PCB 互检分配，所有可选分支结束后仍由设计者提交主流程。")
     ApiResponse<OpinionApplicationService.OpinionView> submitNoOpinion(@PathVariable long taskId,
                                                                          @Valid @RequestBody SubmitNoOpinionRequest request,
                                                                          @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
@@ -85,7 +85,7 @@ public class OpinionController {
     }
 
     @GetMapping("/tasks/{taskId}/opinions")
-    @Operation(summary = "分页查询任务意见列表", description = "reviewRole、opinionType 均支持多选：重复同名查询参数或逗号分隔。维度内取并集，两个维度取交集；省略维度表示不限。示例 reviewRole=EMC,HARDWARE&opinionType=REVIEW,EXTRA。阶段由后端决定，不接收 reviewStage；无意见审计记录及草稿不展示。")
+    @Operation(summary = "分页查询任务意见列表", description = "reviewRole、opinionType 均支持多选：重复同名查询参数或逗号分隔。维度内取并集，两个维度取交集；省略维度表示不限。示例 reviewRole=EMC,HARDWARE&opinionType=REVIEW,EXTRA。意见不按流程阶段过滤；无意见审计记录及草稿不展示。")
     ApiResponse<OpinionApplicationService.OpinionPage> list(@PathVariable long taskId,
             @RequestParam(required = false) @Parameter(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微") OpinionSeverity severity,
             @RequestParam(required = false) @Parameter(description = "问题状态：PENDING_REPLY 待答复、PENDING_CONFIRMATION 待确认、CONFIRMED_PASS 通过、CONFIRMED_REJECTED 不通过、WITHDRAWN 撤回") OpinionStatus status,
@@ -100,7 +100,7 @@ public class OpinionController {
     }
 
     @GetMapping("/tasks/{taskId}/opinions/summary")
-    @Operation(summary = "查询设计者答复页意见汇总", description = "意见数量及未确认意见与列表使用相同的 reviewRole、opinionType 筛选规则，阶段由后端根据任务当前状态确定，前端不传 reviewStage。未提交人员按当前阶段、角色统计；opinionType 不拆分完成次数，同一角色的三种意见共用一次评审完成。非评审状态不限制意见产生阶段。")
+    @Operation(summary = "查询设计者答复页意见汇总", description = "意见数量及未确认意见与列表使用相同的 reviewRole、opinionType 筛选规则，意见不按流程阶段过滤。未提交人员按当前阶段、角色统计；opinionType 不拆分完成次数，同一角色的三种意见共用一次评审完成。")
     ApiResponse<OpinionApplicationService.OpinionSummary> summary(@PathVariable long taskId,
             @RequestParam(required = false) @Parameter(description = "评审专业，支持多选；省略包含全部专业") List<ReviewRole> reviewRole,
             @RequestParam(required = false) @Parameter(description = "意见类型，支持多选；省略包含 REVIEW、MUTUAL_CHECK_ITEM、EXTRA") List<OpinionType> opinionType,

@@ -6,8 +6,6 @@ import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ResourceServiceClient;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
-import com.bms.notification.application.ReviewMailNotificationApplicationService;
-import com.bms.task.infrastructure.TaskAssignmentAccessMapper;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.task.domain.TaskStatus;
@@ -35,20 +33,14 @@ public class FileApplicationService {
 
     private final ReviewFileMapper fileMapper;
     private final ReviewTaskMapper taskMapper;
-    private final TaskAssignmentAccessMapper taskAssignmentAccessMapper;
     private final ResourceServiceClient resourceServiceClient;
-    private final ReviewMailNotificationApplicationService reviewMailNotificationApplicationService;
 
     @Autowired
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
-                                  TaskAssignmentAccessMapper taskAssignmentAccessMapper,
-                                  ResourceServiceClient resourceServiceClient,
-                                  ReviewMailNotificationApplicationService reviewMailNotificationApplicationService) {
+                                  ResourceServiceClient resourceServiceClient) {
         this.fileMapper = fileMapper;
         this.taskMapper = taskMapper;
-        this.taskAssignmentAccessMapper = taskAssignmentAccessMapper;
         this.resourceServiceClient = resourceServiceClient;
-        this.reviewMailNotificationApplicationService = reviewMailNotificationApplicationService;
     }
 
     /**

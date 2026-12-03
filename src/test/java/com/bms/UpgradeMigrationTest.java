@@ -3,7 +3,6 @@ package com.bms;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -61,6 +60,8 @@ class UpgradeMigrationTest {
     @Test
     void upgradesAllTablesAndAllowsNewRowsAfterLogicalDeletion() {
         migrate();
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='review_opinion'", String.class)).doesNotContain("review_stage");
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='review_submission'", String.class)).contains("review_stage");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND column_name='delete_status'", Integer.class)).isEqualTo(15);
         assertThat(jdbc.queryForList("SELECT delete_status FROM reviewer_whitelist ORDER BY id", Integer.class)).containsExactly(0, 1);
         assertThat(jdbc.queryForList("SELECT delete_status FROM reviewer_whitelist_role ORDER BY id", Integer.class)).containsExactly(0, 1);
@@ -87,7 +88,7 @@ class UpgradeMigrationTest {
         migrate();
         assertThat(jdbc.queryForList("SELECT CONCAT(review_stage, ':', review_role, ':', reviewer_employee_no) FROM review_submission ORDER BY reviewer_employee_no", String.class))
                 .isEmpty(); // 意见通过不等于点击评审完成，当前升级脚本不自动补齐完成记录。
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_opinion WHERE review_role IS NOT NULL OR opinion_type IS NOT NULL OR review_stage IS NOT NULL", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_opinion WHERE review_role IS NOT NULL OR opinion_type IS NOT NULL", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT optional_workflow_version FROM review_task WHERE id=1", Integer.class)).isEqualTo(1);
         jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(2,1,10,'STRUCTURE_SELF','E1',1)");
         jdbc.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,checker_employee_no,branch_round) VALUES(3,1,10,'STRUCTURE_MUTUAL','E2',1)");

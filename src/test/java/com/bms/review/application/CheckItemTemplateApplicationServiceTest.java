@@ -4,9 +4,7 @@ import com.bms.review.infrastructure.CheckItemTemplateMapper;
 import com.bms.review.infrastructure.CheckItemTemplateRecord;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
 import java.util.List;
-import com.bms.task.domain.ReviewType;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -88,7 +86,7 @@ class CheckItemTemplateApplicationServiceTest {
     @Test
     void shouldRejectDuplicateNamesWhenCreatingItemsInBatch() {
         assertThatThrownBy(() -> service.create(new CheckItemTemplateApplicationService.CreateCategoryCommand(
-                ReviewType.PCB, 1L, "大类", List.of(
+                com.bms.review.domain.CheckTemplateType.PCB, 1L, "大类", List.of(
                 new CheckItemTemplateApplicationService.CreateItemCommand("重复小项"),
                 new CheckItemTemplateApplicationService.CreateItemCommand(" 重复小项 ")))))
                 .hasMessage("同一检查项大类下不能存在同名子检查项");
@@ -103,7 +101,7 @@ class CheckItemTemplateApplicationServiceTest {
                 .thenReturn(template(100L, null, 1));
 
         assertThatThrownBy(() -> service.create(new CheckItemTemplateApplicationService.CreateCategoryCommand(
-                ReviewType.PCB, 1L, "已有大类", List.of())))
+                com.bms.review.domain.CheckTemplateType.PCB, 1L, "已有大类", List.of())))
                 .hasMessage("同一 Sheet 下不能存在同名检查项大类");
     }
 
@@ -126,7 +124,7 @@ class CheckItemTemplateApplicationServiceTest {
         when(templateMapper.findAll("PCB")).thenReturn(List.of(template(2L, 1L, 3), template(3L, 99L, 20)));
         when(templateMapper.nextId()).thenReturn(10L, 11L);
         var result = service.create(new CheckItemTemplateApplicationService.CreateCategoryCommand(
-                ReviewType.PCB, 1L, "大类", List.of(new CheckItemTemplateApplicationService.CreateItemCommand("小类"))));
+                com.bms.review.domain.CheckTemplateType.PCB, 1L, "大类", List.of(new CheckItemTemplateApplicationService.CreateItemCommand("小类"))));
         org.assertj.core.api.Assertions.assertThat(result.category().parentId()).isEqualTo(1L);
         org.assertj.core.api.Assertions.assertThat(result.category().sortNo()).isEqualTo(4);
         org.assertj.core.api.Assertions.assertThat(result.items().get(0).parentId()).isEqualTo(10L);
@@ -141,7 +139,7 @@ class CheckItemTemplateApplicationServiceTest {
             when(templateMapper.findById(1L)).thenReturn(scenario == 0 ? null : root);
             Long parentId = scenario == 4 ? null : 1L;
             assertThatThrownBy(() -> service.create(new CheckItemTemplateApplicationService.CreateCategoryCommand(
-                    ReviewType.PCB, parentId, "大类", List.of())))
+                    com.bms.review.domain.CheckTemplateType.PCB, parentId, "大类", List.of())))
                     .isInstanceOf(com.bms.common.BusinessException.class);
         }
         verify(templateMapper, never()).insert(org.mockito.ArgumentMatchers.any());

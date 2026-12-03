@@ -25,7 +25,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -84,10 +83,7 @@ class TaskApplicationServiceTest {
         when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.PCB_EXPERT)))
                 .thenReturn(List.of(assignableReviewer(DESIGNER_NO, "设计者", ReviewerWhitelistRole.PCB_EXPERT)));
 
-        TaskApplicationService.TaskView result = service.saveNewTask(new TaskApplicationService.CreateTaskCommand(
-                ReviewType.PCB, "BMS PCB评审", "PRJ-001", null, DESIGNER_NO, "设计者", "BMS-P1", "BMU", LocalDate.now(),
-                LEADER_NO, "组长", List.of(ReviewRole.PCB),
-                List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(DESIGNER_NO))), null), List.of(), false, DESIGNER_NO);
+        TaskApplicationService.TaskView result = service.saveNewTask(new TaskApplicationService.CreateTaskCommand(ReviewType.PCB, "BMS PCB评审", "PRJ-001", null, DESIGNER_NO, "设计者", "BMS-P1", "BMU", LocalDate.now(), LEADER_NO, "组长", List.of(ReviewRole.PCB), List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(DESIGNER_NO))), null, com.bms.task.domain.TaskReviewOptions.EMPTY), List.of(), false, DESIGNER_NO);
 
         assertThat(result.id()).isEqualTo(101L);
         assertThat(result.projectNo()).isEqualTo("PRJ-001");
@@ -105,10 +101,7 @@ class TaskApplicationServiceTest {
                 .thenReturn(List.of(assignableReviewer("BMS012", "EMC专家", ReviewerWhitelistRole.EMC_EXPERT)));
         when(reviewerWhitelistApplicationService.hasSystemRole(LEADER_NO, SystemRole.SCHEMATIC_LEADER)).thenReturn(true);
 
-        service.saveNewTask(new TaskApplicationService.CreateTaskCommand(
-                ReviewType.SCHEMATIC, "VCU 原理图评审", "PRJ-VCU", "VCU", DESIGNER_NO, "设计者", "VCU-SCH", null,
-                LocalDate.now(), LEADER_NO, "硬件部开发经理", List.of(ReviewRole.HARDWARE, ReviewRole.EMC),
-                List.of(new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS012"))), null), List.of(), false, DESIGNER_NO);
+        service.saveNewTask(new TaskApplicationService.CreateTaskCommand(ReviewType.SCHEMATIC, "VCU 原理图评审", "PRJ-VCU", "VCU", DESIGNER_NO, "设计者", "VCU-SCH", null, LocalDate.now(), LEADER_NO, "硬件部开发经理", List.of(ReviewRole.HARDWARE, ReviewRole.EMC), List.of(new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS012"))), null, com.bms.task.domain.TaskReviewOptions.EMPTY), List.of(), false, DESIGNER_NO);
 
         ArgumentCaptor<ReviewTaskRecord> recordCaptor = ArgumentCaptor.forClass(ReviewTaskRecord.class);
         verify(taskMapper).insert(recordCaptor.capture());
@@ -168,8 +161,7 @@ class TaskApplicationServiceTest {
         task.setReviewerAssignments("");
         mockTaskPage(2, List.of(task));
 
-        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery(
-                "BMS", null, null, null, null, 1, 1, null));
+        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery("BMS", null, null, null, null, null, 1, 1, null));
 
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).extracting(TaskApplicationService.TaskView::id).containsExactly(1L);
@@ -184,10 +176,8 @@ class TaskApplicationServiceTest {
                         record(1L, "PCB任务", TaskStatus.DRAFT, 0L),
                         record(2L, "原理图任务", TaskStatus.DRAFT, 0L)));
 
-        TaskApplicationService.TaskPage projectPage = service.listTasks(new TaskApplicationService.TaskQuery(
-                null, "VCU", null, null, null, 1, 20, null));
-        TaskApplicationService.TaskPage designerPage = service.listTasks(new TaskApplicationService.TaskQuery(
-                null, null, DESIGNER_NO, null, null, 1, 20, null));
+        TaskApplicationService.TaskPage projectPage = service.listTasks(new TaskApplicationService.TaskQuery(null, null, "VCU", null, null, null, 1, 20, null));
+        TaskApplicationService.TaskPage designerPage = service.listTasks(new TaskApplicationService.TaskQuery(null, null, null, DESIGNER_NO, null, null, 1, 20, null));
 
         assertThat(projectPage.items()).extracting(TaskApplicationService.TaskView::id).containsExactly(2L);
         assertThat(designerPage.items()).extracting(TaskApplicationService.TaskView::id).containsExactly(1L, 2L);
@@ -199,8 +189,7 @@ class TaskApplicationServiceTest {
                 record(1L, "BMS PCB评审", TaskStatus.DRAFT, 0L),
                 record(3L, "BMS第二轮评审", TaskStatus.PCB_EXPERT_REVIEWING, 0L)));
 
-        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery(
-                null, null, null, null, List.of(TaskStatus.DRAFT, TaskStatus.PCB_EXPERT_REVIEWING), 1, 20, null));
+        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery(null, null, null, null, null, List.of(TaskStatus.DRAFT, TaskStatus.PCB_EXPERT_REVIEWING), 1, 20, null));
 
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).extracting(TaskApplicationService.TaskView::id).containsExactly(1L, 3L);
@@ -212,8 +201,7 @@ class TaskApplicationServiceTest {
         task.setProjectNo("PRJ-2026-22");
         mockTaskPage(1, List.of(task));
 
-        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery(
-                null, "2026-22", null, null, null, null, 1, 20, null));
+        TaskApplicationService.TaskPage page = service.listTasks(new TaskApplicationService.TaskQuery(null, "2026-22", null, null, null, null, 1, 20, null));
 
         assertThat(page.items()).singleElement().satisfies(item ->
                 assertThat(item.projectNo()).isEqualTo("PRJ-2026-22"));
@@ -233,11 +221,9 @@ class TaskApplicationServiceTest {
         TaskApplicationService.TaskPage page = service.listTasks(null);
 
         assertThat(page.items()).singleElement().satisfies(item -> assertThat(item.reviewerAssignments()).containsExactly(
-                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.HARDWARE, "硬件评审", List.of("BMS101", "BMS102"),
-                        List.of(new TaskApplicationService.ReviewerView("BMS101", "硬件甲", "硬件部"),
+                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.HARDWARE, "硬件评审", List.of("BMS101", "BMS102"), List.of(new TaskApplicationService.ReviewerView("BMS101", "硬件甲", "硬件部"),
                                 new TaskApplicationService.ReviewerView("BMS102", "硬件乙", "硬件部"))),
-                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.EMC, "EMC评审", List.of("BMS103"),
-                        List.of(new TaskApplicationService.ReviewerView("BMS103", "EMC甲", "EMC部")))));
+                new TaskApplicationService.ReviewerAssignmentView(ReviewRole.EMC, "EMC评审", List.of("BMS103"), List.of(new TaskApplicationService.ReviewerView("BMS103", "EMC甲", "EMC部")))));
     }
 
     @Test
@@ -353,7 +339,7 @@ class TaskApplicationServiceTest {
         when(taskMapper.updateBasicInfo(any())).thenReturn(1);
 
         assertThatThrownBy(() -> service.updateTaskBasicInfo(101L,
-                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of("file-uuid-new")), DESIGNER_NO))
+                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of("file-uuid-new"), null, null, null, null, null, null, null), DESIGNER_NO))
                 .hasMessageContaining("进行中的任务请先撤回");
         verifyNoInteractions(fileApplicationService, reviewMailNotificationApplicationService);
     }
@@ -370,8 +356,7 @@ class TaskApplicationServiceTest {
         when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.PCB_EXPERT)))
                 .thenReturn(List.of(assignableReviewer("BMS011", "原专家", ReviewerWhitelistRole.PCB_EXPERT),
                         assignableReviewer("BMS012", "新专家", ReviewerWhitelistRole.PCB_EXPERT)));
-        var result = service.updateTaskBasicInfo(101L, new TaskApplicationService.UpdateTaskCommand("NEW", "新项目", List.of(),
-                null, List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(changed ? "BMS012" : "BMS011"))), null), DESIGNER_NO);
+        var result = service.updateTaskBasicInfo(101L, new TaskApplicationService.UpdateTaskCommand("NEW", "新项目", List.of(), null, List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(changed ? "BMS012" : "BMS011"))), null, null, null, null, null), DESIGNER_NO);
         assertThat(result.status()).isEqualTo("PCB_EXPERT_REVIEWING");
         verify(flowMapper).insert(any());
         if (changed) verify(reviewMailNotificationApplicationService).enqueueTaskResubmitted(any());

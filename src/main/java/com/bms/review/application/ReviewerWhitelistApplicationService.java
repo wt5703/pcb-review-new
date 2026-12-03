@@ -348,10 +348,6 @@ public class ReviewerWhitelistApplicationService {
     public record ReviewerWhitelistView(Long id, List<ReviewerWhitelistRole> reviewRoles, String employeeNo, String displayName,
                                         String email, String mobile, String deptName, List<String> roles,
                                         java.time.LocalDateTime createdAt) {
-        public ReviewerWhitelistView(Long id, List<ReviewerWhitelistRole> reviewRoles, String employeeNo, String displayName,
-                                     String email, String mobile, String deptName, java.time.LocalDateTime createdAt) {
-            this(id, reviewRoles, employeeNo, displayName, email, mobile, deptName, List.of(), createdAt);
-        }
     }
     public record ReviewerWhitelistQuery(String keyword, Integer pageNum, Integer pageSize) { }
     /** 分页响应字段与前端约定为 pageNum、pageSize、total。 */

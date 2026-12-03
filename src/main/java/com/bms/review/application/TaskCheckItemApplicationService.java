@@ -24,7 +24,6 @@ import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -66,16 +65,6 @@ public class TaskCheckItemApplicationService {
         this.taskProcessorAuthorizationService = taskProcessorAuthorizationService;
         this.opinionMapper = opinionMapper;
         this.userProfileClient = userProfileClient;
-    }
-
-    @Transactional
-    public List<CheckItemCategoryView> list(long taskId) {
-        return list(taskId, com.bms.review.domain.CheckScene.MAIN, null, null);
-    }
-
-    @Transactional
-    public List<CheckItemCategoryView> list(long taskId, CheckScene scene, String owner, Integer round) {
-        return list(taskId, scene, owner, round, null);
     }
 
     @Transactional
@@ -396,7 +385,7 @@ public class TaskCheckItemApplicationService {
             opinion = new ReviewOpinionRecord(); opinion.setId(opinionMapper.nextOpinionId()); opinion.setTaskId(taskId);
             opinion.setReviewRole(opinionRole(item));
             opinion.setOpinionType(OpinionType.MUTUAL_CHECK_ITEM);
-            opinion.setReviewStage(TaskStatus.valueOf(requireTaskExists(taskId).getStatus())); opinion.setSourceItemId(item.getId()); opinion.setSeverity(OpinionSeverity.GENERAL);
+            opinion.setSourceItemId(item.getId()); opinion.setSeverity(OpinionSeverity.GENERAL);
             opinion.setComment(opinionComment); opinion.setRichText(opinionRichText); opinion.setRaisedByEmployeeNo(operatorEmployeeNo); opinion.setRaisedByName(operatorName);
             opinion.setDraft(draft);
             opinion.setStatus(OpinionStatus.PENDING_REPLY.name()); opinionMapper.insert(opinion);

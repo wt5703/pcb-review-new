@@ -6,13 +6,18 @@ import java.time.LocalDateTime;
 /**
  * @author 王涛
  * @date 2026-09-11
- * @description 与 review_task 表字段一一对应的数据记录对象，仅负责任务聚合的数据库读写映射，不包含领域状态流转行为。
+ * @description 任务表字段及查询关联字段的数据记录对象，仅负责数据库读写映射，不包含领域状态流转行为。
  */
 public class ReviewTaskRecord {
     private int optionalWorkflowVersion = 1;
     public int getOptionalWorkflowVersion() { return optionalWorkflowVersion; }
     public void setOptionalWorkflowVersion(int value) { optionalWorkflowVersion = value; }
     public boolean usesPcbBranches() { return optionalWorkflowVersion >= 2 && workflowReviewType() == com.bms.task.domain.ReviewType.PCB; }
+
+    /** 从 pcb_review_branch 查询得到的结构互检人；不参与任务表新增、更新。 */
+    private String structureMutualCheckReviewerEmployeeNo;
+    public String getStructureMutualCheckReviewerEmployeeNo() { return structureMutualCheckReviewerEmployeeNo; }
+    public void setStructureMutualCheckReviewerEmployeeNo(String value) { structureMutualCheckReviewerEmployeeNo = value; }
 
     private Long id;
     private String reviewType;

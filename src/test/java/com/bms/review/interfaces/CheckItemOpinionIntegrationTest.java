@@ -199,7 +199,7 @@ class CheckItemOpinionIntegrationTest {
             row.createCell(1).setCellValue("新检查项");
             workbook.createSheet("高压板");
             workbook.write(bytes);
-            templateService.importWorkbook(bytes.toByteArray(), ReviewType.PCB, true);
+            templateService.importWorkbook(bytes.toByteArray(), com.bms.review.domain.CheckTemplateType.PCB, true);
         }
 
         mockMvc.perform(get("/tasks/{taskId}/check-items", 8501L))

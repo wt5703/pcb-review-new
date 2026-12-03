@@ -41,7 +41,6 @@ CREATE TABLE review_opinion (
     task_id BIGINT NOT NULL,
     review_role VARCHAR(32) NOT NULL COMMENT '意见专业：EMC/HARDWARE/STRUCTURE/PROCESS/PCB_EXPERT',
     opinion_type VARCHAR(32) NOT NULL COMMENT 'REVIEW评审意见，MUTUAL_CHECK_ITEM互检单意见，EXTRA额外意见',
-    review_stage VARCHAR(64) NOT NULL COMMENT '意见产生的流程阶段，独立于分类',
     source_item_id BIGINT,
     severity VARCHAR(32) NOT NULL,
     is_no_opinion BOOLEAN NOT NULL DEFAULT FALSE,
@@ -55,7 +54,7 @@ CREATE TABLE review_opinion (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_review_opinion_task_status (task_id, opinion_status, raised_by_employee_no),
     INDEX idx_review_opinion_task_draft (task_id, is_draft),
-    INDEX idx_review_opinion_classification (task_id, review_role, opinion_type, review_stage)
+    INDEX idx_review_opinion_classification (task_id, review_role, opinion_type)
 ) COMMENT='评审意见表';
 
 CREATE TABLE review_submission (

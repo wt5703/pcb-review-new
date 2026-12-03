@@ -8,7 +8,6 @@ import com.bms.review.domain.ReviewRole;
 import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.domain.TaskStatus;
 import com.bms.workflow.application.WorkflowApplicationService;
-import com.bms.workflow.domain.WorkflowAction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -42,17 +41,18 @@ class WorkflowActionRequestTest {
     }
 
     @Test
-    void bindsPendingFinishActionFromJsonRequest() throws Exception {
+    void acceptsContextOnlyTransitionRequestWithoutWorkflowAction() throws Exception {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", 1L).header("userId", "BMS010")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("PENDING_FINISH")))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("comment", "提交"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.toStatus").value("PENDING_FINISH"));
 
         ArgumentCaptor<WorkflowApplicationService.TransitionBatchCommand> command =
                 ArgumentCaptor.forClass(WorkflowApplicationService.TransitionBatchCommand.class);
         verify(service).transition(eq(1L), command.capture(), eq("BMS010"));
-        assertThat(command.getValue().actions()).containsExactly(WorkflowAction.PENDING_FINISH);
+        assertThat(command.getValue().actions()).isEmpty();
+        assertThat(command.getValue().comment()).isEqualTo("提交");
     }
 
     @Test
@@ -73,7 +73,7 @@ class WorkflowActionRequestTest {
 
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", 1L).header("userId", "BMS010")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("START_SCHEMATIC_EXPERT_REVIEW"), "reviewerAssignments", java.util.List.of(java.util.Map.of("reviewRole", "HARDWARE", "reviewerEmployeeNos", java.util.Arrays.asList("BMS002", "BMS003")))))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("reviewerAssignments", java.util.List.of(java.util.Map.of("reviewRole", "HARDWARE", "reviewerEmployeeNos", java.util.Arrays.asList("BMS002", "BMS003")))))))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<WorkflowApplicationService.TransitionBatchCommand> command =

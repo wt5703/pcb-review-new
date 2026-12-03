@@ -3,7 +3,6 @@ package com.bms.workflow.application;
 import com.bms.archive.application.TaskArchiveApplicationService;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
-import com.bms.file.application.FileApplicationService;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.domain.FileCategory;
 import com.bms.identity.domain.SystemRole;
@@ -58,7 +57,6 @@ public class WorkflowApplicationService {
     private final ReviewTaskMapper taskMapper;
     private final ReviewOpinionMapper opinionMapper;
     private final ReviewFileMapper fileMapper;
-    private final FileApplicationService fileApplicationService;
     private final TaskCheckItemApplicationService checkItemApplicationService;
     private final TaskFlowMapper flowMapper;
     private final OutboxEventMapper outboxEventMapper;
@@ -75,12 +73,10 @@ public class WorkflowApplicationService {
                                       OutboxEventMapper outboxEventMapper,
                                       TaskArchiveApplicationService taskArchiveApplicationService,
                                       ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
-                                      ReviewMailNotificationApplicationService reviewMailNotificationApplicationService,
-                                      FileApplicationService fileApplicationService) {
+                                      ReviewMailNotificationApplicationService reviewMailNotificationApplicationService) {
         this.taskMapper = taskMapper;
         this.opinionMapper = opinionMapper;
         this.fileMapper = fileMapper;
-        this.fileApplicationService = fileApplicationService;
         this.checkItemApplicationService = checkItemApplicationService;
         this.flowMapper = flowMapper;
         this.outboxEventMapper = outboxEventMapper;
@@ -104,22 +100,27 @@ public class WorkflowApplicationService {
         return reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.fromReviewRole(reviewRole)));
     }
 
-    /**
-     * 执行不附带人员或文件的单个动作。
-     * comment 用于流转日志，operatorEmployeeNo 用于校验权限和记录操作人。
-     */
-    @Transactional
-    public WorkflowView transition(long taskId, WorkflowAction action, String comment, String operatorEmployeeNo) {
-        return transition(taskId, new TransitionCommand(action, comment, List.of()), operatorEmployeeNo);
-    }
-
     /** 仅推进流程，节点所需文件由独立文件接口上传。 */
     @Transactional
     public WorkflowView transition(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
         if (command == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "流程动作不能为空");
+        // 对外请求的标准形态不携带动作；动作由任务上下文统一推导。
+        if (command.actions().isEmpty()) return transitionByContext(taskId, command, operatorEmployeeNo);
+        // 仅供 workflow 内部兼容既有组合调用，前端 DTO 不会映射出该分支。
+        return transitionWithExplicitActions(taskId, command, operatorEmployeeNo);
+    }
 
-        // 保留请求中的动作列表，用于判断执行路径并确定通知涉及哪些评审。
+    private WorkflowView transitionByContext(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
+        ReviewTaskRecord task = requireTask(taskId);
+        WorkflowAction resolved = resolveAction(task, command, operatorEmployeeNo);
+        TransitionCommand resolvedCommand = new TransitionCommand(resolved, command.comment(),
+                resolveReviewerEmployeeNos(resolved, command.reviewerEmployeeNos()), command.reviewerAssignments());
+        return executeTransition(taskId, resolvedCommand, operatorEmployeeNo);
+    }
+
+    /** 仅供服务层内部的组合流程使用，前端请求不会传入显式动作。 */
+    private WorkflowView transitionWithExplicitActions(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
         List<WorkflowAction> actions = command.actions();
         // 单动作使用传入说明，工艺结构组合使用统一日志说明。
         String comment = command.comment();
@@ -155,14 +156,39 @@ public class WorkflowApplicationService {
         return result;
     }
 
-    /**
-     * 在事务内锁定任务后执行单动作，避免同一任务的并发流转都基于旧状态写入。
-     */
-    @Transactional
-    public WorkflowView transition(long taskId, TransitionCommand command, String operatorEmployeeNo) {
-        taskMapper.lockById(taskId);
-        return executeTransition(taskId, command, operatorEmployeeNo);
+    /** 根据任务完整上下文推导唯一的主流程动作；前端不参与选择内部动作。 */
+    private WorkflowAction resolveAction(ReviewTaskRecord task, TransitionBatchCommand command, String operatorEmployeeNo) {
+        TaskStatus status = TaskStatus.valueOf(task.getStatus());
+        return switch (status) {
+            case PCB_EXPERT_REVIEWING -> WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW;
+            case PCB_PROCESS_STRUCTURE_REVIEWING -> {
+                requireDesignerTransition(task, true, TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, operatorEmployeeNo);
+                yield WorkflowAction.START_PCB_MATUAL_ASSIGNMENT;
+            }
+            case MUTUAL_CHECK_PENDING_ASSIGNMENT -> task.workflowReviewType() == ReviewType.PCB
+                    ? WorkflowAction.START_PCB_MATUAL_REVIEW : WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW;
+            case MUTUAL_CHECK_REVIEWING -> task.workflowReviewType() == ReviewType.PCB
+                    ? WorkflowAction.PENDING_FINISH : WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT;
+            case SCHEMATIC_EXPERT_PENDING_ASSIGNMENT -> WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW;
+            case SCHEMATIC_REVIEWING -> WorkflowAction.PENDING_FINISH;
+            case PENDING_FINISH -> WorkflowAction.FINISH;
+            default -> throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,
+                    "当前任务状态没有可推导的流程推进动作");
+        };
     }
+
+    private List<String> resolveReviewerEmployeeNos(WorkflowAction action, List<String> employeeNos) {
+        if (employeeNos == null || employeeNos.isEmpty()) return List.of();
+        ReviewerWhitelistRole whitelistRole = switch (action) {
+            case START_PCB_MATUAL_REVIEW -> ReviewerWhitelistRole.PCB_EXPERT;
+            case START_SCHEMATIC_MATUAL_REVIEW -> ReviewerWhitelistRole.HARDWARE_EXPERT;
+            default -> null;
+        };
+        if (whitelistRole == null) return employeeNos;
+        return reviewerWhitelistApplicationService.findByRoleAndEmployeeNos(whitelistRole, employeeNos).stream()
+                .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList();
+    }
+
 
     /**
      * 依次准备流转上下文、持久化任务和审计数据、执行归档或通知。
@@ -185,15 +211,6 @@ public class WorkflowApplicationService {
                 WorkflowAction next=process ? WorkflowAction.START_PCB_PROCESS_REVIEW : structure ? WorkflowAction.START_PCB_STRUCTURE_REVIEW : WorkflowAction.START_PCB_MATUAL_ASSIGNMENT;
                 command=new TransitionCommand(next,command.comment(),List.of());
             }
-        }
-        if (command != null && branches != null && branches.isBranchAction(command.action())) {
-            if (command.reviewerAssignments() != null && !command.reviewerAssignments().isEmpty())
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构分支使用 reviewerEmployeeNos 单选人员");
-            TaskStatus from=TaskStatus.valueOf(requireTask(taskId).getStatus());
-            branches.transition(taskId, command.action(), command.reviewerEmployeeNos(), operatorEmployeeNo);
-            var task = requireTask(taskId);
-            return new WorkflowView(taskId, from, TaskStatus.valueOf(task.getStatus()),
-                    TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()));
         }
         TransitionContext context = prepareTransition(taskId, command, operatorEmployeeNo);
         persistTransition(context);
@@ -712,8 +729,8 @@ public class WorkflowApplicationService {
         TaskStatus current = TaskStatus.valueOf(task.getStatus());
         ReviewType reviewType = task.workflowReviewType();
         return switch (action) {
-            case SUBMIT_PCB_EXPERT_REVIEW, COMPLETE_STRUCTURE_EXPERT_REVIEW, SUBMIT_STRUCTURE_SELF_CHECK, ASSIGN_STRUCTURE_MUTUAL_REVIEWER, COMPLETE_PROCESS_REVIEW,
-                    COMPLETE_STRUCTURE_MUTUAL_REVIEW, UPLOAD_STRUCTURE_DESIGNER_FILE, COMPLETE_STRUCTURE_REVIEW,
+            case SUBMIT_PCB_EXPERT_REVIEW, SUBMIT_STRUCTURE_SELF_CHECK, ASSIGN_STRUCTURE_MUTUAL_REVIEWER,
+                    UPLOAD_STRUCTURE_DESIGNER_FILE, SUBMIT_STRUCTURE_ENGINEER_FILE,
                     CREATE, FINISH, FINISH_CONFIRM, WITHDRAW, TERMINATE, RETURN, START_PCB_PROCESS_STRUCTURE_REVIEW -> throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前流程动作不能按普通节点推进");
             case START_PCB_STRUCTURE_REVIEW -> requireDesignerTransition(task, reviewType == ReviewType.PCB
                             && (current == TaskStatus.PCB_EXPERT_REVIEWING || current == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING),
@@ -818,28 +835,28 @@ public class WorkflowApplicationService {
      */
     private void validateActionPrerequisites(ReviewTaskRecord task, WorkflowAction action) {
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) {
-            requireStageCompleted(task, List.of(TaskStatus.PCB_EXPERT_REVIEWING), pcbReviewSubmissionRequirements(task),
+            requireStageCompleted(task, List.of(ReviewRole.PCB, ReviewRole.HARDWARE, ReviewRole.EMC), pcbReviewSubmissionRequirements(task),
                     "专家评审尚未全部完成");
             branches.requireBranchesFinished(task);
             return;
         }
         switch (action) {
             case START_PCB_STRUCTURE_REVIEW, START_PCB_PROCESS_REVIEW -> {
-                requireStageCompleted(task, List.of(TaskStatus.PCB_EXPERT_REVIEWING), pcbReviewSubmissionRequirements(task),
+                requireStageCompleted(task, List.of(ReviewRole.PCB, ReviewRole.HARDWARE, ReviewRole.EMC), pcbReviewSubmissionRequirements(task),
                         "专家评审意见尚未全部确认通过，不能开启工艺或结构评审");
             }
             case START_PCB_MATUAL_ASSIGNMENT -> requireStageCompleted(task,
-                    List.of(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING),
+                    List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE),
                     pcbOptionalReviewSubmissionRequirements(task), "工艺或结构评审意见尚未全部确认通过，不能开启互检单分配");
             case START_SCHEMATIC_EXPERT_ASSIGNMENT ->
-                    requireStageCompleted(task, List.of(TaskStatus.MUTUAL_CHECK_REVIEWING),
+                    requireStageCompleted(task, List.of(ReviewRole.HARDWARE),
                             mutualCheckSubmissionRequirements(task), "互检单意见尚未全部确认通过，不能开启硬件专家分配");
             case PENDING_FINISH -> {
                 if (task.workflowReviewType() == ReviewType.PCB) {
-                    requireStageCompleted(task, List.of(TaskStatus.MUTUAL_CHECK_REVIEWING),
+                    requireStageCompleted(task, List.of(ReviewRole.PCB),
                             mutualCheckSubmissionRequirements(task), "互检单意见尚未全部确认通过，不能提交审核");
                 } else {
-                    requireStageCompleted(task, List.of(TaskStatus.SCHEMATIC_REVIEWING), schematicReviewSubmissionRequirements(task),
+                    requireStageCompleted(task, List.of(ReviewRole.HARDWARE, ReviewRole.EMC), schematicReviewSubmissionRequirements(task),
                             "原理图专家评审意见尚未全部确认通过，不能提交审核");
                 }
             }
@@ -928,15 +945,15 @@ public class WorkflowApplicationService {
         };
     }
 
-    /** 指定阶段必须同时满足：该阶段的全部意见（含未提交草稿）均已闭环，且已分配的每位评审人均已确认提交。 */
-    private void requireStageCompleted(ReviewTaskRecord task, List<TaskStatus> sources,
+    /** 指定阶段必须同时满足：对应专业的全部意见（含未提交草稿）均已闭环，且已分配的每位评审人均已确认提交。 */
+    private void requireStageCompleted(ReviewTaskRecord task, List<ReviewRole> roles,
                                        List<ReviewerSubmissionRequirement> requirements, String message) {
-        requireOpinionsPassed(task.getId(), sources, message);
+        requireOpinionsPassed(task.getId(), roles, message);
         requireReviewersSubmitted(task.getId(), requirements, message);
     }
 
     /**
-     * 检查每位评审人是否通过“评审完成”接口明确完成对应来源；意见全部通过不能代替完成操作。
+     * 检查每位评审人是否通过“评审完成”接口明确完成对应阶段和专业；意见全部通过不能代替完成操作。
      * 失败时提示未提交人员的姓名。
      */
     private void requireReviewersSubmitted(long taskId, List<ReviewerSubmissionRequirement> requirements, String message) {
@@ -1015,13 +1032,13 @@ public class WorkflowApplicationService {
     }
 
     /**
-     * 检查指定来源的意见是否闭环，来源列表为空时检查整个任务。
+     * 检查指定专业的意见是否闭环，专业列表为空时检查整个任务。
      * 确认通过和撤回视为闭环，其余状态会阻止流转。
      */
-    private void requireOpinionsPassed(long taskId, List<TaskStatus> sources, String message) {
+    private void requireOpinionsPassed(long taskId, List<ReviewRole> roles, String message) {
         List<com.bms.review.infrastructure.ReviewOpinionRecord> opinions = opinionMapper.findByTaskId(taskId);
         boolean passed = (opinions == null ? List.<com.bms.review.infrastructure.ReviewOpinionRecord>of() : opinions).stream()
-                .filter(opinion -> sources.isEmpty() || sources.contains(opinion.getReviewStage()))
+                .filter(opinion -> roles.isEmpty() || roles.contains(opinion.getReviewRole()))
                 .allMatch(opinion -> OpinionStatus.CONFIRMED_PASS.name().equals(opinion.getStatus())
                         || OpinionStatus.WITHDRAWN.name().equals(opinion.getStatus()));
         if (!passed) {
@@ -1077,7 +1094,7 @@ public class WorkflowApplicationService {
         };
     }
 
-    public record TransitionCommand(WorkflowAction action, String comment, List<String> reviewerEmployeeNos,
+    private record TransitionCommand(WorkflowAction action, String comment, List<String> reviewerEmployeeNos,
                                     List<TaskReviewerAssignment> reviewerAssignments) {
         /**
          * 校验人员工号非空白，去除首尾空格并去重。
@@ -1099,18 +1116,17 @@ public class WorkflowApplicationService {
         }
     }
 
-    /** 前端 transition 请求模型；工艺和结构评审可分别提交，也可同时出现，其余动作一次只能提交一个。 */
+    /** 流程推进命令；actions 为空表示由后端根据任务上下文推导动作，非空仅供内部兼容调用。 */
     public record TransitionBatchCommand(List<WorkflowAction> actions, String comment, List<String> reviewerEmployeeNos,
                                          List<TaskReviewerAssignment> reviewerAssignments) {
         /**
-         * 校验动作列表非空且不含空动作，保留请求顺序，并归一化人员列表。
-         * 动作能否组合由执行阶段判断。
+         * 归一化人员列表；空动作列表是公开接口的正常形式。
          */
         public TransitionBatchCommand {
-            if (actions == null || actions.isEmpty() || actions.stream().anyMatch(action -> action == null)) {
+            if (actions != null && actions.stream().anyMatch(action -> action == null)) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "流程动作不能为空");
             }
-            actions = List.copyOf(actions);
+            actions = actions == null ? List.of() : List.copyOf(actions);
             reviewerEmployeeNos = reviewerEmployeeNos == null ? List.of() : reviewerEmployeeNos.stream().map(String::trim).distinct().toList();
             reviewerAssignments = reviewerAssignments == null ? List.of() : List.copyOf(reviewerAssignments);
         }

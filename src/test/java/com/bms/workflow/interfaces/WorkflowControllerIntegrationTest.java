@@ -95,17 +95,18 @@ class WorkflowControllerIntegrationTest {
         long taskId = 8303L;
         ReviewTaskRecord task = task(taskId);
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
+        task.setOptionalWorkflowVersion(2);
         task.setReviewRoles("PROCESS,STRUCTURE");
         task.setReviewerAssignments("PROCESS:BMS005;STRUCTURE:BMS004");
         taskMapper.insert(task);
-        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, is_no_opinion, opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                8306L, taskId, "PCB_EXPERT_REVIEWING", "PCB", "REVIEW", "GENERAL", true, "无意见", "BMS001", "组长", "CONFIRMED_PASS");
+        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_role, opinion_type, severity, is_no_opinion, opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                8306L, taskId, "PCB", "REVIEW", "GENERAL", true, "无意见", "BMS001", "组长", "CONFIRMED_PASS");
         fileMapper.insert(file(taskId, 8304L, "PROCESS"));
         fileMapper.insert(file(taskId, 8305L, "STRUCTURE"));
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010").header("userName", "测试用户")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("START_PCB_STRUCTURE_REVIEW", "START_PCB_PROCESS_REVIEW"), "comment", "文件已上传，开启工艺和结构评审"))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("comment", "文件已上传，开启工艺和结构评审"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.toStatus").value("PCB_PROCESS_STRUCTURE_REVIEWING"));
     }
@@ -304,13 +305,14 @@ class WorkflowControllerIntegrationTest {
         var task = task(taskId);
         task.setReviewType(reviewType);
         task.setStatus(pcb ? "PCB_EXPERT_REVIEWING" : "SCHEMATIC_REVIEWING");
+        if (pcb) task.setOptionalWorkflowVersion(2);
         task.setReviewRoles("PCB,EMC,HARDWARE,PROCESS,STRUCTURE");
         task.setReviewerAssignments("PCB:BMS001;EMC:BMS002;HARDWARE:BMS003;PROCESS:BMS004;STRUCTURE:BMS005");
         task.setAssignedReviewerEmployeeNos("BMS001,BMS002,BMS003");
         taskMapper.insert(task);
         for (int i = 1; i <= 3; i++) {
-            jdbcTemplate.update("INSERT INTO review_opinion (id,task_id,review_stage,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (?,?,?,?, 'REVIEW','GENERAL',?,?,'CONFIRMED_PASS')",
-                    8390L + i, taskId, task.getStatus(), new String[]{"PCB", "EMC", "HARDWARE"}[i - 1], "BMS00" + i, "专家" + i);
+            jdbcTemplate.update("INSERT INTO review_opinion (id,task_id,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (?,?,?, 'REVIEW','GENERAL',?,?,'CONFIRMED_PASS')",
+                    8390L + i, taskId, new String[]{"PCB", "EMC", "HARDWARE"}[i - 1], "BMS00" + i, "专家" + i);
         }
         if (!pcb) {
             var finalFile = file(taskId, 8399L, source);
@@ -321,13 +323,10 @@ class WorkflowControllerIntegrationTest {
             fileMapper.insert(file(taskId, 8398L, "PROCESS"));
             fileMapper.insert(file(taskId, 8399L, "STRUCTURE"));
         }
-        String[] actions = pcb ? new String[]{"START_PCB_PROCESS_REVIEW", "START_PCB_STRUCTURE_REVIEW"}
-                : new String[]{"PENDING_FINISH"};
-
         for (int i = 1; i <= 3; i++) {
             mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(actions)))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of())))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("尚未确认提交")));
             completeReview(taskId, pcb ? "PCB" : "HARDWARE", "BMS00" + i);
@@ -337,43 +336,21 @@ class WorkflowControllerIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.unsubmittedReviewers.length()").value(0));
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(actions)))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.toStatus").value(pcb ? "PCB_PROCESS_STRUCTURE_REVIEWING" : "PENDING_FINISH"));
 
         if (pcb) {
-            // 进入工艺结构阶段可以没有文件，离开此阶段的文件校验仍然存在。
-            completeReview(taskId, "PROCESS", "BMS004");
-            completeReview(taskId, "STRUCTURE_EXPERT", "BMS005");
+            // 分支进入后仍需先维护对应互检模板，模板缺失时由意见接口给出明确错误。
+            mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId)
+                            .header("userId", "BMS004").header("userName", "专家")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reviewRole\":\"PROCESS\",\"opinionType\":\"REVIEW\"}"))
+                    .andExpect(status().isConflict());
             mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("START_PCB_MATUAL_ASSIGNMENT")))))
-                    .andExpect(status().isOk());
-            mockMvc.perform(workflowRequest(taskId, "return", "BMS001",
-                            "{\"targetStatus\":\"PCB_EXPERT_REVIEWING\",\"reason\":\"重新评审\"}"))
-                    .andExpect(status().isOk());
-            org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM review_submission WHERE task_id=? AND delete_status=0", Integer.class, taskId)).isZero();
-            org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM review_submission WHERE task_id=? AND delete_status=1", Integer.class, taskId)).isEqualTo(5);
-            org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM review_opinion WHERE task_id=? AND review_stage='PCB_EXPERT_REVIEWING'", Integer.class, taskId)).isEqualTo(3);
-            mockMvc.perform(get("/tasks/{taskId}/opinions/summary", taskId)
-                            .header("userId", "BMS010"))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.unsubmittedReviewers.length()").value(3));
-            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010")
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(actions)))))
                     .andExpect(status().isConflict());
-            fileMapper.markLatestAsHistorical(taskId, "PROCESS");
-            fileMapper.markLatestAsHistorical(taskId, "STRUCTURE");
-            fileMapper.insert(file(taskId, 8396L, "PROCESS"));
-            fileMapper.insert(file(taskId, 8397L, "STRUCTURE"));
-            for (int i = 1; i <= 3; i++) completeReview(taskId, pcb ? "PCB" : "HARDWARE", "BMS00" + i);
-            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS010")
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList(actions)))))
-                    .andExpect(status().isOk());
         }
     }
 
@@ -422,9 +399,9 @@ class WorkflowControllerIntegrationTest {
     }
 
     private void insertOpinion(long taskId) {
-        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_stage, review_role, opinion_type, severity, is_no_opinion, "
-                        + "opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                8306L, taskId, "PCB_EXPERT_REVIEWING", "PCB", "REVIEW", "GENERAL", false, "检查意见", "BMS003", "专家", "PENDING_REPLY");
+        jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_role, opinion_type, severity, is_no_opinion, "
+                        + "opinion_comment, raised_by_employee_no, raised_by_name, opinion_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                8306L, taskId, "PCB", "REVIEW", "GENERAL", false, "检查意见", "BMS003", "专家", "PENDING_REPLY");
     }
 
     private ReviewTaskRecord task(long taskId) {

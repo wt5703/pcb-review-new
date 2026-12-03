@@ -22,7 +22,7 @@ public final class ReviewTask {
     private final String designerEmployeeNo;
     private final String designerName;
     private final String designName;
-    private String pcbType;
+    private final String pcbType;
     private final LocalDate expectedCompletedDate;
     private final String expertLeaderEmployeeNo;
     private final String expertLeaderName;
@@ -32,14 +32,6 @@ public final class ReviewTask {
     private final TaskReviewOptions reviewOptions;
     private final List<Long> initialFileIds = new ArrayList<>();
     private TaskStatus status = TaskStatus.DRAFT;
-
-    private ReviewTask(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
-                       String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                       String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
-                       List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
-        this(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, TaskReviewOptions.EMPTY);
-    }
 
     private ReviewTask(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
                        String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
@@ -64,75 +56,12 @@ public final class ReviewTask {
         this.reviewOptions = Objects.requireNonNull(reviewOptions);
     }
 
-    public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectName,
-                                   String designerEmployeeNo, String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                   String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles, String reviewDescription) {
-        return draft(id, reviewType, taskName, "", projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, List.of(), reviewDescription);
-    }
-
-    public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectName,
-                                   String designerEmployeeNo, String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                   String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
-                                   List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
-        return draft(id, reviewType, taskName, "", projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription);
-    }
-
-    public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName,
-                                   String designerEmployeeNo, String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                   String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
-                                   List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription) {
-        return new ReviewTask(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription);
-    }
-
     public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName,
                                    String designerEmployeeNo, String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
                                    String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
                                    List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription, TaskReviewOptions reviewOptions) {
         return new ReviewTask(id, reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
                 expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, reviewOptions);
-    }
-
-    /**
-     * @author 王涛
-     * @date 2026-09-18
-     * @description 兼容既有领域测试和旧调用方的草稿构造入口；生产接口必须使用包含设计者姓名、日期、专家和评审角色的完整参数版本。
-     */
-    public static ReviewTask draft(Long id, ReviewType reviewType, String taskName, String projectName,
-                                   String designerEmployeeNo, String designName, String pcbType) {
-        return draft(id, reviewType, taskName, projectName, designerEmployeeNo, designerEmployeeNo, designName, pcbType,
-                LocalDate.now(), designerEmployeeNo, designerEmployeeNo, List.of(ReviewRole.PCB), null);
-    }
-
-    public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectName, String designerEmployeeNo,
-                                     String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                     String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles, String reviewDescription,
-                                     TaskStatus status, List<Long> initialFileIds) {
-        return restore(id, reviewType, taskName, "", projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, List.of(), reviewDescription, status, initialFileIds);
-    }
-
-    public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectName, String designerEmployeeNo,
-                                     String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                     String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
-                                     List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription,
-                                     TaskStatus status, List<Long> initialFileIds) {
-        return restore(id, reviewType, taskName, "", projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription, status, initialFileIds);
-    }
-
-    public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
-                                     String designerName, String designName, String pcbType, LocalDate expectedCompletedDate,
-                                     String expertLeaderEmployeeNo, String expertLeaderName, List<ReviewRole> reviewRoles,
-                                     List<TaskReviewerAssignment> reviewerAssignments, String reviewDescription,
-                                     TaskStatus status, List<Long> initialFileIds) {
-        ReviewTask task = new ReviewTask(Objects.requireNonNull(id), reviewType, taskName, projectNo, projectName, designerEmployeeNo, designerName, designName, pcbType,
-                expectedCompletedDate, expertLeaderEmployeeNo, expertLeaderName, reviewRoles, reviewerAssignments, reviewDescription);
-        task.initialFileIds.addAll(initialFileIds);
-        task.status = status;
-        return task;
     }
 
     public static ReviewTask restore(Long id, ReviewType reviewType, String taskName, String projectNo, String projectName, String designerEmployeeNo,
@@ -145,11 +74,6 @@ public final class ReviewTask {
         task.initialFileIds.addAll(initialFileIds);
         task.status = status;
         return task;
-    }
-
-    public void setPcbType(String pcbType) {
-        ensureEditable();
-        this.pcbType = pcbType;
     }
 
     public void addInitialFile(Long fileId) {
@@ -177,13 +101,6 @@ public final class ReviewTask {
     public void moveTo(TaskStatus targetStatus) {
         ensureNotFinished();
         status = Objects.requireNonNull(targetStatus);
-    }
-
-    public void finish() {
-        if (status.isPendingSubmission() || TaskStatus.isClosed(status.name())) {
-            throw new IllegalStateException("当前任务不允许结束");
-        }
-        status = TaskStatus.FINISHED;
     }
 
     private void ensureEditable() {

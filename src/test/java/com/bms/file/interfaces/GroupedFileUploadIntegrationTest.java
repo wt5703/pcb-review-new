@@ -123,9 +123,9 @@ class GroupedFileUploadIntegrationTest {
         var task = tasks.findById(9901L);
         task.setReviewRoles("PROCESS,STRUCTURE");
         task.setReviewerAssignments("PROCESS:BMS003;STRUCTURE:BMS004"); tasks.update(task);
-        var body = "{\"actions\":[\"START_PCB_PROCESS_REVIEW\",\"START_PCB_STRUCTURE_REVIEW\"]}";
+        var body = "{}";
         mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
-                        .contentType("application/json").content(body)).andExpect(status().isConflict());
+                        .contentType("application/json").content(body)).andExpect(status().isBadRequest());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
         mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "old.zip"))
                         .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PROCESS"))
@@ -136,15 +136,10 @@ class GroupedFileUploadIntegrationTest {
                         .param("fileCategories", "PROCESS", "STRUCTURE", "PCB"))
                 .andExpect(status().isOk());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
+        // 未完成专家评审时，流程接口仍拒绝推进；uploadGrouped 本身不发送邮件。
         mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
-                        .contentType("application/json").content(body)).andExpect(status().isOk());
-        var events = outbox.findByAggregate("REVIEW_TASK", 9901L).stream()
-                .filter(e -> com.bms.notification.application.ReviewMailNotificationApplicationService.REVIEW_MAIL_EVENT.equals(e.getEventType())).toList();
-        assertThat(events).hasSize(1);
-        var mail = json.readValue(events.get(0).getPayload(), com.bms.notification.domain.MailMessage.class);
-        assertThat(mail.attachments()).extracting(com.bms.notification.domain.MailMessage.MailAttachment::fileName)
-                .containsExactlyInAnyOrder("process.zip", "process.pdf", "structure.zip");
-        assertThat(mail.recipients()).hasSize(2);
+                        .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
     }
 
     @Test

@@ -56,10 +56,11 @@ public class MyTaskApplicationService {
         List<ReviewTaskRecord> unfinishedTasks = taskMapper.findAllUnfinished();
         Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles = reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(
                 unfinishedTasks.stream()
-                        .flatMap(task -> java.util.stream.Stream.concat(
+                        .flatMap(task -> java.util.stream.Stream.of(
                                 TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).stream()
                                         .flatMap(assignment -> assignment.reviewerEmployeeNos().stream()),
-                                TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()).stream()))
+                                TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()).stream(),
+                                java.util.stream.Stream.ofNullable(task.getStructureMutualCheckReviewerEmployeeNo())).flatMap(stream -> stream))
                         .distinct()
                         .toList());
         for (ReviewTaskRecord task : unfinishedTasks) {
@@ -153,7 +154,8 @@ public class MyTaskApplicationService {
                 reviewerWhitelistApplicationService.findDisplayNameOrDefault(task.getExpertLeaderEmployeeNo(), task.getExpertLeaderName()),
                 TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).stream()
                         .map(assignment -> TaskApplicationService.ReviewerAssignmentView.from(assignment, reviewerProfiles))
-                        .toList(), toMutualCheckReviewers(task.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), actions, statusViews == null ? List.of() : statusViews.forTask(task));
+                        .toList(), toMutualCheckReviewers(task.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), actions, statusViews == null ? List.of() : statusViews.forTask(task),
+                TaskApplicationService.ReviewerView.from(task.getStructureMutualCheckReviewerEmployeeNo(), reviewerProfiles));
     }
 
     /** 与任务列表保持一致：互检单人员返回工号、姓名和部门。 */
@@ -244,11 +246,13 @@ public class MyTaskApplicationService {
                              @Schema(description = "ECN 单选变更原因") String changeReason,
                              @Schema(description = "工艺邮件抄送人工号") List<String> processCcEmployeeNos,
                              @Schema(description = "结构邮件抄送人工号") List<String> structureCcEmployeeNos,
-                             @Schema(description="与任务列表、详情一致的当前状态数组") List<TaskStatusView> statuses) {
+                             @Schema(description="与任务列表、详情一致的当前状态数组") List<TaskStatusView> statuses,
+                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+                             @Schema(description = "与任务列表一致：结构组长实际分配的单个互检人员，包含工号、姓名和部门；未选结构、未分配或退回待重新分配时为 null") TaskApplicationService.ReviewerView structureMutualCheckReviewer) {
         static MyTaskView from(ReviewTaskRecord record, String designerName, String expertLeaderName,
                                List<TaskApplicationService.ReviewerAssignmentView> reviewerAssignments,
                                List<TaskApplicationService.ReviewerView> mutualCheckReviewers,
-                               EnumSet<MyTaskAction> actions, List<TaskStatusView> statuses) {
+                               EnumSet<MyTaskAction> actions, List<TaskStatusView> statuses, TaskApplicationService.ReviewerView structureMutualCheckReviewer) {
             List<ReviewRole> reviewRoles = record.getReviewRoles() == null || record.getReviewRoles().isBlank() ? List.of()
                     : java.util.Arrays.stream(record.getReviewRoles().split(",")).map(ReviewRole::valueOf).toList();
             return new MyTaskView(record.getId(), ReviewType.valueOf(record.getReviewType()), record.getTaskName(), record.getProjectNo(), record.getProjectName(),
@@ -257,7 +261,7 @@ public class MyTaskApplicationService {
                     List.copyOf(mutualCheckReviewers), record.getReviewDescription(), TaskStatus.valueOf(record.getStatus()),
                     List.copyOf(actions), record.getCreatedAt(), TaskApplicationService.DesignerAction.forStatus(
                             record.workflowReviewType(), TaskStatus.valueOf(record.getStatus()), record.isHasReviewOpinions()),
-                    record.reviewOptions().ecnReviewType(), record.getChangeReason(), record.reviewOptions().processCcEmployeeNos(), record.reviewOptions().structureCcEmployeeNos(), statuses);
+                    record.reviewOptions().ecnReviewType(), record.getChangeReason(), record.reviewOptions().processCcEmployeeNos(), record.reviewOptions().structureCcEmployeeNos(), statuses, structureMutualCheckReviewer);
         }
     }
 

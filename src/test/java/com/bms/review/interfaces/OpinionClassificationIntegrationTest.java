@@ -40,7 +40,7 @@ class OpinionClassificationIntegrationTest {
                 var opinion = new ReviewOpinionRecord();
                 opinion.setId(opinions.nextOpinionId()); opinion.setTaskId(TASK);
                 opinion.setReviewRole(r); opinion.setOpinionType(type);
-                opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING);
+
                 opinion.setSourceItemId(type == OpinionType.MUTUAL_CHECK_ITEM ? 19900L + r.ordinal() : null);
                 opinion.setSeverity(OpinionSeverity.GENERAL); opinion.setComment(r + ":" + type);
                 opinion.setRaisedByEmployeeNo("BMS003"); opinion.setRaisedByName("专家");
@@ -166,6 +166,8 @@ class OpinionClassificationIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.OpinionType.enum", org.hamcrest.Matchers.containsInAnyOrder("REVIEW", "MUTUAL_CHECK_ITEM", "EXTRA")))
                 .andExpect(jsonPath("$.components.schemas.ReviewRole.enum", org.hamcrest.Matchers.containsInAnyOrder("PCB", "HARDWARE", "EMC", "PROCESS", "STRUCTURE")))
                 .andExpect(jsonPath("$.components.schemas.FileCategory.enum", org.hamcrest.Matchers.containsInAnyOrder("PCB", "HARDWARE", "PROCESS", "STRUCTURE", "STRUCTURE_EXPERT")))
+                .andExpect(jsonPath("$.components.schemas.TransitionRequest.properties.actions").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.StructureTransitionRequest.properties.action.enum", org.hamcrest.Matchers.containsInAnyOrder("SUBMIT_STRUCTURE_SELF_CHECK", "ASSIGN_STRUCTURE_MUTUAL_REVIEWER", "UPLOAD_STRUCTURE_DESIGNER_FILE", "SUBMIT_STRUCTURE_ENGINEER_FILE")))
                 .andExpect(jsonPath("$.components.schemas.TransitionRequest.properties.files").doesNotExist())
                 .andExpect(jsonPath("$.paths['/tasks/{taskId}/workflow/transitions'].post.requestBody.content['application/json']").exists())
                 .andExpect(jsonPath("$.paths['/tasks/{taskId}/workflow/transitions'].post.requestBody.content['multipart/form-data']").doesNotExist())
@@ -175,12 +177,13 @@ class OpinionClassificationIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.SubmitNoOpinionRequest.required", org.hamcrest.Matchers.containsInAnyOrder("reviewRole", "opinionType")))
                 .andExpect(jsonPath("$.components.schemas.SubmitNoOpinionRequest.properties.sourceType").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.RaiseOpinionRequest.properties.reviewStage").doesNotExist())
+                .andExpect(jsonPath("$.components.schemas.OpinionView.properties.reviewStage").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.RaiseOpinionRequest.required", org.hamcrest.Matchers.hasItems("reviewRole", "opinionType")));
     }
 
     @ParameterizedTest
     @EnumSource(value = TaskStatus.class, names = {"PCB_EXPERT_REVIEWING", "SCHEMATIC_REVIEWING", "PCB_PROCESS_STRUCTURE_REVIEWING", "MUTUAL_CHECK_REVIEWING", "PENDING_FINISH", "FINISHED"})
-    void shouldDetermineListAndSummaryStageFromStoredTaskStatus(TaskStatus currentStatus) throws Exception {
+    void shouldListAllRoleOpinionsRegardlessOfTaskStatus(TaskStatus currentStatus) throws Exception {
         var task = task(); task.setStatus(currentStatus.name());
         if (currentStatus == TaskStatus.SCHEMATIC_REVIEWING) task.setReviewType("SCHEMATIC");
         tasks.insert(task);
@@ -188,11 +191,11 @@ class OpinionClassificationIntegrationTest {
                 TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, TaskStatus.MUTUAL_CHECK_REVIEWING)) {
             var opinion = new ReviewOpinionRecord(); opinion.setId(opinions.nextOpinionId()); opinion.setTaskId(TASK);
             opinion.setReviewRole(ReviewRole.EMC); opinion.setOpinionType(OpinionType.REVIEW);
-            opinion.setReviewStage(stage); opinion.setComment("阶段隔离"); opinion.setSeverity(OpinionSeverity.GENERAL);
+            opinion.setComment("按专业展示"); opinion.setSeverity(OpinionSeverity.GENERAL);
             opinion.setRaisedByEmployeeNo("BMS003"); opinion.setRaisedByName("专家"); opinion.setStatus("PENDING_REPLY");
             opinions.insert(opinion);
         }
-        int expected = currentStatus == TaskStatus.FINISHED || currentStatus == TaskStatus.PENDING_FINISH ? 4 : 1;
+        int expected = 4;
         mvc.perform(get("/tasks/{id}/opinions", TASK).header("userId", "BMS010").param("reviewRole", "EMC")
                         .param("reviewStage", "IGNORED_CLIENT_VALUE"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(expected));
@@ -207,12 +210,12 @@ class OpinionClassificationIntegrationTest {
         tasks.insert(task());
         String response = mvc.perform(post("/tasks/{id}/opinions", TASK).header("userId", "BMS003").header("userName", "专家")
                         .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"reviewRole":"EMC","opinionType":"REVIEW","comment":"后端记录阶段","reviewStage":"FINISHED"}
+                                {"reviewRole":"EMC","opinionType":"REVIEW","comment":"不保存阶段","reviewStage":"FINISHED"}
                                 """))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewStage").value("PCB_EXPERT_REVIEWING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewStage").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         long id = ((Number) JsonPath.read(response, "$.data.id")).longValue();
-        assertThat(opinions.findById(id).getReviewStage()).isEqualTo(TaskStatus.PCB_EXPERT_REVIEWING);
+        assertThat(opinions.findById(id).getReviewRole()).isEqualTo(ReviewRole.EMC);
     }
 
     @ParameterizedTest
@@ -250,7 +253,7 @@ class OpinionClassificationIntegrationTest {
         tasks.insert(task());
         var opinion = new ReviewOpinionRecord(); opinion.setId(opinions.nextOpinionId()); opinion.setTaskId(TASK);
         opinion.setReviewRole(ReviewRole.EMC); opinion.setOpinionType(pendingType);
-        opinion.setReviewStage(TaskStatus.PCB_EXPERT_REVIEWING); opinion.setSeverity(OpinionSeverity.GENERAL);
+        opinion.setSeverity(OpinionSeverity.GENERAL);
         opinion.setRaisedByEmployeeNo("BMS003"); opinion.setRaisedByName("专家"); opinion.setComment("未闭环意见");
         opinion.setStatus("PENDING_REPLY"); opinions.insert(opinion);
         mvc.perform(post("/tasks/{id}/opinions/no-opinion", TASK).header("userId", "BMS003").header("userName", "专家")

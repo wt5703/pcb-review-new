@@ -49,7 +49,7 @@ class ParallelWorkflowIntegrationTest {
         jdbc.update("UPDATE reviewer_whitelist SET roles='HARDWARE-MANAGER' WHERE employee_no=?",MANAGER);
     }
     private void complete(ReviewRole role,String user) { opinions.submitNoOpinion(ID,role,OpinionType.REVIEW,user,"专家"); }
-    private void step(WorkflowAction action,String user) { workflow.transition(ID,action,"推进",user); }
+    private void step(WorkflowAction action,String user) { workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(action), "推进", List.of()), user); }
     private void upload(FileCategory category) {
         files.uploadGrouped(ID,Map.of(category,List.of(new MockMultipartFile("file","design.pdf","application/pdf",new byte[]{1,2}))),DESIGNER);
     }
@@ -75,20 +75,18 @@ class ParallelWorkflowIntegrationTest {
         step(WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW,DESIGNER);
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
         assertThat(statuses.forTask(ID)).singleElement().satisfies(s->assertThat(s.statusName()).isEqualTo("待分配PCB互检单"));
-        assertThatThrownBy(()->workflow.transition(ID,new WorkflowApplicationService.TransitionCommand(
-                WorkflowAction.START_PCB_MATUAL_REVIEW,"分配",List.of("BMS006","BMS007")),LEADER)).hasMessageContaining("一名");
+        assertThatThrownBy(()->workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_REVIEW), "分配", List.of("BMS006","BMS007")), LEADER)).hasMessageContaining("一名");
     }
 
     @Test void schematicRetainsCreationEmcAssignmentsAndRequiresFreshFilesAndBothApprovals() {
         task(ReviewType.SCHEMATIC,TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT,"HARDWARE,EMC","EMC:BMS009","");
         upload(FileCategory.HARDWARE); // 分配前的初始文件不能代替互检阶段新版。
-        workflow.transition(ID,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW,"分配",List.of("BMS006")),LEADER);
+        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW), "分配", List.of("BMS006")), LEADER);
         assertThatThrownBy(()->step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER)).isInstanceOf(BusinessException.class);
         complete(ReviewRole.HARDWARE,"BMS006");
         assertThatThrownBy(()->step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER)).hasMessageContaining("文件");
         upload(FileCategory.HARDWARE); step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER);
-        workflow.transition(ID,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW,"分配硬件",List.of(),
-                List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))),MANAGER);
+        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER);
         assertThat(tasks.findById(ID).getReviewerAssignments()).contains("EMC:BMS009");
         assertBranches("HARDWARE:REVIEWING","EMC:REVIEWING");
         // EXTRA 同样阻塞评审完成；撤回后不再阻塞。

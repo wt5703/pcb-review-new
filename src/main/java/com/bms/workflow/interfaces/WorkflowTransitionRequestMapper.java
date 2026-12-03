@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/** 将流程 JSON 中的动作和人员转换为应用服务命令。 */
+/** 将流程 JSON 中的业务数据转换为应用服务命令；流程动作由应用服务根据任务上下文推导。 */
 @Component
 final class WorkflowTransitionRequestMapper {
     private final ReviewerWhitelistApplicationService whitelist;
@@ -20,24 +20,8 @@ final class WorkflowTransitionRequestMapper {
     }
 
     TransitionBatchCommand map(TransitionRequest request) {
-        if (request.getActions().size() != 1) {
-            return withoutReviewerAssignments(request);
-        }
-        return switch (request.getActions().get(0)) {
-            case SUBMIT_STRUCTURE_SELF_CHECK, ASSIGN_STRUCTURE_MUTUAL_REVIEWER -> withStructureReviewer(request);
-            case START_SCHEMATIC_EXPERT_REVIEW -> withSchematicExperts(request);
-            case START_PCB_MATUAL_REVIEW -> withMutualCheckReviewers(request, ReviewerWhitelistRole.PCB_EXPERT);
-            case START_SCHEMATIC_MATUAL_REVIEW -> withMutualCheckReviewers(request, ReviewerWhitelistRole.HARDWARE_EXPERT);
-            default -> withoutReviewerAssignments(request);
-        };
-    }
-
-    private TransitionBatchCommand withStructureReviewer(TransitionRequest request) {
-        if (!request.getReviewerAssignments().isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构分支使用 reviewerEmployeeNos 单选人员");
-        }
-        // 保留原列表，单人约束、白名单和自检/互检人员不可相同的规则由分支服务统一校验。
-        return new TransitionBatchCommand(request.getActions(), request.getComment(), request.getReviewerEmployeeNos());
+        if (!request.getReviewerAssignments().isEmpty()) return withSchematicExperts(request);
+        return new TransitionBatchCommand(List.of(), request.getComment(), request.getReviewerEmployeeNos());
     }
 
     private TransitionBatchCommand withSchematicExperts(TransitionRequest request) {
@@ -50,22 +34,7 @@ final class WorkflowTransitionRequestMapper {
                         resolveEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.getReviewRole()),
                                 assignment.getReviewerEmployeeNos())))
                 .toList();
-        return new TransitionBatchCommand(request.getActions(), request.getComment(), List.of(), assignments);
-    }
-
-    private TransitionBatchCommand withMutualCheckReviewers(TransitionRequest request, ReviewerWhitelistRole role) {
-        return new TransitionBatchCommand(request.getActions(), request.getComment(),
-                resolveEmployeeNos(role, request.getReviewerEmployeeNos()));
-    }
-
-    private TransitionBatchCommand withoutReviewerAssignments(TransitionRequest request) {
-        if (!request.getReviewerAssignments().isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前流程动作不支持按评审角色分配人员");
-        }
-        if (!request.getReviewerEmployeeNos().isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前流程动作不支持分配评审人员");
-        }
-        return new TransitionBatchCommand(request.getActions(), request.getComment(), List.of());
+        return new TransitionBatchCommand(List.of(), request.getComment(), List.of(), assignments);
     }
 
     private List<String> resolveEmployeeNos(ReviewerWhitelistRole role, List<String> employeeNos) {

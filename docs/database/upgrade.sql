@@ -1,3 +1,8 @@
+-- 2026-12-03：本版新建/首次升级不再创建 review_opinion.review_stage。
+-- 已执行此前版本升级、且 review_opinion 已存在 review_stage 的环境：仅执行下面这一条，不要重跑本文件已执行的历史段。
+-- ALTER TABLE review_opinion DROP COLUMN review_stage;
+-- review_submission.review_stage 仍用于区分各流程节点的完成记录，必须保留。
+
 CREATE TABLE review_submission (
                                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
                                    task_id BIGINT NOT NULL COMMENT '评审任务 ID',
@@ -91,8 +96,7 @@ ALTER TABLE review_opinion
     MODIFY COLUMN source_type VARCHAR(64) NULL COMMENT '历史来源，仅保留旧数据，不再由应用读写',
     ADD COLUMN review_role VARCHAR(32) COMMENT '意见专业：ReviewRole五种角色',
     ADD COLUMN opinion_type VARCHAR(32) COMMENT 'REVIEW评审意见（含额外意见），MUTUAL_CHECK_ITEM互检单意见',
-    ADD COLUMN review_stage VARCHAR(64) COMMENT '产生意见时的流程阶段',
-    ADD INDEX idx_review_opinion_classification(task_id, review_role, opinion_type, review_stage);
+    ADD INDEX idx_review_opinion_classification(task_id, review_role, opinion_type);
 
 ALTER TABLE review_submission
     DROP INDEX uk_review_submission_active,

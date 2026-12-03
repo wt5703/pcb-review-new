@@ -79,7 +79,7 @@ class PcbBranchIntegrationTest {
         workflow.transition(TASK,new WorkflowApplicationService.TransitionBatchCommand(actions,"开启",List.of(),List.of()),DESIGNER);
     }
     private long leaf(CheckScene scene,String actor) {
-        checks.list(TASK,scene,actor,null);
+        checks.list(TASK, scene, actor, null, null);
         int round=branches.find(TASK,scene==CheckScene.PROCESS_SELF?"PROCESS":"STRUCTURE").getRoundNo();
         return items.findByScene(TASK,scene.name(),actor,round).stream().filter(i->!items.hasChildren(TASK,i.getId())).findFirst().orElseThrow().getId();
     }
@@ -90,11 +90,11 @@ class PcbBranchIntegrationTest {
         files.uploadGrouped(TASK,Map.of(category,List.of(new MockMultipartFile("file","结构.pdf","application/pdf",new byte[]{1,2,3}))),actor);
         if (category==FileCategory.STRUCTURE && branches.find(TASK,"STRUCTURE")!=null && branches.find(TASK,"STRUCTURE").getStatus()==PcbBranchStatus.PENDING_DESIGNER_FILE) {
             assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
-            workflow.transition(TASK,WorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE,"设计者结构终版提交",actor);
+            branches.transitionStructure(TASK, com.bms.workflow.domain.StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), actor);
         }
     }
     private void step(WorkflowAction action,String operator,String selected) {
-        workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(action,"操作",List.of(selected),List.of()),operator);
+        branches.transitionStructure(TASK, com.bms.workflow.domain.StructureWorkflowAction.valueOf(action.name()), List.of(selected), operator);
     }
     private void structureMutual() {
         result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
@@ -108,18 +108,21 @@ class PcbBranchIntegrationTest {
         step(WorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER);
     }
     private void completeStructureFinal() {
-        workflow.transition(TASK,WorkflowAction.COMPLETE_STRUCTURE_REVIEW,"提交装配文件",ENGINEER);
+        branches.transitionStructure(TASK, com.bms.workflow.domain.StructureWorkflowAction.SUBMIT_STRUCTURE_ENGINEER_FILE, List.of(), ENGINEER);
     }
     private void complete(String operator,ReviewRole source) {
-        opinions.submitNoOpinion(TASK,operator,"评审人");
-        var task=tasks.findById(TASK);
-        if (!"PCB_PROCESS_STRUCTURE_REVIEWING".equals(task.getStatus())) return;
-        if (source==ReviewRole.PROCESS && branches.requiredReviewers(task,source).stream().allMatch(p->opinionMapper.findSubmissionsByTaskId(TASK).stream().anyMatch(r->r.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,source,p))))
-            workflow.transition(TASK,WorkflowAction.COMPLETE_PROCESS_REVIEW,"工艺提交",operator);
-        if (source==ReviewRole.STRUCTURE && branches.find(TASK,"STRUCTURE").getStatus()==PcbBranchStatus.MUTUAL_REVIEWING)
-            workflow.transition(TASK,WorkflowAction.COMPLETE_STRUCTURE_MUTUAL_REVIEW,"互检提交",operator);
+        opinions.submitNoOpinion(TASK, source, OpinionType.REVIEW, operator, "评审人");
     }
-    private void toMainMutual() { workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT,"继续",List.of(),List.of()),DESIGNER); }
+    private void toMainMutual() { workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), "继续", List.of(), List.of()), DESIGNER); }
+    private void assertWaitingForDesigner() {
+        assertThat(tasks.findById(TASK).getStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
+        assertThat(todos.list(DESIGNER)).anySatisfy(t->{
+            assertThat(t.id()).isEqualTo(TASK); assertThat(t.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW);
+        });
+        assertThat(flows.findByTaskId(TASK)).noneMatch(f->"START_PCB_MATUAL_ASSIGNMENT".equals(f.getAction()));
+        assertThat(statusViews.forTask(TASK)).allSatisfy(v->assertThat(v.status()).isEqualTo("FINISHED"));
+        assertThat(todos.list("BMS001")).noneSatisfy(t->{ assertThat(t.id()).isEqualTo(TASK); assertThat(t.actions()).contains(MyTaskAction.ASSIGN_REVIEWERS); });
+    }
     private void assertStatus(String branch,PcbBranchStatus status) { assertThat(branches.find(TASK,branch).getStatus()).isEqualTo(status); }
 
     @Test void bothBranchesFollowFullFlowAndRequireBothSequentialStructureFiles() throws Exception {
@@ -170,9 +173,8 @@ class PcbBranchIntegrationTest {
         assertThat(fileMapper.findLatestByTaskIdAndCategory(TASK,"STRUCTURE_EXPERT")).singleElement();
         assertThat(fileMapper.findLatestByTaskIdAndCategory(TASK,"STRUCTURE")).singleElement();
         assertThat(todos.list(ENGINEER)).isEmpty();
-        mvc.perform(get("/tasks/{id}/workflow/branches",TASK)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.version").value(2)).andExpect(jsonPath("$.data.branches[1].status").value("FINISHED"));
-        assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
+        assertWaitingForDesigner();
+        toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -199,7 +201,7 @@ class PcbBranchIntegrationTest {
         checks.saveBatch(TASK,List.of(new TaskCheckItemApplicationService.SubmitBatchItemCommand(mutual,CheckResult.FAIL,"保留的草稿",null)),CHECKER,"互检人");
         jdbc.update("UPDATE check_item_template SET enabled=false WHERE review_type='STRUCTURE'");
         template(9630,"STRUCTURE");
-        checks.list(TASK,CheckScene.STRUCTURE_MUTUAL,CHECKER,null);
+        checks.list(TASK, CheckScene.STRUCTURE_MUTUAL, CHECKER, null, null);
         assertThat(items.findByTaskIdAndId(TASK,self).getCheckResult()).isEqualTo("PASS");
         assertThat(items.findByTaskIdAndId(TASK,mutual).getComment()).isEqualTo("保留的草稿");
         assertThat(items.findByScene(TASK,"STRUCTURE_MUTUAL",CHECKER,1)).hasSize(6);
@@ -211,21 +213,22 @@ class PcbBranchIntegrationTest {
         start(false,true); structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
         complete(CHECKER,ReviewRole.STRUCTURE);
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER); completeStructureFinal();
+        assertWaitingForDesigner(); toMainMutual();
         long oldSelf=items.findByScene(TASK,"STRUCTURE_SELF",ENGINEER,1).stream().filter(i->i.getCheckResult()!=null).findFirst().orElseThrow().getId();
         workflow.returnTo(TASK,TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,"重新检查",CHECKER);
         assertThat(branches.find(TASK,"STRUCTURE").getRoundNo()).isEqualTo(2);
         result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         assertThatThrownBy(()->step(WorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER)).isInstanceOf(BusinessException.class).hasMessageContaining("本轮");
         assertThatThrownBy(()->checks.submit(TASK,oldSelf,new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.PASS,"旧项",null),ENGINEER,"工程师")).isInstanceOf(BusinessException.class);
-        assertThat(checks.list(TASK,CheckScene.STRUCTURE_SELF,ENGINEER,1)).isNotEmpty();
+        assertThat(checks.list(TASK, CheckScene.STRUCTURE_SELF, ENGINEER, 1, null)).isNotEmpty();
         assertThat(items.findByTaskIdAndId(TASK,oldSelf).getCheckResult()).isEqualTo("PASS");
     }
 
     @Test void processOnlyCompletesWithoutAnyStructureFileAndCannotStartUnselectedBranch() {
         start(true,false);
-        assertThatThrownBy(()->step(WorkflowAction.START_PCB_STRUCTURE_REVIEW,DESIGNER,LEADER)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), "开启", List.of(LEADER)), DESIGNER)).isInstanceOf(BusinessException.class);
         result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
-        assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
+        assertWaitingForDesigner(); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -241,7 +244,7 @@ class PcbBranchIntegrationTest {
                 new TaskReviewerAssignment(ReviewRole.PCB,List.of("BMS003")),
                 new TaskReviewerAssignment(ReviewRole.PROCESS,List.of(PROCESS,ENGINEER)))));
         jdbc.update("UPDATE review_task SET reviewer_assignments=? WHERE id=?",task.getReviewerAssignments(),TASK);
-        workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_PROCESS_REVIEW,"开启",List.of(),List.of()),DESIGNER);
+        workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_REVIEW), "开启", List.of(), List.of()), DESIGNER);
         long first=leaf(CheckScene.PROCESS_SELF,PROCESS), second=leaf(CheckScene.PROCESS_SELF,ENGINEER);
         assertThat(first).isNotEqualTo(second);
         result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
@@ -250,6 +253,7 @@ class PcbBranchIntegrationTest {
         assertThat(items.findByTaskIdAndId(TASK,second).getCheckResult()).isNull();
         result(CheckScene.PROCESS_SELF,ENGINEER,CheckResult.NC); complete(ENGINEER,ReviewRole.PROCESS);
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
+        assertWaitingForDesigner(); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -269,12 +273,12 @@ class PcbBranchIntegrationTest {
                         .content("{\"reviewRole\":\"STRUCTURE\",\"opinionType\":\"REVIEW\"}"))
                 .andExpect(status().isOk());
         assertStatus("STRUCTURE",PcbBranchStatus.SELF_CHECK);
-        mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId",ENGINEER)
-                        .contentType("application/json").content("{\"actions\":[\"SUBMIT_STRUCTURE_SELF_CHECK\"],\"reviewerEmployeeNos\":[\""+LEADER+"\"]}"))
+        mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
+                        .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_SELF_CHECK\",\"reviewerEmployeeNos\":[\""+LEADER+"\"]}"))
                 .andExpect(status().isOk());
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{id}/workflow/transitions",TASK).header("userId",LEADER)
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",LEADER)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("actions", java.util.Arrays.asList("ASSIGN_STRUCTURE_MUTUAL_REVIEWER"), "reviewerEmployeeNos", java.util.Arrays.asList(CHECKER)))))
+                        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of("action", "ASSIGN_STRUCTURE_MUTUAL_REVIEWER", "reviewerEmployeeNos", java.util.Arrays.asList(CHECKER)))))
                 .andExpect(status().isOk());
         mvc.perform(get("/tasks/my").header("userId",ENGINEER)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].actions").value(org.hamcrest.Matchers.hasItem("REPLY_OPINION")));
@@ -288,10 +292,10 @@ class PcbBranchIntegrationTest {
             var row=sheet.createRow(1); row.createCell(0).setCellValue("大类"); row.createCell(1).setCellValue("检查内容");
             book.write(output); workbook=output.toByteArray();
         }
-        templateService.importWorkbook(workbook,CheckTemplateType.PROCESS,true);
+        templateService.importWorkbook(workbook, CheckTemplateType.PROCESS, true);
         assertThat(templateService.get(CheckTemplateType.STRUCTURE).categories()).singleElement()
                 .satisfies(c->assertThat(c.category().itemName()).isEqualTo("STRUCTURE检查单"));
-        templateService.importWorkbook(workbook,CheckTemplateType.STRUCTURE,true);
+        templateService.importWorkbook(workbook, CheckTemplateType.STRUCTURE, true);
         assertThat(templateService.get(CheckTemplateType.PROCESS).categories()).singleElement()
                 .satisfies(c->assertThat(c.category().itemName()).isEqualTo("通用"));
         mvc.perform(get("/check-item-templates").param("reviewType","STRUCTURE")).andExpect(status().isOk())
@@ -335,19 +339,20 @@ class PcbBranchIntegrationTest {
         workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",LEADER);
         complete("BMS003",ReviewRole.PCB);
         upload(FileCategory.STRUCTURE, DESIGNER);
-        workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_STRUCTURE_REVIEW,"开启",List.of(),List.of()),DESIGNER);
+        workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), "开启", List.of(), List.of()), DESIGNER);
         assertThatThrownBy(()->files.unbindFile(TASK,submitted.getFileId(),ENGINEER)).isInstanceOf(BusinessException.class);
     }
 
     @Test void ecnPcbReusesOptionalBranchRules() {
         create(false,true);
         jdbc.update("UPDATE review_task SET review_type='ECN', ecn_review_type='PCB', change_reason='结构变更' WHERE id=?",TASK);
-        workflow.transition(TASK,new WorkflowApplicationService.TransitionCommand(WorkflowAction.START_PCB_STRUCTURE_REVIEW,"开启",List.of(),List.of()),DESIGNER);
+        workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), "开启", List.of(), List.of()), DESIGNER);
         structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
         complete(CHECKER,ReviewRole.STRUCTURE);
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         completeStructureFinal(); assertStatus("STRUCTURE",PcbBranchStatus.FINISHED);
         assertThat(tasks.findById(TASK).getReviewType()).isEqualTo("ECN");
+        assertWaitingForDesigner(); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -373,12 +378,12 @@ class PcbBranchIntegrationTest {
     @Test void canonicalPcbSubmissionStartsAllSelectedBranchesAtomicallyAfterBothFiles() {
         create(true,true);
         fileMapper.markLatestAsHistorical(TASK,"STRUCTURE");
-        assertThatThrownBy(()->workflow.transition(TASK,WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW,"提交",DESIGNER)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW), "提交", List.of()), DESIGNER)).isInstanceOf(BusinessException.class);
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("PCB_EXPERT_REVIEWING");
         assertThat(branches.views(TASK)).isEmpty();
         upload(FileCategory.STRUCTURE,DESIGNER);
         // 旧单动作也不能只开启两个已选分支中的一条。
-        workflow.transition(TASK,WorkflowAction.START_PCB_PROCESS_REVIEW,"提交",DESIGNER);
+        workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_REVIEW), "提交", List.of()), DESIGNER);
         assertStatus("PROCESS",PcbBranchStatus.REVIEWING); assertStatus("STRUCTURE",PcbBranchStatus.SELF_CHECK);
         assertThat(flows.findByTaskId(TASK)).singleElement();
         result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
@@ -416,42 +421,164 @@ class PcbBranchIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.SubmitNoOpinionRequest.properties.structureLeaderEmployeeNo").doesNotExist());
     }
 
-    @Test void structureMutualAndDesignerFileRequireExplicitWorkflowSubmission() throws Exception {
+    @Test void mutualCompletionAdvancesBranchButDesignerFileStillRequiresWorkflowSubmission() throws Exception {
         start(false,true); structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
-        assertThatThrownBy(()->workflow.transition(TASK,WorkflowAction.COMPLETE_STRUCTURE_MUTUAL_REVIEW,"提交",CHECKER)).hasMessageContaining("先确认评审完成");
         int logs=flows.findByTaskId(TASK).size();
         opinions.submitNoOpinion(TASK,ReviewRole.STRUCTURE,OpinionType.MUTUAL_CHECK_ITEM,CHECKER,"互检人");
-        assertStatus("STRUCTURE",PcbBranchStatus.MUTUAL_REVIEWING);
-        assertThat(flows.findByTaskId(TASK)).hasSize(logs);
-        assertThat(todos.list(CHECKER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW).doesNotContain(MyTaskAction.REVIEW));
-        workflow.transition(TASK,WorkflowAction.COMPLETE_STRUCTURE_MUTUAL_REVIEW,"提交",CHECKER);
+        assertThat(flows.findByTaskId(TASK)).hasSize(logs + 1);
+        assertThat(todos.list(CHECKER)).noneSatisfy(t->assertThat(t.id()).isEqualTo(TASK));
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
-        assertThatThrownBy(()->workflow.transition(TASK,WorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE,"提交",DESIGNER)).hasMessageContaining("本轮");
+        assertThatThrownBy(()->branches.transitionStructure(TASK, com.bms.workflow.domain.StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), DESIGNER)).hasMessageContaining("本轮");
         logs=flows.findByTaskId(TASK).size();
         files.uploadGrouped(TASK,Map.of(FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","final.pdf","application/pdf",new byte[]{1}))),DESIGNER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
         assertThat(flows.findByTaskId(TASK)).hasSize(logs);
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE_EXPERT,ENGINEER)).isInstanceOf(BusinessException.class);
-        workflow.transition(TASK,WorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE,"提交",DESIGNER);
+        branches.transitionStructure(TASK, com.bms.workflow.domain.StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), DESIGNER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_ENGINEER_FILE);
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_ENGINEER_FILE);
         completeStructureFinal(); assertStatus("STRUCTURE",PcbBranchStatus.FINISHED);
     }
 
-    @Test void processBranchOnlyFinishesThroughWorkflowAfterEveryReviewerCompleted() throws Exception {
+    @Test void processBranchFinishesThroughOpinionCompletionWithoutAnotherWorkflowRequest() throws Exception {
         start(true,false); result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS);
-        assertThatThrownBy(()->workflow.transition(TASK,WorkflowAction.COMPLETE_PROCESS_REVIEW,"提交",PROCESS)).hasMessageContaining("先确认评审完成");
         int logs=flows.findByTaskId(TASK).size();
-        opinions.submitNoOpinion(TASK,ReviewRole.PROCESS,OpinionType.REVIEW,PROCESS,"工艺专家");
-        assertStatus("PROCESS",PcbBranchStatus.REVIEWING);
-        assertThat(tasks.findById(TASK).getStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
-        assertThat(flows.findByTaskId(TASK)).hasSize(logs);
-        assertThat(todos.list(PROCESS)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW).doesNotContain(MyTaskAction.REVIEW));
-        assertThatThrownBy(()->workflow.transition(TASK,WorkflowAction.COMPLETE_PROCESS_REVIEW,"提交",DESIGNER)).isInstanceOf(BusinessException.class);
-        mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId",PROCESS)
-                        .contentType("application/json").content("{\"actions\":[\"COMPLETE_PROCESS_REVIEW\"]}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_PENDING_ASSIGNMENT"));
+        mvc.perform(post("/tasks/{id}/opinions/no-opinion",TASK).header("userId",DESIGNER).header("userName","设计者")
+                        .contentType("application/json").content("{\"reviewRole\":\"PROCESS\",\"opinionType\":\"REVIEW\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/tasks/{id}/opinions/no-opinion",TASK).header("userId",PROCESS).header("userName","工艺专家")
+                        .contentType("application/json").content("{\"reviewRole\":\"PROCESS\",\"opinionType\":\"REVIEW\"}"))
+                .andExpect(status().isOk());
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
+        assertThat(flows.findByTaskId(TASK)).hasSize(logs + 1);
+        assertThat(todos.list(PROCESS)).noneSatisfy(t->assertThat(t.id()).isEqualTo(TASK));
+        assertWaitingForDesigner();
     }
+
+    @Test void pcbLeaderCannotAssignUntilDesignerExplicitlySubmitsFinishedBranches() throws Exception {
+        start(true,false); result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
+        assertWaitingForDesigner();
+        mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId","BMS001")
+                        .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_REVIEW\"],\"reviewerEmployeeNos\":[\"BMS006\"]}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId",PROCESS)
+                        .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_ASSIGNMENT\"]}"))
+                .andExpect(status().isForbidden());
+        assertWaitingForDesigner();
+        mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId",DESIGNER)
+                        .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_ASSIGNMENT\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_PENDING_ASSIGNMENT"));
+        assertThat(todos.list("BMS001")).anySatisfy(t->{ assertThat(t.id()).isEqualTo(TASK); assertThat(t.actions()).contains(MyTaskAction.ASSIGN_REVIEWERS); });
+        assertThat(flows.findByTaskId(TASK).stream().filter(f->"START_PCB_MATUAL_ASSIGNMENT".equals(f.getAction())).toList()).singleElement()
+                .satisfies(f->assertThat(f.getOperateEmployeeNo()).isEqualTo(DESIGNER));
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(com.bms.workflow.domain.StructureWorkflowAction.class)
+    void mainWorkflowRejectsEveryInternalStructureAction(com.bms.workflow.domain.StructureWorkflowAction action) throws Exception {
+        start(false,true);
+        int logs=flows.findByTaskId(TASK).size();
+        mvc.perform(post("/tasks/{id}/workflow/transitions", TASK).header("userId", ENGINEER)
+                        .contentType("application/json").content("{\"actions\":[\""+action.name()+"\"]}"))
+                .andExpect(status().isForbidden());
+        assertStatus("STRUCTURE", PcbBranchStatus.SELF_CHECK);
+        assertThat(flows.findByTaskId(TASK)).hasSize(logs);
+    }
+
+    @Test void structureEndpointRejectsMainActionAndRequiresSingleAction() throws Exception {
+        start(false,true);
+        for (String json : List.of("{\"action\":\"START_PCB_MATUAL_ASSIGNMENT\"}",
+                "{\"actions\":[\"SUBMIT_STRUCTURE_SELF_CHECK\"]}")) {
+            mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
+                            .contentType("application/json").content(json))
+                    .andExpect(status().isBadRequest());
+        }
+        assertStatus("STRUCTURE", PcbBranchStatus.SELF_CHECK);
+    }
+
+    @Test void structureEndpointEnforcesOrderedFinalUploadsAndLeavesMainFlowForDesigner() throws Exception {
+        start(false,true); structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
+        mvc.perform(post("/tasks/{id}/opinions/no-opinion",TASK).header("userId",CHECKER).header("userName","互检人")
+                        .contentType("application/json").content("{\"reviewRole\":\"STRUCTURE\",\"opinionType\":\"MUTUAL_CHECK_ITEM\"}"))
+                .andExpect(status().isOk());
+        assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
+        mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
+                        .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_ENGINEER_FILE\"}"))
+                .andExpect(status().isConflict());
+        files.uploadGrouped(TASK,Map.of(FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","designer.pdf","application/pdf",new byte[]{1}))),DESIGNER);
+        mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",DESIGNER)
+                        .contentType("application/json").content("{\"action\":\"UPLOAD_STRUCTURE_DESIGNER_FILE\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.branches[0].status").value("PENDING_ENGINEER_FILE"));
+        upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
+        mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
+                        .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_ENGINEER_FILE\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.branches[0].status").value("FINISHED"));
+        assertWaitingForDesigner();
+    }
+
+    @Test void taskListsExposeTheActualStructureMutualReviewerAndClearItOnReturn() throws Exception {
+        start(false,true);
+        mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer").value(org.hamcrest.Matchers.nullValue()));
+        structureMutual();
+        jdbc.update("UPDATE reviewer_whitelist SET display_name=?, department_name=? WHERE employee_no=?", "结构互检专家", "结构开发部", CHECKER);
+        jdbc.update("UPDATE review_task SET mutual_check_reviewer_employee_nos=? WHERE id=?", "BMS003", TASK);
+        mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.employeeNo").value(CHECKER))
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.reviewerName").value("结构互检专家"))
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.deptName").value("结构开发部"))
+                .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers[0].employeeNo").value("BMS003"));
+        mvc.perform(get("/tasks/{id}",TASK)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.structureMutualCheckReviewer.employeeNo").value(CHECKER))
+                .andExpect(jsonPath("$.data.structureMutualCheckReviewer.reviewerName").value("结构互检专家"));
+        mvc.perform(get("/tasks/my").header("userId",DESIGNER)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.employeeNo").value(CHECKER))
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.reviewerName").value("结构互检专家"));
+        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",ENGINEER);
+        mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test void finishedTasksKeepStructureReviewerEvenWhenWhitelistProfileIsRemoved() throws Exception {
+        start(false,true); structureMutual();
+        jdbc.update("UPDATE review_task SET task_status='FINISHED' WHERE id=?",TASK);
+        jdbc.update("UPDATE reviewer_whitelist SET delete_status=1 WHERE employee_no=?",CHECKER);
+        mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.employeeNo").value(CHECKER))
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer.reviewerName").value(CHECKER));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void taskListDoesNotExposeDeletedOrUnselectedStructureAssignments(boolean deleted) throws Exception {
+        start(false,true); structureMutual();
+        if (deleted) jdbc.update("UPDATE pcb_review_branch SET delete_status=1 WHERE task_id=?",TASK);
+        else jdbc.update("UPDATE review_task SET review_roles='PCB' WHERE id=?",TASK);
+        mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].structureMutualCheckReviewer").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void branchValidationFailureRollsBackOpinionCompletionAndCanBeRetried(boolean process) {
+        start(process,!process);
+        if (!process) structureMutual();
+        ReviewRole role=process?ReviewRole.PROCESS:ReviewRole.STRUCTURE;
+        CheckScene scene=process?CheckScene.PROCESS_SELF:CheckScene.STRUCTURE_MUTUAL;
+        String actor=process?PROCESS:CHECKER;
+        leaf(scene,actor);
+        int opinionCount=opinionMapper.findByTaskId(TASK).size();
+        int logCount=flows.findByTaskId(TASK).size();
+        assertThatThrownBy(()->opinions.submitNoOpinion(TASK,role,OpinionType.REVIEW,actor,"专家"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("检查项");
+        assertThat(opinionMapper.findSubmissionsByTaskId(TASK)).noneMatch(r->r.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,role,actor));
+        assertThat(opinionMapper.findByTaskId(TASK)).hasSize(opinionCount);
+        assertThat(flows.findByTaskId(TASK)).hasSize(logCount);
+        assertStatus(role.name(),process?PcbBranchStatus.REVIEWING:PcbBranchStatus.MUTUAL_REVIEWING);
+        result(scene,actor,CheckResult.PASS);
+        opinions.submitNoOpinion(TASK,role,OpinionType.REVIEW,actor,"专家");
+        assertStatus(role.name(),process?PcbBranchStatus.FINISHED:PcbBranchStatus.PENDING_DESIGNER_FILE);
+        assertThat(flows.findByTaskId(TASK)).hasSize(logCount+1);
+    }
+
 }

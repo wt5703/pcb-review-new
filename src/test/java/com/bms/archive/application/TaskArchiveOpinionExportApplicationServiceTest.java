@@ -218,7 +218,7 @@ class TaskArchiveOpinionExportApplicationServiceTest {
     private ReviewOpinionRecord opinion(long id, ReviewRole reviewRole, TaskStatus stage, String raisedByEmployeeNo, String raisedByName,
                                         OpinionSeverity severity, String richText, String comment) {
         ReviewOpinionRecord record = new ReviewOpinionRecord();
-        record.setId(id); record.setReviewRole(reviewRole); record.setOpinionType(OpinionType.REVIEW); record.setReviewStage(stage); record.setRaisedByEmployeeNo(raisedByEmployeeNo); record.setRaisedByName(raisedByName); record.setSeverity(severity); record.setRichText(richText); record.setComment(comment);
+        record.setId(id); record.setReviewRole(reviewRole); record.setOpinionType(OpinionType.REVIEW); record.setRaisedByEmployeeNo(raisedByEmployeeNo); record.setRaisedByName(raisedByName); record.setSeverity(severity); record.setRichText(richText); record.setComment(comment);
         return record;
     }
 

@@ -14,7 +14,6 @@ import com.bms.review.infrastructure.OpinionConfirmationRecord;
 import com.bms.review.infrastructure.OpinionReplyRecord;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewOpinionRecord;
-import com.bms.review.infrastructure.ReviewSubmissionRecord;
 import com.bms.review.infrastructure.TaskCheckItemMapper;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskStatus;
@@ -49,17 +48,19 @@ public class OpinionApplicationService {
     private final TaskProcessorAuthorizationService taskProcessorAuthorizationService;
     private final TaskFlowMapper flowMapper;
     private final UserCenterUserProfileClient userProfileClient;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     @Autowired
     public OpinionApplicationService(ReviewOpinionMapper opinionMapper, ReviewTaskMapper taskMapper, TaskCheckItemMapper taskCheckItemMapper,
                                      TaskProcessorAuthorizationService taskProcessorAuthorizationService, TaskFlowMapper flowMapper,
-                                     UserCenterUserProfileClient userProfileClient) {
+                                     UserCenterUserProfileClient userProfileClient, org.springframework.context.ApplicationEventPublisher events) {
         this.opinionMapper = opinionMapper;
         this.taskMapper = taskMapper;
         this.taskCheckItemMapper = taskCheckItemMapper;
         this.taskProcessorAuthorizationService = taskProcessorAuthorizationService;
         this.flowMapper = flowMapper;
         this.userProfileClient = userProfileClient;
+        this.events = events;
     }
 
     /**
@@ -104,7 +105,6 @@ public class OpinionApplicationService {
         record.setTaskId(command.taskId());
         record.setReviewRole(command.reviewRole());
         record.setOpinionType(command.opinionType());
-        record.setReviewStage(TaskStatus.valueOf(task.getStatus()));
         record.setSourceItemId(command.sourceItemId());
         record.setSeverity(command.severity() == null ? OpinionSeverity.GENERAL : command.severity());
         record.setNoOpinion(false);
@@ -116,14 +116,14 @@ public class OpinionApplicationService {
         record.setRaisedByEmployeeNo(operatorEmployeeNo);
         record.setRaisedByName(operatorName);
         record.setStatus(OpinionStatus.PENDING_REPLY.name());
-        opinionMapper.deleteReviewerSubmission(command.taskId(), record.getReviewStage(), command.reviewRole(), operatorEmployeeNo);
+        opinionMapper.deleteReviewerSubmission(command.taskId(), TaskStatus.valueOf(task.getStatus()), command.reviewRole(), operatorEmployeeNo);
         opinionMapper.insert(record);
         return toView(record);
     }
 
     /**
      * 评审人确认当前阶段的评审结果已经提交完毕。没有提出意见时保存一条无意见记录；
-     * 已提出意见时，必须等本人该阶段的全部意见均确认通过或撤回，且没有草稿后才允许提交。
+     * 已提出意见时，必须等本人该专业的全部意见均确认通过或撤回，且没有草稿后才允许提交。
      */
     @Transactional
     public OpinionView submitNoOpinion(long taskId, ReviewRole reviewRole, OpinionType opinionType,
@@ -160,13 +160,12 @@ public class OpinionApplicationService {
             return toView(previousNoOpinion);
         }
 
-        // 没有提出具体意见时，保存无意见记录，保证该阶段的提交结果可审计、可追溯。
+        // 没有提出具体意见时，保存无意见记录，保证无意见结果可审计、可追溯。
         ReviewOpinionRecord record = new ReviewOpinionRecord();
         record.setId(opinionMapper.nextOpinionId());
         record.setTaskId(taskId);
         record.setReviewRole(reviewRole);
         record.setOpinionType(opinionType);
-        record.setReviewStage(TaskStatus.valueOf(task.getStatus()));
         record.setSeverity(OpinionSeverity.GENERAL);
         record.setNoOpinion(true);
         record.setComment("无意见，确认提交");
@@ -177,15 +176,6 @@ public class OpinionApplicationService {
         opinionMapper.insert(record);
         recordSubmission(taskId, operatorEmployeeNo, reviewRole);
         return toView(record);
-    }
-
-    @Transactional
-    public OpinionView submitNoOpinion(long taskId, String operatorEmployeeNo, String operatorName) {
-        taskMapper.lockById(taskId);
-        var task = requireOpenTask(taskId);
-        var roles = activeRolesForReviewer(task, operatorEmployeeNo);
-        if (roles.size() != 1) throw new BusinessException(ErrorCode.OPINION_STATUS_CONFLICT, "无法确定当前阶段的评审角色");
-        return submitNoOpinion(taskId, roles.get(0), OpinionType.REVIEW, operatorEmployeeNo, operatorName);
     }
 
     /** 编辑仅限尚未被设计者答复的本人意见，防止改变已进入闭环的评审事实。 */
@@ -290,22 +280,11 @@ public class OpinionApplicationService {
         return toView(opinion);
     }
 
-    public List<OpinionView> list(long taskId, OpinionSeverity severity, OpinionStatus status, ReviewRole reviewRole,
-                                  OpinionType opinionType, String scene, String operatorEmployeeNo) {
-        return listInStage(taskId, severity, status, options(reviewRole), options(opinionType), currentOpinionStage(requireTask(taskId)), scene, operatorEmployeeNo);
-    }
-
-    private List<OpinionView> listInStage(long taskId, OpinionSeverity severity, OpinionStatus status, List<ReviewRole> reviewRole,
-                                         List<OpinionType> opinionType, TaskStatus reviewStage, String scene, String operatorEmployeeNo) {
-        boolean reviewWorkspace = "REVIEW_WORKSPACE".equalsIgnoreCase(scene);
+    private List<OpinionView> opinionsForSummary(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
         List<ReviewOpinionRecord> records = opinionMapper.findByTaskId(taskId).stream()
                 .filter(item -> !item.isNoOpinion() && !item.isDraft())
-                .filter(item -> severity == null || severity == item.getSeverity())
-                .filter(item -> status == null || status.name().equals(item.getStatus()))
                 .filter(item -> reviewRole == null || reviewRole.isEmpty() || reviewRole.contains(item.getReviewRole()))
                 .filter(item -> opinionType == null || opinionType.isEmpty() || opinionType.contains(item.getOpinionType()))
-                .filter(item -> reviewStage == null || reviewStage == item.getReviewStage())
-                .filter(item -> !reviewWorkspace || operatorEmployeeNo.equals(item.getRaisedByEmployeeNo()))
                 .sorted(java.util.Comparator.comparing(ReviewOpinionRecord::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
                         .thenComparing(ReviewOpinionRecord::getId, java.util.Comparator.reverseOrder())).toList();
         Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
@@ -321,13 +300,13 @@ public class OpinionApplicationService {
         int normalizedPageSize = pageSize == null ? 20 : pageSize;
         if (normalizedPageNum < 1 || normalizedPageSize < 1 || normalizedPageSize > 100)
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见分页参数不合法");
-        TaskStatus reviewStage = currentOpinionStage(requireTask(taskId));
+        requireTask(taskId);
         String raisedByEmployeeNo = "REVIEW_WORKSPACE".equalsIgnoreCase(scene) ? operatorEmployeeNo : null;
         String statusName = status == null ? null : status.name();
-        long total = opinionMapper.countPage(taskId, severity, statusName, reviewRole, opinionType, reviewStage, raisedByEmployeeNo);
+        long total = opinionMapper.countPage(taskId, severity, statusName, reviewRole, opinionType, raisedByEmployeeNo);
         long offset = (long) (normalizedPageNum - 1) * normalizedPageSize;
         List<ReviewOpinionRecord> records = total == 0 ? List.of()
-                : opinionMapper.findPage(taskId, severity, statusName, reviewRole, opinionType, reviewStage,
+                : opinionMapper.findPage(taskId, severity, statusName, reviewRole, opinionType,
                 raisedByEmployeeNo, offset, normalizedPageSize);
         Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
                 records.stream().map(ReviewOpinionRecord::getRaisedByEmployeeNo).toList());
@@ -335,33 +314,14 @@ public class OpinionApplicationService {
                 records.stream().map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles))).toList());
     }
 
-    public List<OpinionView> list(long taskId, String operatorEmployeeNo) {
-        return list(taskId, null, null, null, null, "DESIGNER_REPLY", operatorEmployeeNo);
-    }
-
-    public OpinionSummary summary(long taskId, ReviewRole reviewRole, OpinionType opinionType) {
-        return summaryFiltered(taskId, options(reviewRole), options(opinionType));
-    }
-
-    private static <T> List<T> options(T value) { return value == null ? List.of() : List.of(value); }
-
     public OpinionSummary summaryFiltered(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
         ReviewTaskRecord task = requireTask(taskId);
-        List<OpinionView> opinions = listInStage(taskId, null, null, reviewRole, opinionType, currentOpinionStage(task), "DESIGNER_REPLY", null);
+        List<OpinionView> opinions = opinionsForSummary(taskId, reviewRole, opinionType);
         return new OpinionSummary(opinions.size(), count(opinions, OpinionStatus.PENDING_REPLY), count(opinions, OpinionStatus.PENDING_CONFIRMATION),
                 count(opinions, OpinionStatus.CONFIRMED_PASS), count(opinions, OpinionStatus.CONFIRMED_REJECTED), count(opinions, OpinionStatus.WITHDRAWN),
                 opinions.stream().filter(item -> item.status() == OpinionStatus.PENDING_CONFIRMATION || item.status() == OpinionStatus.CONFIRMED_REJECTED)
                         .map(item -> new OutstandingOpinionView(item.id(), item.comment(), item.raisedByEmployeeNo(), item.raisedByName(), item.status())).toList(),
                 unsubmittedReviewers(task, reviewRole));
-    }
-
-    /** 阶段只取数据库任务状态；待分配、待结束及已关闭等状态展示全部阶段，避免详情意见消失。 */
-    private TaskStatus currentOpinionStage(ReviewTaskRecord task) {
-        TaskStatus status = TaskStatus.valueOf(task.getStatus());
-        return switch (status) {
-            case PCB_EXPERT_REVIEWING, SCHEMATIC_REVIEWING, PCB_PROCESS_STRUCTURE_REVIEWING, MUTUAL_CHECK_REVIEWING -> status;
-            default -> null;
-        };
     }
 
     private void requireReviewActor(ReviewTaskRecord task, ReviewRole role, String operator, boolean completion) {
@@ -378,8 +338,7 @@ public class OpinionApplicationService {
 
     private List<ReviewOpinionRecord> opinionsRaisedByReviewer(ReviewTaskRecord task, ReviewRole role, String reviewer) {
         return opinionMapper.findByTaskId(task.getId()).stream()
-                .filter(item -> reviewer.equals(item.getRaisedByEmployeeNo()) && role == item.getReviewRole()
-                        && TaskStatus.valueOf(task.getStatus()) == item.getReviewStage()).toList();
+                .filter(item -> reviewer.equals(item.getRaisedByEmployeeNo()) && role == item.getReviewRole()).toList();
     }
 
     /** 完成按阶段和角色记录，类型筛选只影响意见统计，不拆分完成次数。 */
@@ -461,10 +420,10 @@ public class OpinionApplicationService {
         }
     }
 
-    /** 记录当前阶段的评审完成状态，并释放专家待办或推进对应分支。 */
-    /** 评审域只保存完成事实，流程状态及处理人由 workflow 显式推进时维护。 */
+    /** 保存完成事实并发布同步事件；流程状态及处理人由 workflow 维护，失败时一并回滚。 */
     private void recordSubmission(long taskId, String reviewer, ReviewRole role) {
         opinionMapper.insertSubmission(taskId,TaskStatus.valueOf(requireTask(taskId).getStatus()),role,reviewer);
+        events.publishEvent(new ReviewCompletedEvent(taskId, role, reviewer));
     }
 
     private List<ReviewRole> activeRolesForReviewer(ReviewTaskRecord task, String reviewer) {
@@ -561,9 +520,6 @@ public class OpinionApplicationService {
                                       String comment, String richText, OpinionSeverity severity) { }
     public record UpdateOpinionCommand(String comment, String richText, OpinionSeverity severity) { }
     public record ReplyOpinionCommand(ReplyType replyType, String reason) {
-        public ReplyOpinionCommand(ReplyType replyType, String reason, Long ignoredFileVersionId) {
-            this(replyType, reason);
-        }
     }
 
     public record ConfirmOpinionCommand(boolean passed, String comment) {
@@ -574,12 +530,11 @@ public class OpinionApplicationService {
     public record OpinionView(Long id, Long taskId,
                               @Schema(description = "意见专业：EMC、硬件、结构、工艺、PCB，对应 ReviewRole 五个值") ReviewRole reviewRole,
                               @Schema(description = "REVIEW 评审意见；MUTUAL_CHECK_ITEM 互检单意见；EXTRA 额外意见") OpinionType opinionType,
-                              @Schema(description = "意见产生时的流程阶段，由后端记录，与意见分类独立") TaskStatus reviewStage,
                               @Schema(description = "互检单意见关联的任务检查项实例 ID；评审意见为空") Long sourceItemId, String comment, String richText,
                               String raisedByEmployeeNo, String raisedByName, OpinionSeverity severity, java.time.LocalDateTime createdAt,
                               OpinionStatus status, List<ReplyView> replies) {
         static OpinionView from(ReviewOpinionRecord record, String raisedByName, List<ReplyView> replies) {
-            return new OpinionView(record.getId(), record.getTaskId(), record.getReviewRole(), record.getOpinionType(), record.getReviewStage(), record.getSourceItemId(),
+            return new OpinionView(record.getId(), record.getTaskId(), record.getReviewRole(), record.getOpinionType(), record.getSourceItemId(),
                     record.getComment(), record.getRichText(), record.getRaisedByEmployeeNo(), raisedByName, record.getSeverity(), record.getCreatedAt(),
                     OpinionStatus.valueOf(record.getStatus()), replies);
         }

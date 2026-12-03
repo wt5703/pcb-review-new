@@ -4,7 +4,6 @@ import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
 import com.bms.file.infrastructure.ResourceServiceClient;
-import com.bms.task.infrastructure.TaskAssignmentAccessMapper;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.task.domain.TaskStatus;
@@ -13,7 +12,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,15 +29,11 @@ import static org.mockito.Mockito.when;
 class FileApplicationServiceTest {
     private final ReviewFileMapper fileMapper = mock(ReviewFileMapper.class);
     private final ReviewTaskMapper taskMapper = mock(ReviewTaskMapper.class);
-    private final TaskAssignmentAccessMapper accessMapper = mock(TaskAssignmentAccessMapper.class);
     private final ResourceServiceClient resourceServiceClient = mock(ResourceServiceClient.class);
-    private final com.bms.notification.application.ReviewMailNotificationApplicationService mailService =
-            mock(com.bms.notification.application.ReviewMailNotificationApplicationService.class);
-    private final FileApplicationService service = new FileApplicationService(fileMapper, taskMapper, accessMapper,
-            resourceServiceClient, mailService);
+    private final FileApplicationService service = new FileApplicationService(fileMapper, taskMapper, resourceServiceClient);
 
     @Test
-    void shouldNotSendMailWhenALaterGroupFailsToUpload() {
+    void shouldReportFailureWhenALaterGroupFailsToUpload() {
         var task = taskRecord();
         task.setReviewType("PCB");
         task.setStatus("PCB_PROCESS_STRUCTURE_REVIEWING");
@@ -54,7 +48,6 @@ class FileApplicationServiceTest {
         groups.put(FileCategory.STRUCTURE, List.of(multipart("second.zip", "second")));
         assertThatThrownBy(() -> service.uploadGrouped(1L, groups, "10"))
                 .hasMessage("上传失败");
-        org.mockito.Mockito.verifyNoInteractions(mailService);
         verify(fileMapper).insert(any());
     }
 
@@ -82,7 +75,6 @@ class FileApplicationServiceTest {
         ReviewFileRecord file = record(101L, "md5-a");
         when(fileMapper.findById(101L)).thenReturn(file);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
-        when(accessMapper.isAssignedToTask(1L, "20")).thenReturn(true);
         when(resourceServiceClient.download("BMS.pcb", "mock-file-1")).thenReturn(new byte[] { 1 });
 
         FileApplicationService.DownloadContent download = service.downloadFile(101L, "20");

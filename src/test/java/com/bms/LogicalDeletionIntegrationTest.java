@@ -4,7 +4,6 @@ import com.bms.archive.infrastructure.TaskArchiveSnapshotMapper;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.notification.infrastructure.NotificationSendRecordMapper;
 import com.bms.notification.infrastructure.OutboxEventMapper;
-import com.bms.review.domain.OpinionType;
 import com.bms.review.domain.ReviewRole;
 import com.bms.task.domain.TaskStatus;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
@@ -59,7 +58,7 @@ class LogicalDeletionIntegrationTest {
     @Test
     void taskDeletionPreservesAllRelatedRowsAndPreventsReadsAndOrdinaryUpdates() {
         insertTask();
-        jdbc.update("INSERT INTO review_opinion (id,task_id,review_stage,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (99101,99100,'PCB_EXPERT_REVIEWING','PCB','REVIEW','GENERAL','R','专家','PENDING_REPLY')");
+        jdbc.update("INSERT INTO review_opinion (id,task_id,review_role,opinion_type,severity,raised_by_employee_no,raised_by_name,opinion_status) VALUES (99101,99100,'PCB','REVIEW','GENERAL','R','专家','PENDING_REPLY')");
         jdbc.update("INSERT INTO opinion_reply (id,opinion_id,reply_type,replied_by_employee_no,reply_no) VALUES (99102,99101,'ACCEPT','D',1)");
         jdbc.update("INSERT INTO opinion_confirmation (id,opinion_id,reply_id,passed,confirmed_by_employee_no) VALUES (99103,99101,99102,TRUE,'R')");
         opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB, "R");

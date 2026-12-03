@@ -51,12 +51,9 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(user(2L, "BMS002", "刘满红", "liu@bms.example.com"));
         when(whitelistMapper.findActiveByEmployeeNo("BMS003")).thenReturn(user(3L, "BMS003", "章俊", "zhang@bms.example.com"));
         when(fileMapper.findById(101L)).thenReturn(file(101L, "初版PCB.zip", "PCB"));
-        ReviewTask task = ReviewTask.draft(10L, ReviewType.PCB, "任务", "BMS", "BMS009", "设计者", "P1", "BMU", LocalDate.now(),
-                "BMS009", "组长", List.of(ReviewRole.PCB, ReviewRole.EMC, ReviewRole.PROCESS),
-                List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of("BMS001")),
+        ReviewTask task = ReviewTask.restore(10L, ReviewType.PCB, "任务", "", "BMS", "BMS009", "设计者", "P1", "BMU", LocalDate.now(), "BMS009", "组长", List.of(ReviewRole.PCB, ReviewRole.EMC, ReviewRole.PROCESS), List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of("BMS001")),
                         new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS002")),
-                        new TaskReviewerAssignment(ReviewRole.PROCESS, List.of("BMS003"))), null);
-        task.addInitialFile(101L);
+                        new TaskReviewerAssignment(ReviewRole.PROCESS, List.of("BMS003"))), null, com.bms.task.domain.TaskStatus.DRAFT, List.of(101L), com.bms.task.domain.TaskReviewOptions.EMPTY);
 
         service.enqueueTaskCreated(task);
 

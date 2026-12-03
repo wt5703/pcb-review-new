@@ -11,9 +11,9 @@ import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.review.infrastructure.ReviewOpinionRecord;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignmentCodec;
-import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
+import com.bms.task.domain.TaskStatus;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.ClientAnchor;
@@ -35,11 +35,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -90,7 +88,7 @@ public class TaskArchiveOpinionExportApplicationService {
 
     private Map<ReviewRole, List<ExportRow>> exportRows(ReviewTaskRecord task, List<ReviewRole> configuredRoles) {
         Map<ReviewRole, List<ExportRow>> result = emptyRowsByConfiguredRole(configuredRoles);
-        taskOpinions(task.getId()).stream().filter(opinion -> !opinion.isDraft()).filter(this::isExpertOpinion)
+        taskOpinions(task.getId()).stream().filter(opinion -> !opinion.isDraft())
                 .sorted(Comparator.comparing(ReviewOpinionRecord::getId)).forEach(opinion ->
                         addRows(result, configuredRoles, rolesForOpinion(opinion, configuredRoles), rowsForOpinion(opinion)));
         return result.isEmpty() ? Map.of(ReviewRole.HARDWARE, List.of()) : result;
@@ -104,7 +102,6 @@ public class TaskArchiveOpinionExportApplicationService {
         Map<ReviewRole, List<SchematicExportRow>> result = emptyRowsByConfiguredRole(configuredRoles);
         taskOpinions(task.getId()).stream()
                 .filter(opinion -> !opinion.isDraft())
-                .filter(opinion -> opinion.getReviewStage() == TaskStatus.SCHEMATIC_REVIEWING)
                 .sorted(Comparator.comparing(ReviewOpinionRecord::getId))
                 .forEach(opinion -> addRows(result, configuredRoles, rolesForOpinion(opinion, configuredRoles),
                         schematicRowsForOpinion(opinion, reviewObject, responsiblePerson)));
@@ -148,11 +145,6 @@ public class TaskArchiveOpinionExportApplicationService {
         }).toList();
     }
 
-    private boolean isExpertOpinion(ReviewOpinionRecord opinion) {
-        return opinion.getReviewStage() == TaskStatus.PCB_EXPERT_REVIEWING
-                || opinion.getReviewStage() == TaskStatus.SCHEMATIC_REVIEWING
-                || opinion.getReviewStage() == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
-    }
 
     /** MyBatis 正常返回空集合；这里额外兼容测试桩或历史实现返回 null 的情况。 */
     private List<ReviewOpinionRecord> taskOpinions(long taskId) {

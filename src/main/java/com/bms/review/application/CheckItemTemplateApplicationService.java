@@ -45,11 +45,6 @@ public class CheckItemTemplateApplicationService {
         this.templateMapper = templateMapper;
     }
 
-    public TemplateExistenceView checkExistence(com.bms.task.domain.ReviewType type) { return checkExistence(CheckTemplateType.valueOf(type.name())); }
-    public TemplateListView get(com.bms.task.domain.ReviewType type) { return get(CheckTemplateType.valueOf(type.name())); }
-    public ImportResult importWorkbook(byte[] bytes, com.bms.task.domain.ReviewType type) { return importWorkbook(bytes, CheckTemplateType.valueOf(type.name()), false); }
-    @Transactional
-    public ImportResult importWorkbook(byte[] bytes, com.bms.task.domain.ReviewType type, boolean confirmed) { return importWorkbook(bytes, CheckTemplateType.valueOf(type.name()), confirmed); }
 
     private void requireConcreteTemplateType(CheckTemplateType reviewType) {
         if (reviewType == CheckTemplateType.ECN) {
@@ -69,10 +64,6 @@ public class CheckItemTemplateApplicationService {
         return new TemplateExistenceView(reviewType, !records.isEmpty(), categoryCount, itemCount);
     }
 
-    /** 兼容应用层已有调用：未显式确认时绝不替换已有模板。 */
-    public ImportResult importWorkbook(byte[] workbookBytes, CheckTemplateType reviewType) {
-        return importWorkbook(workbookBytes, reviewType, false);
-    }
 
     /**
      * 按模板类型导入互检单 Excel：PCB、EMC、工艺、结构读取“类别、检查项”，原理图读取“检查项类别、检查内容”。
@@ -534,9 +525,6 @@ public class CheckItemTemplateApplicationService {
     }
 
     public record CreateCategoryCommand(CheckTemplateType reviewType, Long topLevelCheckItemId, String categoryName, List<CreateItemCommand> items) {
-        public CreateCategoryCommand(com.bms.task.domain.ReviewType type, Long root, String name, List<CreateItemCommand> items) {
-            this(type == null ? null : CheckTemplateType.valueOf(type.name()), root, name, items);
-        }
     }
     public record CreateItemCommand(String itemName) { }
     public record UpdateTemplateCommand(long itemId, String itemName, List<UpdateItemCommand> items,

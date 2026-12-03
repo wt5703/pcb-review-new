@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,15 +44,13 @@ class MyTaskApplicationServiceTest {
         first.setProjectName("项目"); second.setProjectName("项目");
         second.setHasReviewOpinions(true);
         when(taskMapper.findAllUnfinished()).thenReturn(List.of(second, first));
-        var page = service.list("BMS010", new TaskApplicationService.TaskQuery("PCB", "P-", "项目", "BMS010",
-                ReviewType.PCB, List.of(TaskStatus.PCB_EXPERT_REVIEWING), 1, 1, null));
+        var page = service.list("BMS010", new TaskApplicationService.TaskQuery("PCB", "P-", "项目", "BMS010", ReviewType.PCB, List.of(TaskStatus.PCB_EXPERT_REVIEWING), 1, 1, null));
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).singleElement().satisfies(item -> {
             assertThat(item.id()).isEqualTo(2L);
             assertThat(item.designerAction()).isEqualTo(TaskApplicationService.DesignerAction.TERMINATE);
         });
-        var next = service.list("BMS010", new TaskApplicationService.TaskQuery("PCB", "P-", "项目", "BMS010",
-                ReviewType.PCB, List.of(TaskStatus.PCB_EXPERT_REVIEWING), 2, 1, null));
+        var next = service.list("BMS010", new TaskApplicationService.TaskQuery("PCB", "P-", "项目", "BMS010", ReviewType.PCB, List.of(TaskStatus.PCB_EXPERT_REVIEWING), 2, 1, null));
         assertThat(next.items().get(0).designerAction()).isEqualTo(TaskApplicationService.DesignerAction.WITHDRAW);
     }
 

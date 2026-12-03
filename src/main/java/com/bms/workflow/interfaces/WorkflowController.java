@@ -49,35 +49,26 @@ public class WorkflowController {
         this.transitionRequestMapper = transitionRequestMapper;
     }
 
-    @GetMapping("/tasks/{taskId}/workflow/branches")
-    @Operation(summary="查询工艺结构分支进度", description="version=1 表示历史流程，branches 为空；version=2 使用新分支。未开启分支不返回记录，是否选中仍以任务 reviewRoles 为准。结构工程师、组长、互检人及当前轮次在此回显。所有人可查询。")
-    ApiResponse<BranchProgressView> branches(@PathVariable long taskId, HttpServletRequest request) {
-        return ApiResponse.ok(new BranchProgressView(branches.version(taskId), branches.views(taskId)), traceId(request));
-    }
     record BranchProgressView(@Schema(description="可选分支流程版本，1历史，2新版") int version,
             @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.PcbBranchApplicationService.BranchView> branches) { }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/transitions", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "按业务动作推进任务流程", description = """
-            <b>传参说明</b><br/>
-            新版结构分支：SUBMIT_STRUCTURE_SELF_CHECK 由结构工程师提交合格自检并以 reviewerEmployeeNos 单选结构组长；ASSIGN_STRUCTURE_MUTUAL_REVIEWER 由该组长单选不同于工程师的结构互检人员。两者均从 STRUCTURE_EXPERT 白名单选择，不随动作传文件。<br/>
-            结构互检完成后依次上传 STRUCTURE（PCB设计者）及 STRUCTURE_EXPERT（结构工程师），每次上传后须调用对应流程动作显式推进；开启 PCB 互检分配前所有已选分支必须完成。<br/>
-            所有流程推进均使用 application/json。CREATE 不调用本接口，创建任务请调用任务提交接口。<br/>
-            本接口只接收 application/json，不接收文件；先上传文件，再推进流程。<br/>
-            1. PCB 首轮 HARDWARE、PCB、EMC 中已选角色全部专家点击评审完成后，设计者传 SUBMIT_PCB_EXPERT_REVIEW。所选工艺、结构分支同时开启，分别要求设计者已上传 PROCESS、STRUCTURE；均未选则直接进入待分配PCB互检单。兼容旧的工艺/结构动作，但不会只开启已选分支中的一条。<br/>
-            2. 意见接口仅记录完成结果。全部工艺专家确认完成后，由工艺专家传 COMPLETE_PROCESS_REVIEW 显式结束分支。结构专家确认完成后传 SUBMIT_STRUCTURE_SELF_CHECK + reviewerEmployeeNos 单选结构组长，流程接口校验自检合格或不适用、初始 STRUCTURE_EXPERT 文件、全部意见闭环及完成记录，再推进到待分配互检单。<br/>
-            3. 结构小组长传 ASSIGN_STRUCTURE_MUTUAL_REVIEWER + reviewerEmployeeNos 单选另一位结构白名单人员。互检人员先确认评审完成，再传 COMPLETE_STRUCTURE_MUTUAL_REVIEW；设计者上传 STRUCTURE 后传 UPLOAD_STRUCTURE_DESIGNER_FILE，随后工程师上传 STRUCTURE_EXPERT 并传 COMPLETE_STRUCTURE_REVIEW 结束结构分支。文件上传接口不推进节点。所有已选可选分支结束后自动进入 PCB 互检分配。<br/>
-            4. PCB 组长传 START_PCB_MATUAL_REVIEW + reviewerEmployeeNos（严格单选）；任务指定的原理图组长传 START_SCHEMATIC_MATUAL_REVIEW + reviewerEmployeeNos。<br/>
-            5. 原理图互检全员完成且设计者在当前轮次上传 HARDWARE 后，设计者传 START_SCHEMATIC_EXPERT_ASSIGNMENT；经理传 START_SCHEMATIC_EXPERT_REVIEW + reviewerAssignments，只分配已选择的 HARDWARE 专家，保留创建任务时指定的 EMC 专家。仅选 EMC 时不传 reviewerAssignments。<br/>
-            6. PCB 互检、原理图专家评审的全部专家均点击评审完成，相关 REVIEW、MUTUAL_CHECK_ITEM、EXTRA 意见全部通过或撤回，设计者在当前轮次上传最新 PCB/HARDWARE 后，传 PENDING_FINISH 进入待审核。组长与硬件部经理分别传 FINISH，两者均审核通过后结束。<br/>
-            单条意见全部通过不能代替评审完成。流程成功后发送对应通知，uploadGrouped 不发送通知。返回的主状态编码保留，列表、详情和我的任务的 statuses 数组用于并行状态展示。
-            """)
+    @Operation(summary = "推进任务主流程", description = "仅接收 application/json，不接收文件。请求不传 WorkflowAction，后端根据任务状态、评审类型、已选评审角色、操作人、分支状态和人员参数推导唯一流程动作。设计者提交首轮专家评审后，后端按已选 PROCESS/STRUCTURE 和文件开启对应分支；可选分支完成后由设计者提交进入 PCB 互检分配。组长分配互检人员、原理图经理分配硬件专家时只传人员数据。设计者提交终版后进入待审核，组长和经理确认结束。意见完成统一调用 no-opinion 接口，结构内部动作使用 /workflow/structure/transitions。本接口不接收动作枚举。")
     ApiResponse<WorkflowApplicationService.WorkflowView> transition(@PathVariable long taskId,
             @Valid @RequestBody TransitionRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         var transition = transitionRequestMapper.map(request);
         var result = workflowApplicationService.transition(taskId, transition, employeeNo);
         return ApiResponse.ok(result, traceId(servletRequest));
+    }
+
+    @PostMapping(value = "/tasks/{taskId}/workflow/structure/transitions", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "推进结构评审分支", description = "action 单值。1 SUBMIT_STRUCTURE_SELF_CHECK：工程师确认评审完成、自检合格或不适用并上传初始 STRUCTURE_EXPERT 后选择组长；2 ASSIGN_STRUCTURE_MUTUAL_REVIEWER：组长选择不同于工程师的互检人；结构互检人通过意见 no-opinion 接口确认完成后转待设计者上传文件；3 UPLOAD_STRUCTURE_DESIGNER_FILE：设计者上传本轮 STRUCTURE 终版后提交；4 SUBMIT_STRUCTURE_ENGINEER_FILE：工程师上传本轮 STRUCTURE_EXPERT 装配终版后提交。文件上传不自动推进，两个终版步骤必须顺序执行。本接口只改变结构分支，返回各分支最新进度。")
+    ApiResponse<BranchProgressView> transitionStructure(@PathVariable long taskId,
+            @Valid @RequestBody StructureTransitionRequest request,
+            @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
+        branches.transitionStructure(taskId, request.action(), request.reviewerEmployeeNos(), employeeNo);
+        return ApiResponse.ok(new BranchProgressView(branches.version(taskId), branches.views(taskId)), traceId(servletRequest));
     }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/withdraw", consumes = MediaType.APPLICATION_JSON_VALUE)
