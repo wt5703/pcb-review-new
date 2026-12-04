@@ -29,7 +29,7 @@ import java.util.UUID;
 @Service
 public class FileApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewFileMapper fileMapper;
     private final ReviewTaskMapper taskMapper;
@@ -384,3 +384,4 @@ public class FileApplicationService {
     }
 
 }
+

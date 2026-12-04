@@ -40,7 +40,7 @@ import java.util.stream.Collectors;
 @Service
 public class OpinionApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewOpinionMapper opinionMapper;
     private final ReviewTaskMapper taskMapper;
@@ -573,3 +573,4 @@ public class OpinionApplicationService {
     public record OutstandingReviewerView(String reviewerEmployeeNo, String reviewerName, String reviewRole, String processStatus) { }
 
 }
+

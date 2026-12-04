@@ -37,7 +37,7 @@ import java.util.LinkedHashSet;
 @Service
 public class TaskCheckItemApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
     private record CheckContext(String scene, String owner, int round, String templateType, ReviewRole reviewRole) { }
     private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE); }
     private List<TaskCheckItemRecord> records(long taskId, CheckContext context) {
@@ -498,3 +498,4 @@ public class TaskCheckItemApplicationService {
         }
     }
 }
+

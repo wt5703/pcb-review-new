@@ -19,9 +19,9 @@ import java.util.*;
 
 import static com.bms.workflow.domain.PcbBranchStatus.*;
 
-/** 固定的工艺、结构两条分支。主流程不变，所有修改均在任务行锁下执行。 */
+/** 结构评审分支流程服务；主流程由 WorkflowApplicationService 负责，所有修改均在任务行锁下执行。 */
 @Service
-public class PcbBranchApplicationService {
+public class StructureWorkflowApplicationService {
     private final PcbBranchMapper branches;
     private final ReviewTaskMapper tasks;
     private final ReviewOpinionMapper opinions;
@@ -31,7 +31,7 @@ public class PcbBranchApplicationService {
     private final ReviewerWhitelistApplicationService whitelist;
     private final ReviewFileMapper files;
 
-    public PcbBranchApplicationService(PcbBranchMapper branches, ReviewTaskMapper tasks, ReviewOpinionMapper opinions,
+    public StructureWorkflowApplicationService(PcbBranchMapper branches, ReviewTaskMapper tasks, ReviewOpinionMapper opinions,
             TaskCheckItemMapper checks, CheckItemTemplateMapper templates, TaskFlowMapper flows,
             ReviewerWhitelistApplicationService whitelist, ReviewFileMapper files) {
         this.branches=branches; this.tasks=tasks; this.opinions=opinions; this.checks=checks;
@@ -127,6 +127,21 @@ public class PcbBranchApplicationService {
     }
 
     /** 结构内部推进独立于任务主流程，每次只执行一个动作。 */
+    @Transactional
+    public void transitionStructure(long taskId, List<String> employeeNos, String operator) {
+        tasks.lockById(taskId);
+        ReviewTaskRecord task = requireActive(taskId);
+        PcbBranchRecord branch = requireBranch(task, "STRUCTURE");
+        StructureWorkflowAction action = switch (branch.getStatus()) {
+            case SELF_CHECK -> StructureWorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK;
+            case PENDING_ASSIGNMENT -> StructureWorkflowAction.ASSIGN_STRUCTURE_MUTUAL_REVIEWER;
+            case PENDING_DESIGNER_FILE -> StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE;
+            case PENDING_ENGINEER_FILE -> StructureWorkflowAction.SUBMIT_STRUCTURE_ENGINEER_FILE;
+            default -> throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前结构分支状态不允许推进");
+        };
+        transitionStructure(taskId, action, employeeNos, operator);
+    }
+
     @Transactional
     public void transitionStructure(long taskId, com.bms.workflow.domain.StructureWorkflowAction structureAction, List<String> employeeNos, String operator) {
         require(structureAction!=null,"结构流程动作不能为空");
@@ -446,3 +461,4 @@ public class PcbBranchApplicationService {
         @Schema(description="结构互检人员工号") String reviewerEmployeeNo, @Schema(description="结构互检人员姓名") String reviewerName,
         @Schema(description="本轮是否已由结构工程师上传初始装配/结构文件，不表示终版已上传") boolean initialFilesUploaded) { }
 }
+

@@ -27,13 +27,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @com.bms.TestDatabase
-class PcbBranchIntegrationTest {
+class StructureWorkflowIntegrationTest {
     @Autowired ReviewTaskMapper tasks;
     @Autowired ReviewOpinionMapper opinionMapper;
     @Autowired TaskCheckItemMapper items;
     @Autowired TaskCheckItemApplicationService checks;
     @Autowired OpinionApplicationService opinions;
-    @Autowired PcbBranchApplicationService branches;
+    @Autowired StructureWorkflowApplicationService branches;
     @Autowired WorkflowApplicationService workflow;
     @Autowired FileApplicationService files;
     @Autowired ReviewFileMapper fileMapper;
@@ -491,7 +491,7 @@ class PcbBranchIntegrationTest {
                 "{\"actions\":[\"SUBMIT_STRUCTURE_SELF_CHECK\"]}")) {
             mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
                             .contentType("application/json").content(json))
-                    .andExpect(status().isBadRequest());
+                    .andExpect(status().isConflict());
         }
         assertStatus("STRUCTURE", PcbBranchStatus.SELF_CHECK);
     }
@@ -504,7 +504,7 @@ class PcbBranchIntegrationTest {
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
         mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
                         .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_ENGINEER_FILE\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isForbidden());
         files.uploadGrouped(TASK,Map.of(FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","designer.pdf","application/pdf",new byte[]{1}))),DESIGNER);
         mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",DESIGNER)
                         .contentType("application/json").content("{\"action\":\"UPLOAD_STRUCTURE_DESIGNER_FILE\"}"))
@@ -582,3 +582,4 @@ class PcbBranchIntegrationTest {
     }
 
 }
+

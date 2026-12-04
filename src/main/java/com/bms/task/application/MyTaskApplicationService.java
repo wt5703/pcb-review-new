@@ -33,7 +33,7 @@ public class MyTaskApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
     private TaskStatusViewService statusViews;
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewTaskMapper taskMapper;
     private final TaskAssignmentAccessMapper assignmentAccessMapper;
@@ -268,3 +268,4 @@ public class MyTaskApplicationService {
     public record WorkbenchTaskStatistics(int myTaskCount, int reviewingTaskCount, int pendingReplyTaskCount,
                                           int pendingConfirmationTaskCount, long finishedThisMonthCount) { }
 }
+

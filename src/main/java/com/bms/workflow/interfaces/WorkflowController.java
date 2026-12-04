@@ -38,7 +38,7 @@ import java.util.List;
 @Tag(name = "任务流程", description = "推进 PCB 或原理图评审任务的当前流程节点")
 public class WorkflowController {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final WorkflowApplicationService workflowApplicationService;
     private final WorkflowTransitionRequestMapper transitionRequestMapper;
@@ -50,7 +50,7 @@ public class WorkflowController {
     }
 
     record BranchProgressView(@Schema(description="可选分支流程版本，1历史，2新版") int version,
-            @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.PcbBranchApplicationService.BranchView> branches) { }
+            @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.StructureWorkflowApplicationService.BranchView> branches) { }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/transitions", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "推进任务主流程", description = "仅接收 application/json，不接收文件。请求不传 WorkflowAction，后端根据任务状态、评审类型、已选评审角色、操作人、分支状态和人员参数推导唯一流程动作。设计者提交首轮专家评审后，后端按已选 PROCESS/STRUCTURE 和文件开启对应分支；可选分支完成后由设计者提交进入 PCB 互检分配。组长分配互检人员、原理图经理分配硬件专家时只传人员数据。设计者提交终版后进入待审核，组长和经理确认结束。意见完成统一调用 no-opinion 接口，结构内部动作使用 /workflow/structure/transitions。本接口不接收动作枚举。")
@@ -63,11 +63,11 @@ public class WorkflowController {
     }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/structure/transitions", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "推进结构评审分支", description = "action 单值。1 SUBMIT_STRUCTURE_SELF_CHECK：工程师确认评审完成、自检合格或不适用并上传初始 STRUCTURE_EXPERT 后选择组长；2 ASSIGN_STRUCTURE_MUTUAL_REVIEWER：组长选择不同于工程师的互检人；结构互检人通过意见 no-opinion 接口确认完成后转待设计者上传文件；3 UPLOAD_STRUCTURE_DESIGNER_FILE：设计者上传本轮 STRUCTURE 终版后提交；4 SUBMIT_STRUCTURE_ENGINEER_FILE：工程师上传本轮 STRUCTURE_EXPERT 装配终版后提交。文件上传不自动推进，两个终版步骤必须顺序执行。本接口只改变结构分支，返回各分支最新进度。")
+    @Operation(summary = "推进结构评审分支", description = "不接收 action。后端根据结构分支当前状态和操作人推导动作：结构工程师自检后选择组长、结构组长分配互检人、设计者提交 STRUCTURE 终版、结构工程师提交 STRUCTURE_EXPERT 装配终版。文件上传不自动推进，两个终版步骤必须顺序执行。本接口只推进结构分支。")
     ApiResponse<BranchProgressView> transitionStructure(@PathVariable long taskId,
             @Valid @RequestBody StructureTransitionRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
-        branches.transitionStructure(taskId, request.action(), request.reviewerEmployeeNos(), employeeNo);
+        branches.transitionStructure(taskId, request.reviewerEmployeeNos(), employeeNo);
         return ApiResponse.ok(new BranchProgressView(branches.version(taskId), branches.views(taskId)), traceId(servletRequest));
     }
 
@@ -134,3 +134,4 @@ public class WorkflowController {
         return request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE).toString();
     }
 }
+

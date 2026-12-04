@@ -41,7 +41,7 @@ import java.util.Set;
 @Service
 public class WorkflowApplicationService {
     @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.PcbBranchApplicationService branches;
+    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private static final List<TaskStatus> PCB_FLOW = List.of(TaskStatus.PENDING_INITIATION,
             TaskStatus.PCB_EXPERT_REVIEWING, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
@@ -105,9 +105,7 @@ public class WorkflowApplicationService {
     public WorkflowView transition(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
         if (command == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "流程动作不能为空");
-        // 对外请求的标准形态不携带动作；动作由任务上下文统一推导。
         if (command.actions().isEmpty()) return transitionByContext(taskId, command, operatorEmployeeNo);
-        // 仅供 workflow 内部兼容既有组合调用，前端 DTO 不会映射出该分支。
         return transitionWithExplicitActions(taskId, command, operatorEmployeeNo);
     }
 
@@ -119,7 +117,7 @@ public class WorkflowApplicationService {
         return executeTransition(taskId, resolvedCommand, operatorEmployeeNo);
     }
 
-    /** 仅供服务层内部的组合流程使用，前端请求不会传入显式动作。 */
+    /** 处理组合流程。 */
     private WorkflowView transitionWithExplicitActions(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
         List<WorkflowAction> actions = command.actions();
         // 单动作使用传入说明，工艺结构组合使用统一日志说明。
@@ -156,7 +154,7 @@ public class WorkflowApplicationService {
         return result;
     }
 
-    /** 根据任务完整上下文推导唯一的主流程动作；前端不参与选择内部动作。 */
+    /** 根据任务完整上下文推导主流程动作。 */
     private WorkflowAction resolveAction(ReviewTaskRecord task, TransitionBatchCommand command, String operatorEmployeeNo) {
         TaskStatus status = TaskStatus.valueOf(task.getStatus());
         return switch (status) {
@@ -1178,3 +1176,4 @@ public class WorkflowApplicationService {
         }
     }
 }
+
