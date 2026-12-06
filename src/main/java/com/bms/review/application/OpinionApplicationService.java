@@ -21,16 +21,12 @@ import com.bms.task.domain.TaskReviewerAssignment;
 import com.bms.task.domain.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
-import com.bms.workflow.domain.WorkflowAction;
-import com.bms.workflow.infrastructure.TaskFlowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * @author 王涛
@@ -39,28 +35,29 @@ import java.util.stream.Collectors;
  */
 @Service
 public class OpinionApplicationService {
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
+    private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewOpinionMapper opinionMapper;
     private final ReviewTaskMapper taskMapper;
     private final TaskCheckItemMapper taskCheckItemMapper;
     private final TaskProcessorAuthorizationService taskProcessorAuthorizationService;
-    private final TaskFlowMapper flowMapper;
     private final UserCenterUserProfileClient userProfileClient;
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final OpinionViewAssembler viewAssembler;
 
     @Autowired
     public OpinionApplicationService(ReviewOpinionMapper opinionMapper, ReviewTaskMapper taskMapper, TaskCheckItemMapper taskCheckItemMapper,
-                                     TaskProcessorAuthorizationService taskProcessorAuthorizationService, TaskFlowMapper flowMapper,
-                                     UserCenterUserProfileClient userProfileClient, org.springframework.context.ApplicationEventPublisher events) {
+                                     TaskProcessorAuthorizationService taskProcessorAuthorizationService,
+                                     UserCenterUserProfileClient userProfileClient, org.springframework.context.ApplicationEventPublisher events,
+                                     com.bms.workflow.application.StructureWorkflowApplicationService branches) {
+        this.branches = branches;
         this.opinionMapper = opinionMapper;
         this.taskMapper = taskMapper;
         this.taskCheckItemMapper = taskCheckItemMapper;
         this.taskProcessorAuthorizationService = taskProcessorAuthorizationService;
-        this.flowMapper = flowMapper;
         this.userProfileClient = userProfileClient;
         this.events = events;
+        this.viewAssembler = new OpinionViewAssembler(opinionMapper, userProfileClient);
     }
 
     /**
@@ -289,7 +286,7 @@ public class OpinionApplicationService {
                         .thenComparing(ReviewOpinionRecord::getId, java.util.Comparator.reverseOrder())).toList();
         Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
                 records.stream().map(ReviewOpinionRecord::getRaisedByEmployeeNo).toList());
-        return records.stream().map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles))).toList();
+        return viewAssembler.toViews(records, profiles);
     }
 
     /** 列表按角色和类型独立筛选；只传角色可查看该专业全部意见，分页与总数使用相同条件。 */
@@ -311,7 +308,7 @@ public class OpinionApplicationService {
         Map<String, UserCenterUserProfileClient.UserProfile> profiles = userProfileClient.getByEmployeeNos(
                 records.stream().map(ReviewOpinionRecord::getRaisedByEmployeeNo).toList());
         return new OpinionPage(total, normalizedPageNum, normalizedPageSize,
-                records.stream().map(record -> toView(record, profileName(record.getRaisedByEmployeeNo(), profiles))).toList());
+                viewAssembler.toViews(records, profiles));
     }
 
     public OpinionSummary summaryFiltered(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
@@ -441,7 +438,7 @@ public class OpinionApplicationService {
         }
         List<ReviewRole> stageRoles = switch (stage) {
             case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE).stream()
-                    .filter(r -> hasStarted(task.getId(), r == ReviewRole.PROCESS ? WorkflowAction.START_PCB_PROCESS_REVIEW : WorkflowAction.START_PCB_STRUCTURE_REVIEW)).toList();
+                    .filter(r -> branches.find(task.getId(), r == ReviewRole.PROCESS ? "PROCESS" : "STRUCTURE") != null).toList();
             default -> List.of();
         };
         var assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
@@ -453,14 +450,6 @@ public class OpinionApplicationService {
         if (configured != null && !configured.isBlank()) return stageRoles.stream()
                 .filter(r -> java.util.Arrays.stream(configured.split(",")).anyMatch(v -> v.trim().equals(r.name()))).toList();
         return stageRoles;
-    }
-
-    private boolean hasStarted(long taskId, WorkflowAction action) {
-        List<com.bms.workflow.infrastructure.TaskFlowRecord> records = flowMapper.findByTaskId(taskId);
-        return (records == null ? List.<com.bms.workflow.infrastructure.TaskFlowRecord>of() : records).stream()
-                .anyMatch(record -> action.name().equals(record.getAction())
-                        || (action == WorkflowAction.START_PCB_PROCESS_REVIEW || action == WorkflowAction.START_PCB_STRUCTURE_REVIEW)
-                        && WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW.name().equals(record.getAction()));
     }
 
     private boolean isClosedPassedOpinion(ReviewOpinionRecord opinion) {
@@ -491,29 +480,19 @@ public class OpinionApplicationService {
     }
 
     private OpinionView toView(ReviewOpinionRecord record) {
-        return toView(record, profileName(record.getRaisedByEmployeeNo()));
+        return viewAssembler.toView(record);
     }
 
     private OpinionView toView(ReviewOpinionRecord record, String raisedByName) {
-        List<OpinionReplyRecord> replies = opinionMapper.findRepliesByOpinionId(record.getId());
-        List<OpinionConfirmationRecord> confirmations = opinionMapper.findConfirmationsByOpinionId(record.getId());
-        Map<Long, OpinionConfirmationRecord> confirmationByReplyId = (confirmations == null ? List.<OpinionConfirmationRecord>of() : confirmations).stream()
-                .filter(item -> item.getReplyId() != null)
-                .collect(Collectors.toMap(OpinionConfirmationRecord::getReplyId, Function.identity(),
-                        (left, right) -> left.getId() >= right.getId() ? left : right));
-        List<ReplyView> replyViews = (replies == null ? List.<OpinionReplyRecord>of() : replies).stream()
-                .map(reply -> ReplyView.from(reply, confirmationByReplyId.get(reply.getId())))
-                .toList();
-        return OpinionView.from(record, raisedByName, replyViews);
+        return viewAssembler.toView(record, raisedByName);
     }
 
     private String profileName(String employeeNo) {
-        return userProfileClient.getByEmployeeNo(employeeNo).displayName();
+        return viewAssembler.profileName(employeeNo);
     }
 
     private String profileName(String employeeNo, Map<String, UserCenterUserProfileClient.UserProfile> profiles) {
-        UserCenterUserProfileClient.UserProfile profile = profiles.get(employeeNo);
-        return profile == null ? employeeNo : profile.displayName();
+        return viewAssembler.profileName(employeeNo, profiles);
     }
 
     public record RaiseOpinionCommand(long taskId, ReviewRole reviewRole, OpinionType opinionType, Long sourceItemId,
@@ -540,8 +519,7 @@ public class OpinionApplicationService {
         }
     }
 
-    /** 意见列表分页结果，items 中每项均包含全部答复及其对应确认记录。 */
-    /** 分页响应字段与前端约定为 pageNum、pageSize、total。 */
+    /** 意见列表分页结果，items 包含答复及其对应确认记录，字段名与前端分页约定一致。 */
     public record OpinionPage(long total, int pageNum, int pageSize, List<OpinionView> items) {
         public OpinionPage {
             items = List.copyOf(items);

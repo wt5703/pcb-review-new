@@ -28,19 +28,25 @@ import java.util.UUID;
  */
 @Service
 public class FileApplicationService {
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
+    private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewFileMapper fileMapper;
     private final ReviewTaskMapper taskMapper;
     private final ResourceServiceClient resourceServiceClient;
 
-    @Autowired
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
                                   ResourceServiceClient resourceServiceClient) {
+        this(fileMapper, taskMapper, resourceServiceClient, null);
+    }
+
+    @Autowired
+    public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
+                                  ResourceServiceClient resourceServiceClient,
+                                  com.bms.workflow.application.StructureWorkflowApplicationService branches) {
         this.fileMapper = fileMapper;
         this.taskMapper = taskMapper;
         this.resourceServiceClient = resourceServiceClient;
+        this.branches = branches;
     }
 
     /**
@@ -50,12 +56,22 @@ public class FileApplicationService {
      */
     @Transactional
     public List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+        return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, false);
+    }
+
+    /** 管理员编辑已完成任务时绑定预上传的初始文件。 */
+    @Transactional
+    public List<FileView> bindPendingInitialFilesForAdmin(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+        return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, true);
+    }
+
+    private List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo, boolean admin) {
         if (fileIds == null || fileIds.isEmpty()) {
             return List.of();
         }
         ReviewTaskRecord task = requireTask(taskId);
         FileCategory initialCategory = initialCategory(task);
-        requireTaskAccess(taskId, operatorEmployeeNo, initialCategory, true);
+        if (!admin) requireTaskAccess(taskId, operatorEmployeeNo, initialCategory, true);
         java.util.Set<String> requestFileIds = new java.util.LinkedHashSet<>();
         List<FileView> result = new ArrayList<>();
         for (String fileId : fileIds) {
@@ -76,7 +92,7 @@ public class FileApplicationService {
                 }
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该文件已绑定到其他任务，不能重复关联");
             }
-            if (!operatorEmployeeNo.equals(pending.getUploadedByEmployeeNo())) {
+            if (!admin && !operatorEmployeeNo.equals(pending.getUploadedByEmployeeNo())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "仅文件上传人可以将该文件关联到任务");
             }
             pending.setTaskId(taskId);

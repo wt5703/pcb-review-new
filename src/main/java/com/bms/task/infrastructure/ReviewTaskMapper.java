@@ -22,14 +22,14 @@ public interface ReviewTaskMapper {
             + "WHERE b.task_id=review_task.id AND b.branch_type='STRUCTURE' AND b.delete_status=0 "
             + "AND CONCAT(',', review_task.review_roles, ',') LIKE '%,STRUCTURE,%') AS structureMutualCheckReviewerEmployeeNo, ";
 
-    @Insert("INSERT INTO review_task (optional_workflow_version, id, review_type, ecn_review_type, change_reason, process_cc_employee_nos, structure_cc_employee_nos, task_name, project_no, project_name, designer_employee_no, designer_name, design_name, pcb_type, " +
+    @Insert("INSERT INTO review_task (optional_workflow_version, id, review_type, ecn_review_type, change_reason, cc_employee_nos, task_name, project_no, project_name, designer_employee_no, designer_name, design_name, pcb_type, " +
             "expected_completed_date, expert_leader_employee_no, expert_leader_name, review_roles, reviewer_assignments, assigned_reviewer_employee_nos, mutual_check_reviewer_employee_nos, review_description, task_status, initial_file_ids, version) " +
-            "VALUES (#{optionalWorkflowVersion}, #{id}, #{reviewType}, #{ecnReviewType}, #{changeReason}, COALESCE(#{processCcEmployeeNos}, ''), COALESCE(#{structureCcEmployeeNos}, ''), #{taskName}, COALESCE(#{projectNo}, ''), #{projectName}, #{designerEmployeeNo}, COALESCE(#{designerName}, CONCAT('设计者#', #{designerEmployeeNo})), #{designName}, #{pcbType}, " +
+            "VALUES (#{optionalWorkflowVersion}, #{id}, #{reviewType}, #{ecnReviewType}, #{changeReason}, COALESCE(#{ccEmployeeNos}, ''), #{taskName}, COALESCE(#{projectNo}, ''), #{projectName}, #{designerEmployeeNo}, COALESCE(#{designerName}, CONCAT('设计者#', #{designerEmployeeNo})), #{designName}, #{pcbType}, " +
             "#{expectedCompletedDate}, #{expertLeaderEmployeeNo}, #{expertLeaderName}, COALESCE(#{reviewRoles}, ''), COALESCE(#{reviewerAssignments}, ''), COALESCE(#{assignedReviewerEmployeeNos}, ''), COALESCE(#{mutualCheckReviewerEmployeeNos}, ''), #{reviewDescription}, #{status}, #{initialFileIds}, #{version})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(ReviewTaskRecord record);
 
-    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, process_cc_employee_nos AS processCcEmployeeNos, structure_cc_employee_nos AS structureCcEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, " +
+    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, cc_employee_nos AS ccEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, " +
             "designer_name AS designerName, design_name AS designName, pcb_type AS pcbType, expected_completed_date AS expectedCompletedDate, " +
             "expert_leader_employee_no AS expertLeaderEmployeeNo, expert_leader_name AS expertLeaderName, review_roles AS reviewRoles, reviewer_assignments AS reviewerAssignments, assigned_reviewer_employee_nos AS assignedReviewerEmployeeNos, mutual_check_reviewer_employee_nos AS mutualCheckReviewerEmployeeNos, review_description AS reviewDescription, " +
             "task_status AS status, initial_file_ids AS initialFileIds, version, created_at AS createdAt FROM review_task WHERE delete_status=0 AND id = #{id}")
@@ -38,7 +38,7 @@ public interface ReviewTaskMapper {
     @Select("SELECT id FROM review_task WHERE delete_status=0 AND id=#{id} FOR UPDATE")
     Long lockById(long id);
 
-    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, process_cc_employee_nos AS processCcEmployeeNos, structure_cc_employee_nos AS structureCcEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, " +
+    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, cc_employee_nos AS ccEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, " +
             "designer_name AS designerName, design_name AS designName, pcb_type AS pcbType, expected_completed_date AS expectedCompletedDate, " +
             "expert_leader_employee_no AS expertLeaderEmployeeNo, expert_leader_name AS expertLeaderName, review_roles AS reviewRoles, reviewer_assignments AS reviewerAssignments, assigned_reviewer_employee_nos AS assignedReviewerEmployeeNos, mutual_check_reviewer_employee_nos AS mutualCheckReviewerEmployeeNos, review_description AS reviewDescription, " +
             "task_status AS status, initial_file_ids AS initialFileIds, version FROM review_task WHERE delete_status=0 ORDER BY id")
@@ -64,7 +64,7 @@ public interface ReviewTaskMapper {
                    @Param("statuses") List<String> statuses, @Param("taskId") Long taskId);
 
     @Select("<script>"
-            + "SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, process_cc_employee_nos AS processCcEmployeeNos, structure_cc_employee_nos AS structureCcEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, "
+            + "SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, cc_employee_nos AS ccEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, "
             + "designer_name AS designerName, design_name AS designName, pcb_type AS pcbType, expected_completed_date AS expectedCompletedDate, "
             + "expert_leader_employee_no AS expertLeaderEmployeeNo, expert_leader_name AS expertLeaderName, review_roles AS reviewRoles, reviewer_assignments AS reviewerAssignments, "
             + "assigned_reviewer_employee_nos AS assignedReviewerEmployeeNos, mutual_check_reviewer_employee_nos AS mutualCheckReviewerEmployeeNos, review_description AS reviewDescription, task_status AS status, initial_file_ids AS initialFileIds, version, created_at AS createdAt, "
@@ -89,7 +89,7 @@ public interface ReviewTaskMapper {
                                     @Param("offset") long offset, @Param("limit") int limit);
 
     /** 我的待办只需要处理中任务，避免将已结束任务加载到应用层再过滤。 */
-    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, process_cc_employee_nos AS processCcEmployeeNos, structure_cc_employee_nos AS structureCcEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, "
+    @Select("SELECT " + STRUCTURE_REVIEWER_COLUMN + "optional_workflow_version AS optionalWorkflowVersion, id, review_type AS reviewType, ecn_review_type AS ecnReviewType, change_reason AS changeReason, cc_employee_nos AS ccEmployeeNos, task_name AS taskName, project_no AS projectNo, project_name AS projectName, designer_employee_no AS designerEmployeeNo, "
             + "designer_name AS designerName, design_name AS designName, pcb_type AS pcbType, expected_completed_date AS expectedCompletedDate, "
             + "expert_leader_employee_no AS expertLeaderEmployeeNo, expert_leader_name AS expertLeaderName, review_roles AS reviewRoles, reviewer_assignments AS reviewerAssignments, assigned_reviewer_employee_nos AS assignedReviewerEmployeeNos, mutual_check_reviewer_employee_nos AS mutualCheckReviewerEmployeeNos, review_description AS reviewDescription, "
             + "task_status AS status, initial_file_ids AS initialFileIds, version, created_at AS createdAt, "
@@ -121,7 +121,7 @@ public interface ReviewTaskMapper {
             "updated_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND id=#{id}")
     int updateAssignedReviewerEmployeeNos(ReviewTaskRecord record);
 
-    @Update("UPDATE review_task SET review_type=#{reviewType}, ecn_review_type=#{ecnReviewType}, change_reason=#{changeReason}, process_cc_employee_nos=#{processCcEmployeeNos}, structure_cc_employee_nos=#{structureCcEmployeeNos}, task_name=#{taskName}, project_no=#{projectNo}, project_name=#{projectName}, designer_name=#{designerName}, "
+    @Update("UPDATE review_task SET review_type=#{reviewType}, ecn_review_type=#{ecnReviewType}, change_reason=#{changeReason}, cc_employee_nos=#{ccEmployeeNos}, task_name=#{taskName}, project_no=#{projectNo}, project_name=#{projectName}, designer_name=#{designerName}, "
             + "design_name=#{designName}, pcb_type=#{pcbType}, expected_completed_date=#{expectedCompletedDate}, expert_leader_employee_no=#{expertLeaderEmployeeNo}, "
             + "expert_leader_name=#{expertLeaderName}, review_roles=#{reviewRoles}, reviewer_assignments=#{reviewerAssignments}, assigned_reviewer_employee_nos=#{assignedReviewerEmployeeNos}, mutual_check_reviewer_employee_nos=COALESCE(#{mutualCheckReviewerEmployeeNos}, mutual_check_reviewer_employee_nos), review_description=#{reviewDescription}, updated_at=CURRENT_TIMESTAMP "
             + "WHERE delete_status=0 AND id=#{id} AND task_status IN ('DRAFT', 'PENDING_INITIATION')")
@@ -131,6 +131,10 @@ public interface ReviewTaskMapper {
     @Update("UPDATE review_task SET project_no=#{projectNo}, project_name=#{projectName}, updated_at=CURRENT_TIMESTAMP "
             + "WHERE delete_status=0 AND id=#{id} AND task_status NOT IN ('FINISHED', 'TERMINATED')")
     int updateBasicInfo(ReviewTaskRecord record);
+
+    /** 管理员修改已完成任务的完整基础信息，保留当前流程状态和待办快照。 */
+    @Update("UPDATE review_task SET review_type=#{reviewType}, ecn_review_type=#{ecnReviewType}, change_reason=#{changeReason}, cc_employee_nos=#{ccEmployeeNos}, task_name=#{taskName}, project_no=#{projectNo}, project_name=#{projectName}, designer_employee_no=#{designerEmployeeNo}, designer_name=#{designerName}, design_name=#{designName}, pcb_type=#{pcbType}, expected_completed_date=#{expectedCompletedDate}, expert_leader_employee_no=#{expertLeaderEmployeeNo}, expert_leader_name=#{expertLeaderName}, review_roles=#{reviewRoles}, reviewer_assignments=#{reviewerAssignments}, review_description=#{reviewDescription}, updated_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND id=#{id}")
+    int updateAdmin(ReviewTaskRecord record);
 
     @Select("SELECT id FROM outbox_event WHERE delete_status=0 AND aggregate_type='REVIEW_TASK' AND aggregate_id=#{taskId} FOR UPDATE")
     List<Long> lockTaskOutbox(long taskId);

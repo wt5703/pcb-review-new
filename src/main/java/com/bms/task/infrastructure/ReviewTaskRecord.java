@@ -23,8 +23,14 @@ public class ReviewTaskRecord {
     private String reviewType;
     private String ecnReviewType;
     private String changeReason;
+    /** @deprecated 仅用于读取历史数据；新任务只使用 ccEmployeeNos。 */
+    @Deprecated
     private String processCcEmployeeNos;
+    /** @deprecated 仅用于读取历史数据；新任务只使用 ccEmployeeNos。 */
+    @Deprecated
     private String structureCcEmployeeNos;
+    /** 任务统一邮件抄送人员，按 CATEGORY:employeeNo 编码；不再按评审角色拆分字段存储。 */
+    private String ccEmployeeNos;
     private String taskName;
     private String projectNo;
     private String projectName;
@@ -60,10 +66,17 @@ public class ReviewTaskRecord {
     public void setProcessCcEmployeeNos(String value) { this.processCcEmployeeNos = value; }
     public String getStructureCcEmployeeNos() { return structureCcEmployeeNos; }
     public void setStructureCcEmployeeNos(String value) { this.structureCcEmployeeNos = value; }
+    public String getCcEmployeeNos() { return ccEmployeeNos; }
+    public void setCcEmployeeNos(String value) { this.ccEmployeeNos = value; }
     public com.bms.task.domain.TaskReviewOptions reviewOptions() {
+        String persisted = ccEmployeeNos;
+        if (persisted == null || persisted.isBlank()) {
+            // 仅兼容升级前的两列数据；新写入数据不会再回填这两个字段。
+            return new com.bms.task.domain.TaskReviewOptions(ecnReviewType == null ? null : com.bms.task.domain.ReviewType.valueOf(ecnReviewType), changeReason,
+                    com.bms.task.domain.TaskReviewerAssignmentCodec.decodeCcRecipients(processCcEmployeeNos, structureCcEmployeeNos));
+        }
         return new com.bms.task.domain.TaskReviewOptions(ecnReviewType == null ? null : com.bms.task.domain.ReviewType.valueOf(ecnReviewType), changeReason,
-                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(processCcEmployeeNos),
-                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(structureCcEmployeeNos));
+                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeCcRecipients(persisted));
     }
     public com.bms.task.domain.ReviewType workflowReviewType() {
         return com.bms.task.domain.ReviewType.valueOf(reviewType).workflowType(reviewOptions().ecnReviewType());

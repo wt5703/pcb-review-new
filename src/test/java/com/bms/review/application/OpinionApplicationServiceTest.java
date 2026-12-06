@@ -17,7 +17,8 @@ import com.bms.review.infrastructure.TaskCheckItemMapper;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
-import com.bms.workflow.infrastructure.TaskFlowMapper;
+import com.bms.workflow.application.StructureWorkflowApplicationService;
+import com.bms.workflow.infrastructure.PcbBranchRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.ArgumentCaptor;
@@ -41,10 +42,10 @@ class OpinionApplicationServiceTest {
     private final ReviewTaskMapper taskMapper = mock(ReviewTaskMapper.class);
     private final TaskCheckItemMapper taskCheckItemMapper = mock(TaskCheckItemMapper.class);
     private final TaskProcessorAuthorizationService taskProcessorAuthorizationService = mock(TaskProcessorAuthorizationService.class);
-    private final TaskFlowMapper flowMapper = mock(TaskFlowMapper.class);
     private final UserCenterUserProfileClient userProfileClient = mock(UserCenterUserProfileClient.class);
+    private final StructureWorkflowApplicationService branches = mock(StructureWorkflowApplicationService.class);
     private final OpinionApplicationService service = new OpinionApplicationService(opinionMapper, taskMapper, taskCheckItemMapper,
-            taskProcessorAuthorizationService, flowMapper, userProfileClient, mock(org.springframework.context.ApplicationEventPublisher.class));
+            taskProcessorAuthorizationService, userProfileClient, mock(org.springframework.context.ApplicationEventPublisher.class), branches);
     private final List<ReviewSubmissionRecord> submissions = new ArrayList<>();
 
     @BeforeEach
@@ -88,14 +89,13 @@ class OpinionApplicationServiceTest {
         task.setStatus(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name());
         task.setReviewerAssignments("PROCESS:BMS020;STRUCTURE:BMS021");
         task.setAssignedReviewerEmployeeNos("BMS020,BMS021");
-        var started = new com.bms.workflow.infrastructure.TaskFlowRecord();
-        started.setAction("START_PCB_PROCESS_STRUCTURE_REVIEW");
         var process = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
         process.setReviewRole(ReviewRole.PROCESS); process.setOpinionType(OpinionType.REVIEW);
         var structure = opinion(32L, 1001L, "BMS021", OpinionStatus.CONFIRMED_PASS);
         structure.setReviewRole(ReviewRole.STRUCTURE); structure.setOpinionType(OpinionType.REVIEW);
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(started));
+        when(branches.find(1001L, "PROCESS")).thenReturn(new PcbBranchRecord());
+        when(branches.find(1001L, "STRUCTURE")).thenReturn(new PcbBranchRecord());
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(process, structure));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
 
@@ -132,11 +132,8 @@ class OpinionApplicationServiceTest {
         task.setAssignedReviewerEmployeeNos("BMS020");
         var old = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
         old.setReviewRole(ReviewRole.PCB); old.setOpinionType(OpinionType.REVIEW);
-        var returned = new com.bms.workflow.infrastructure.TaskFlowRecord();
-        returned.setAction("RETURN"); returned.setToStatus("PCB_EXPERT_REVIEWING");
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(old));
-        when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(returned));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
         assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.PCB), null).unsubmittedReviewers()).hasSize(1);
         service.submitNoOpinion(1001L, ReviewRole.PCB, OpinionType.REVIEW, "BMS020", "专家");
@@ -390,8 +387,8 @@ class OpinionApplicationServiceTest {
         when(taskMapper.findById(1001L)).thenReturn(task("BMS009"));
         when(opinionMapper.countPage(1001L, null, null, null, null, null)).thenReturn(1L);
         when(opinionMapper.findPage(1001L, null, null, null, null, null, 0L, 100)).thenReturn(List.of(opinion));
-        when(opinionMapper.findRepliesByOpinionId(31L)).thenReturn(List.of(reply, secondReply));
-        when(opinionMapper.findConfirmationsByOpinionId(31L)).thenReturn(List.of(confirmation, secondConfirmation));
+        when(opinionMapper.findRepliesByOpinionIds(List.of(31L))).thenReturn(List.of(reply, secondReply));
+        when(opinionMapper.findConfirmationsByOpinionIds(List.of(31L))).thenReturn(List.of(confirmation, secondConfirmation));
 
         OpinionApplicationService.OpinionView view = service.listPage(1001L, null, null, null, null, "DESIGNER_REPLY", 1, 100, "BMS020").items().get(0);
 

@@ -52,15 +52,6 @@ public final class TaskReviewerAssignmentCodec {
         return List.copyOf(assignments);
     }
 
-    public static String flattenReviewerEmployeeNos(List<TaskReviewerAssignment> assignments) {
-        if (assignments == null) {
-            return "";
-        }
-        return assignments.stream().flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
-                .distinct()
-                .collect(Collectors.joining(","));
-    }
-
     /**
      * assigned_reviewer_employee_nos 是当前流程节点仍待处理人员的快照，和创建时的角色—人员配置分开保存。
      * 使用 LinkedHashSet 保持人员加入顺序，便于接口返回和排查流程流转。
@@ -92,5 +83,57 @@ public final class TaskReviewerAssignmentCodec {
                 .map(String::trim)
                 .distinct()
                 .collect(Collectors.joining(","));
+    }
+
+    /** 将统一抄送人员编码为 CATEGORY:employeeNo;CATEGORY:employeeNo。 */
+    public static String encodeCcRecipients(List<TaskReviewOptions.CcRecipient> recipients) {
+        if (recipients == null || recipients.isEmpty()) return "";
+        return recipients.stream()
+                .map(item -> item.category() + ":" + item.employeeNo())
+                .distinct()
+                .collect(Collectors.joining(";"));
+    }
+
+    /** 读取新格式，并兼容升级前仅保存工号逗号串的记录。 */
+    public static List<TaskReviewOptions.CcRecipient> decodeCcRecipients(String persistedValue) {
+        if (persistedValue == null || persistedValue.isBlank()) return List.of();
+        List<TaskReviewOptions.CcRecipient> result = new ArrayList<>();
+        for (String segment : persistedValue.split(";")) {
+            String value = segment == null ? "" : segment.trim();
+            if (value.isBlank()) continue;
+            String[] pair = value.split(":", 2);
+            if (pair.length == 2 && !pair[0].isBlank() && !pair[1].isBlank()) {
+                try {
+                    result.add(new TaskReviewOptions.CcRecipient(pair[0], pair[1]));
+                } catch (IllegalArgumentException ignored) {
+                    // 忽略非法历史片段，不阻塞任务读取。
+                }
+                continue;
+            }
+            // 未标注类别的历史人员同时适用于工艺和结构邮件。
+            for (String employeeNo : value.split(",")) {
+                if (!employeeNo.isBlank()) {
+                    result.add(new TaskReviewOptions.CcRecipient("PROCESS", employeeNo));
+                    result.add(new TaskReviewOptions.CcRecipient("STRUCTURE", employeeNo));
+                }
+            }
+        }
+        return result.stream().distinct().toList();
+    }
+
+    /** 兼容升级前分开的工艺/结构抄送字段。 */
+    public static List<TaskReviewOptions.CcRecipient> decodeCcRecipients(String process, String structure) {
+        List<TaskReviewOptions.CcRecipient> result = new ArrayList<>();
+        if (process != null) {
+            for (String employeeNo : process.split(",")) {
+                if (!employeeNo.isBlank()) result.add(new TaskReviewOptions.CcRecipient("PROCESS", employeeNo));
+            }
+        }
+        if (structure != null) {
+            for (String employeeNo : structure.split(",")) {
+                if (!employeeNo.isBlank()) result.add(new TaskReviewOptions.CcRecipient("STRUCTURE", employeeNo));
+            }
+        }
+        return result.stream().distinct().toList();
     }
 }

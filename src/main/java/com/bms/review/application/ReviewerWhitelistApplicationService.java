@@ -220,22 +220,6 @@ public class ReviewerWhitelistApplicationService {
         return defaultName == null || defaultName.isBlank() ? employeeNo : defaultName;
     }
 
-    /** 批量读取白名单内已固化的姓名，供任务详情一次性补全评审人展示信息。 */
-    public Map<String, String> findDisplayNamesByEmployeeNos(List<String> employeeNos) {
-        if (employeeNos == null || employeeNos.isEmpty()) {
-            return Map.of();
-        }
-        List<String> distinctEmployeeNos = employeeNos.stream()
-                .filter(employeeNo -> employeeNo != null && !employeeNo.isBlank()).distinct().toList();
-        if (distinctEmployeeNos.isEmpty()) {
-            return Map.of();
-        }
-        return whitelistMapper.findActiveByEmployeeNos(distinctEmployeeNos).stream()
-                .collect(Collectors.toMap(ReviewerWhitelistRecord::getEmployeeNo,
-                        record -> record.getDisplayName() == null || record.getDisplayName().isBlank()
-                                ? record.getEmployeeNo() : record.getDisplayName()));
-    }
-
     /** 批量返回任务页面需要的评审人资料，避免为每位评审人重复查询白名单。 */
     public Map<String, ReviewerProfile> findReviewerProfilesByEmployeeNos(List<String> employeeNos) {
         if (employeeNos == null || employeeNos.isEmpty()) {
@@ -254,13 +238,6 @@ public class ReviewerWhitelistApplicationService {
                                 record.getDisplayName() == null || record.getDisplayName().isBlank()
                                         ? record.getEmployeeNo() : record.getDisplayName(),
                                 record.getDepartmentName())));
-    }
-
-    public List<WhitelistPersonView> findByEmployeeNos(List<String> employeeNos) {
-        if (employeeNos == null || employeeNos.isEmpty()) {
-            return List.of();
-        }
-        return employeeNos.stream().distinct().map(this::findByEmployeeNo).toList();
     }
 
     /** 当前用户是否拥有用户中心 PCB 评审工具中配置的系统角色。 */

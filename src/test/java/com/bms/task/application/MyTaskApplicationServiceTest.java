@@ -98,9 +98,9 @@ class MyTaskApplicationServiceTest {
         List<MyTaskApplicationService.MyTaskView> tasks = service.list("BMS201");
 
         assertThat(tasks).singleElement().satisfies(item -> assertThat(item.mutualCheckReviewers())
-                .extracting(TaskApplicationService.ReviewerView::employeeNo,
-                        TaskApplicationService.ReviewerView::reviewerName,
-                        TaskApplicationService.ReviewerView::deptName)
+                .extracting(TaskApplicationService.MutualCheckReviewerView::employeeNo,
+                        TaskApplicationService.MutualCheckReviewerView::reviewerName,
+                        TaskApplicationService.MutualCheckReviewerView::deptName)
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple("BMS201", "互检甲", "硬件部"),
                         org.assertj.core.groups.Tuple.tuple("BMS202", "互检乙", "EMC部")));

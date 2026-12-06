@@ -109,7 +109,7 @@ class UpgradeMigrationTest {
         migration.execute(dataSource);
         assertThat(jdbc.queryForObject("SELECT review_description FROM review_task WHERE id=1", String.class)).isEqualTo("<p>历史描述</p>");
         String html = "<p>长篇评审描述</p>".repeat(6000);
-        jdbc.update("UPDATE review_task SET review_description=?, ecn_review_type='PCB', change_reason='变更原因', process_cc_employee_nos='P1', structure_cc_employee_nos='S1' WHERE id=1", html);
+        jdbc.update("UPDATE review_task SET review_description=?, ecn_review_type='PCB', change_reason='变更原因', cc_employee_nos='P1,S1' WHERE id=1", html);
         assertThat(jdbc.queryForObject("SELECT review_description FROM review_task WHERE id=1", String.class)).isEqualTo(html);
         assertThat(jdbc.queryForObject("SELECT change_reason FROM review_task WHERE id=1", String.class)).isEqualTo("变更原因");
     }

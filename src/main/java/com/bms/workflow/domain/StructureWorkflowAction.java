@@ -10,5 +10,4 @@ public enum StructureWorkflowAction {
     UPLOAD_STRUCTURE_DESIGNER_FILE,
     SUBMIT_STRUCTURE_ENGINEER_FILE;
 
-    public WorkflowAction auditAction() { return WorkflowAction.valueOf(name()); }
 }

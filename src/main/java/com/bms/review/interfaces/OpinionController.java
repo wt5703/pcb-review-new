@@ -50,7 +50,17 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions")
-    @Operation(summary = "提出评审意见", description = "使用 reviewRole（五种专业）与 opinionType（三种类型）组合分类。手工新增的额外意见使用 EXTRA；关联检查项的问题使用 MUTUAL_CHECK_ITEM 并传 sourceItemId。后端校验当前阶段的人员角色和检查项归属，意见不记录流程阶段。")
+    @Operation(summary = "提出评审意见", description = "请求体中的 reviewRole 和 opinionType 均为必填单值，取值说明如下：<br/><br/>"
+            + "一、reviewRole（评审专业）：<br/>"
+            + "- HARDWARE：硬件评审<br/>"
+            + "- EMC：EMC 评审<br/>"
+            + "- PCB：PCB 评审<br/>"
+            + "- PROCESS：工艺评审<br/>"
+            + "- STRUCTURE：结构评审<br/><br/>"
+            + "二、opinionType（意见类型）：<br/>"
+            + "- REVIEW：评审意见<br/>"
+            + "- MUTUAL_CHECK_ITEM：互检单意见，必须同时传 sourceItemId，且只能关联具体检查项<br/>"
+            + "- EXTRA：额外意见，不关联检查项<br/><br/>")
     ApiResponse<OpinionApplicationService.OpinionView> raise(@PathVariable long taskId, @Valid @RequestBody RaiseOpinionRequest request,
                                                                @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
@@ -59,7 +69,17 @@ public class OpinionController {
     }
 
     @PostMapping("/tasks/{taskId}/opinions/no-opinion")
-    @Operation(summary = "评审完成（确认提交评审结果）", description = "reviewRole 与 opinionType 均为必填单值。检查本人当前专业、当前阶段全部三类意见已通过或撤回且无草稿，然后记录完成结果；无意见时保存指定类型的审计记录。此接口统一承担专家评审完成，不再额外提交 workflow 完成动作。后端在同一事务通知 workflow：工艺全员完成后结束工艺分支；结构互检人完成后转待设计者上传结构终版，检查单未提交等校验失败时完成记录一起回滚。结构首轮完成后仍须通过结构流程接口提交自检、初始文件并选择组长。此接口不上传文件、不选择组长，也不自动进入 PCB 互检分配，所有可选分支结束后仍由设计者提交主流程。")
+    @Operation(summary = "评审完成（确认提交评审结果）", description = "请求体中的 reviewRole 和 opinionType 均为必填单值，不能传数组。<br/><br/>"
+            + "一、reviewRole（评审专业）：<br/>"
+            + "- HARDWARE：硬件评审<br/>"
+            + "- EMC：EMC 评审<br/>"
+            + "- PCB：PCB 评审<br/>"
+            + "- PROCESS：工艺评审<br/>"
+            + "- STRUCTURE：结构评审<br/><br/>"
+            + "二、opinionType（无意见审计记录类型）：<br/>"
+            + "- REVIEW：评审意见<br/>"
+            + "- MUTUAL_CHECK_ITEM：互检单意见<br/>"
+            + "- EXTRA：额外意见<br/><br/>")
     ApiResponse<OpinionApplicationService.OpinionView> submitNoOpinion(@PathVariable long taskId,
                                                                          @Valid @RequestBody SubmitNoOpinionRequest request,
                                                                          @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {

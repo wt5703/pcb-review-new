@@ -10,7 +10,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -18,7 +17,7 @@ import java.util.stream.Collectors;
 /**
  * @author 王涛
  * @date 2026-09-18
- * @description 消费业务 Outbox 事件并通过邮件网关投递，记录每次成功或失败尝试；原子认领、状态更新和失败重试均不影响已提交的业务数据。
+ * @description 消费业务 Outbox 事件并通过邮件网关投递，记录每次成功或失败尝试；每条事件独立认领和更新，单条异常不会中断其他事件。
  */
 @Service
 public class NotificationApplicationService {
@@ -35,7 +34,6 @@ public class NotificationApplicationService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional
     public DispatchResult dispatch(int limit, int maxRetries) {
         int success = 0;
         int failed = 0;
@@ -67,9 +65,15 @@ public class NotificationApplicationService {
             outboxEventMapper.markPublished(event.getId());
             return true;
         } catch (RuntimeException exception) {
-            // 已解析的邮件载荷必须完整记入失败日志；解析失败时仍保留 Outbox 事件上下文。
-            appendSendRecord(event, message, NotificationDeliveryStatus.FAILED.name(), exception.getMessage());
-            outboxEventMapper.markFailed(event.getId());
+            // 发送失败、载荷解析失败和失败日志写入失败均不能中断后续事件消费；Outbox 状态必须尽力回到可重试状态。
+            recordFailure(event, message, exception);
+            try {
+                outboxEventMapper.markFailed(event.getId());
+            } catch (RuntimeException stateException) {
+                // 状态更新失败时保留完整日志，下一次调度会通过监控发现 PROCESSING 状态的异常事件。
+                org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
+                        .error("更新邮件 Outbox 失败状态失败：eventId={}", event.getId(), stateException);
+            }
             return false;
         }
     }
@@ -77,9 +81,20 @@ public class NotificationApplicationService {
     /** 本地环境每五秒消费一次已提交的邮件 Outbox；生产可通过配置调整频率或替换为消息队列消费者。 */
     @Scheduled(fixedDelayString = "${notification.dispatch.fixed-delay-ms:5000}",
             initialDelayString = "${notification.dispatch.initial-delay-ms:0}")
-    @Transactional
     public void dispatchPending() {
         dispatch(20, 3);
+    }
+
+    private void recordFailure(OutboxEventEntity event, MailMessage message, RuntimeException exception) {
+        try {
+            appendSendRecord(event, message, NotificationDeliveryStatus.FAILED.name(), exception.getMessage());
+        } catch (RuntimeException recordException) {
+            org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
+                    .error("记录邮件失败尝试失败：eventId={}, 原始错误={}", event.getId(), exception.getMessage(), recordException);
+        }
+        org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
+                .error("邮件投递失败，将按 Outbox 重试：eventId={}, retryCount={}, eventType={}",
+                        event.getId(), event.getRetryCount(), event.getEventType(), exception);
     }
 
     private MailMessage parseMail(String payload) {

@@ -40,8 +40,7 @@ import java.util.Set;
  */
 @Service
 public class WorkflowApplicationService {
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
+    private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private static final List<TaskStatus> PCB_FLOW = List.of(TaskStatus.PENDING_INITIATION,
             TaskStatus.PCB_EXPERT_REVIEWING, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
@@ -49,9 +48,6 @@ public class WorkflowApplicationService {
     private static final List<TaskStatus> SCHEMATIC_FLOW = List.of(TaskStatus.PENDING_INITIATION,
             TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, TaskStatus.MUTUAL_CHECK_REVIEWING,
             TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT, TaskStatus.SCHEMATIC_REVIEWING, TaskStatus.PENDING_FINISH);
-    private static final Map<WorkflowAction, FileCategory> PCB_STAGE_FILE_CATEGORIES = Map.of(
-            WorkflowAction.START_PCB_STRUCTURE_REVIEW, FileCategory.STRUCTURE,
-            WorkflowAction.START_PCB_PROCESS_REVIEW, FileCategory.PROCESS);
     private static final Set<ReviewRole> SCHEMATIC_MANAGER_ASSIGNED_ROLES =
             Set.of(ReviewRole.HARDWARE);
     private final ReviewTaskMapper taskMapper;
@@ -63,6 +59,7 @@ public class WorkflowApplicationService {
     private final TaskArchiveApplicationService taskArchiveApplicationService;
     private final ReviewerWhitelistApplicationService reviewerWhitelistApplicationService;
     private final ReviewMailNotificationApplicationService reviewMailNotificationApplicationService;
+    private final WorkflowTransitionPlanner transitionPlanner = new WorkflowTransitionPlanner();
 
     /**
      * 注入任务、意见、文件和日志持久化组件，以及互检、归档、白名单与邮件服务。
@@ -74,6 +71,19 @@ public class WorkflowApplicationService {
                                       TaskArchiveApplicationService taskArchiveApplicationService,
                                       ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
                                       ReviewMailNotificationApplicationService reviewMailNotificationApplicationService) {
+        this(taskMapper, opinionMapper, fileMapper, checkItemApplicationService, flowMapper, outboxEventMapper,
+                taskArchiveApplicationService, reviewerWhitelistApplicationService, reviewMailNotificationApplicationService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public WorkflowApplicationService(ReviewTaskMapper taskMapper, ReviewOpinionMapper opinionMapper,
+                                      ReviewFileMapper fileMapper, TaskCheckItemApplicationService checkItemApplicationService, TaskFlowMapper flowMapper,
+                                      OutboxEventMapper outboxEventMapper,
+                                      TaskArchiveApplicationService taskArchiveApplicationService,
+                                      ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
+                                      ReviewMailNotificationApplicationService reviewMailNotificationApplicationService,
+                                      com.bms.workflow.application.StructureWorkflowApplicationService branches) {
+        this.branches = branches;
         this.taskMapper = taskMapper;
         this.opinionMapper = opinionMapper;
         this.fileMapper = fileMapper;
@@ -83,6 +93,30 @@ public class WorkflowApplicationService {
         this.taskArchiveApplicationService = taskArchiveApplicationService;
         this.reviewerWhitelistApplicationService = reviewerWhitelistApplicationService;
         this.reviewMailNotificationApplicationService = reviewMailNotificationApplicationService;
+    }
+
+    /**
+     * 推进任务主流程。
+     * <p>前端不传流程动作；本方法先锁定任务并读取当前状态，随后由后端根据任务类型、评审角色和当前节点推导动作，
+     * 再执行流程校验、状态变更、待办更新、流转日志和后置通知。</p>
+     * <p>评审文件由文件接口提前上传，本方法只在流程校验阶段检查当前节点所需文件是否已存在。</p>
+     */
+    @Transactional
+    public WorkflowView transition(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
+        taskMapper.lockById(taskId);
+        if (command == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "流程动作不能为空");
+        ReviewTaskRecord task = requireTask(taskId);
+        WorkflowAction flowAction = resolveAction(task, command, operatorEmployeeNo);
+        TransitionCommand resolvedCommand = new TransitionCommand(flowAction, command.comment(),
+                resolveReviewerEmployeeNos(flowAction, command.reviewerEmployeeNos()), command.reviewerAssignments());
+        // 将后端推导出的动作和前端传入的业务参数合并成内部流转命令。
+        // prepareTransition 只负责校验并生成不可变的流转上下文，不直接修改任务状态。
+        TransitionContext context = prepareTransition(taskId, resolvedCommand, operatorEmployeeNo);
+        // 持久化任务状态、当前待办人员、分支状态和流转日志；这些操作与主流程推进处于同一事务。
+        persistTransition(context);
+        // 根据推进结果登记邮件、归档和状态变更事件，不再重复执行状态校验。
+        executePostTransition(context);
+        return context.toView();
     }
 
     /** 返回流程分配使用的专家白名单；原理图任务由硬件部开发经理在互检结束后分配硬件专家。 */
@@ -100,81 +134,22 @@ public class WorkflowApplicationService {
         return reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.fromReviewRole(reviewRole)));
     }
 
-    /** 仅推进流程，节点所需文件由独立文件接口上传。 */
-    @Transactional
-    public WorkflowView transition(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
-        taskMapper.lockById(taskId);
-        if (command == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "流程动作不能为空");
-        if (command.actions().isEmpty()) return transitionByContext(taskId, command, operatorEmployeeNo);
-        return transitionWithExplicitActions(taskId, command, operatorEmployeeNo);
-    }
-
-    private WorkflowView transitionByContext(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
-        ReviewTaskRecord task = requireTask(taskId);
-        WorkflowAction resolved = resolveAction(task, command, operatorEmployeeNo);
-        TransitionCommand resolvedCommand = new TransitionCommand(resolved, command.comment(),
-                resolveReviewerEmployeeNos(resolved, command.reviewerEmployeeNos()), command.reviewerAssignments());
-        return executeTransition(taskId, resolvedCommand, operatorEmployeeNo);
-    }
-
-    /** 处理组合流程。 */
-    private WorkflowView transitionWithExplicitActions(long taskId, TransitionBatchCommand command, String operatorEmployeeNo) {
-        List<WorkflowAction> actions = command.actions();
-        // 单动作使用传入说明，工艺结构组合使用统一日志说明。
-        String comment = command.comment();
-        // 单动作沿用请求携带的按工号、按角色分配信息。多动作留给下方工艺和结构组合分支。
-        TransitionCommand singleCommand = actions.size() == 1
-                ? new TransitionCommand(actions.get(0), comment, command.reviewerEmployeeNos(), command.reviewerAssignments())
-                : null;
-
-        WorkflowView result;
-        if (singleCommand != null) {
-            // 执行节点校验、状态和待办更新及日志写入，保留执行结果中的当前处理人。
-            result = executeTransition(taskId, singleCommand, operatorEmployeeNo);
-        } else {
-            // 多动作必须恰好包含一次结构和一次工艺，重复动作或其他组合均不允许。
-            if (actions.size() != PCB_STAGE_FILE_CATEGORIES.size() || !actions.containsAll(PCB_STAGE_FILE_CATEGORIES.keySet())) {
-                // 给出接口支持的动作组合。
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                        "一次只能提交一个流程动作；仅 PCB 工艺评审和结构评审允许同时提交");
-            }
-            // 两个分支均完成校验后，只持久化一次状态、待办和日志。
-            TransitionContext structure = prepareTransition(taskId,
-                    new TransitionCommand(WorkflowAction.START_PCB_STRUCTURE_REVIEW, comment, List.of()), operatorEmployeeNo);
-            prepareTransition(taskId,
-                    new TransitionCommand(WorkflowAction.START_PCB_PROCESS_REVIEW, comment, List.of()), operatorEmployeeNo);
-            TransitionContext combined = new TransitionContext(structure.task(), WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW,
-                    "开启工艺结构评审", operatorEmployeeNo, structure.fromStatus(), structure.plan(), List.of(), List.of());
-            persistTransition(combined);
-            executePostTransition(combined);
-            result = combined.toView();
-        }
-
-        // 文件由独立接口提前上传；流程成功后登记通知。
-        return result;
-    }
-
     /** 根据任务完整上下文推导主流程动作。 */
     private WorkflowAction resolveAction(ReviewTaskRecord task, TransitionBatchCommand command, String operatorEmployeeNo) {
         TaskStatus status = TaskStatus.valueOf(task.getStatus());
-        return switch (status) {
-            case PCB_EXPERT_REVIEWING -> WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW;
-            case PCB_PROCESS_STRUCTURE_REVIEWING -> {
-                requireDesignerTransition(task, true, TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, operatorEmployeeNo);
-                yield WorkflowAction.START_PCB_MATUAL_ASSIGNMENT;
-            }
-            case MUTUAL_CHECK_PENDING_ASSIGNMENT -> task.workflowReviewType() == ReviewType.PCB
-                    ? WorkflowAction.START_PCB_MATUAL_REVIEW : WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW;
-            case MUTUAL_CHECK_REVIEWING -> task.workflowReviewType() == ReviewType.PCB
-                    ? WorkflowAction.PENDING_FINISH : WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT;
-            case SCHEMATIC_EXPERT_PENDING_ASSIGNMENT -> WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW;
-            case SCHEMATIC_REVIEWING -> WorkflowAction.PENDING_FINISH;
-            case PENDING_FINISH -> WorkflowAction.FINISH;
-            default -> throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,
-                    "当前任务状态没有可推导的流程推进动作");
-        };
+        if (status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
+            requireDesignerTransition(task, true, TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, operatorEmployeeNo);
+        }
+        return transitionPlanner.plan(task);
     }
 
+    /** 判断任务是否配置了指定评审角色，供流程前置文件校验复用。 */
+    private boolean hasReviewRole(ReviewTaskRecord task, ReviewRole role) {
+        return task.getReviewRoles() != null && java.util.Arrays.stream(task.getReviewRoles().split(","))
+                .map(String::trim).anyMatch(role.name()::equals);
+    }
+
+    /** 将前端传入的互检人员工号按当前动作过滤为对应白名单中的有效人员。 */
     private List<String> resolveReviewerEmployeeNos(WorkflowAction action, List<String> employeeNos) {
         if (employeeNos == null || employeeNos.isEmpty()) return List.of();
         ReviewerWhitelistRole whitelistRole = switch (action) {
@@ -187,34 +162,6 @@ public class WorkflowApplicationService {
                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList();
     }
 
-
-    /**
-     * 依次准备流转上下文、持久化任务和审计数据、执行归档或通知。
-     * 单动作和批量入口均可复用，调用方负责事务和行锁。
-     */
-    private WorkflowView executeTransition(long taskId, TransitionCommand command, String operatorEmployeeNo) {
-        if (command != null && (command.action()==WorkflowAction.SUBMIT_PCB_EXPERT_REVIEW
-                || command.action()==WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW
-                || command.action()==WorkflowAction.START_PCB_PROCESS_REVIEW
-                || command.action()==WorkflowAction.START_PCB_STRUCTURE_REVIEW)) {
-            var task=requireTask(taskId);
-            if (task.usesPcbBranches()) {
-                requireDesignerTransition(task,TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus()),TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,operatorEmployeeNo);
-                if (!command.reviewerEmployeeNos().isEmpty() || !command.reviewerAssignments().isEmpty())
-                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,"提交专家评审不接受人员分配");
-                // 所选工艺、结构必须同时开启；旧的单分支动作也归一到相同规则。
-                boolean process=branches.selected(task,ReviewRole.PROCESS), structure=branches.selected(task,ReviewRole.STRUCTURE);
-                if (process && structure) return transition(taskId,new TransitionBatchCommand(
-                        List.of(WorkflowAction.START_PCB_PROCESS_REVIEW,WorkflowAction.START_PCB_STRUCTURE_REVIEW),command.comment(),List.of()),operatorEmployeeNo);
-                WorkflowAction next=process ? WorkflowAction.START_PCB_PROCESS_REVIEW : structure ? WorkflowAction.START_PCB_STRUCTURE_REVIEW : WorkflowAction.START_PCB_MATUAL_ASSIGNMENT;
-                command=new TransitionCommand(next,command.comment(),List.of());
-            }
-        }
-        TransitionContext context = prepareTransition(taskId, command, operatorEmployeeNo);
-        persistTransition(context);
-        executePostTransition(context);
-        return context.toView();
-    }
 
     /**
      * 设计者撤回本人尚未产生实际评审意见的任务。
@@ -256,6 +203,26 @@ public class WorkflowApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择退回节点");
         }
         if (!returnTargets(task).contains(target)) {
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅可退回当前评审流程中的前序节点");
+        }
+        return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo, reviewersForReturn(task, target));
+    }
+
+    /** 管理员专用：允许将已完成任务退回到当前评审流程的前序节点。 */
+    @Transactional
+    public WorkflowView adminReturnTo(long taskId, TaskStatus target, String reason, String operatorEmployeeNo) {
+        if (!reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.ADMIN)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅 ADMIN 角色可以编辑或退回已完成流程");
+        }
+        if (reason == null || reason.isBlank() || reason.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "操作原因必填且不能超过 2000 字符");
+        }
+        taskMapper.lockById(taskId);
+        ReviewTaskRecord task = requireTask(taskId);
+        if (TaskStatus.valueOf(task.getStatus()) != TaskStatus.FINISHED) {
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅已完成任务支持管理员退回");
+        }
+        if (target == null || !returnTargets(task).contains(target)) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅可退回当前评审流程中的前序节点");
         }
         return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo, reviewersForReturn(task, target));
@@ -336,7 +303,7 @@ public class WorkflowApplicationService {
             case PCB_EXPERT_REVIEWING, SCHEMATIC_REVIEWING ->
                     reviewerEmployeeNosForRoles(task, ReviewRole.PCB, ReviewRole.EMC, ReviewRole.HARDWARE);
             case PCB_PROCESS_STRUCTURE_REVIEWING -> {
-                List<ReviewRole> roles = startedOptionalReviewRoles(task.getId());
+                List<ReviewRole> roles = startedOptionalReviewRoles(task);
                 yield roles.isEmpty() ? List.of() : reviewerEmployeeNosForRoles(task, roles.toArray(ReviewRole[]::new));
             }
             case MUTUAL_CHECK_REVIEWING ->
@@ -348,24 +315,17 @@ public class WorkflowApplicationService {
     /**
      * 从流转日志识别曾开启的工艺和结构分支，去重后返回对应角色，供退回该阶段时恢复专家。
      */
-    private List<ReviewRole> startedOptionalReviewRoles(long taskId) {
+    private List<ReviewRole> startedOptionalReviewRoles(ReviewTaskRecord task) {
+        if (!task.usesPcbBranches()) return List.of();
         Set<ReviewRole> roles = new LinkedHashSet<>();
-        for (TaskFlowRecord record : flowMapper.findByTaskId(taskId)) {
-            if (WorkflowAction.START_PCB_PROCESS_REVIEW.name().equals(record.getAction())) {
-                roles.add(ReviewRole.PROCESS);
-            } else if (WorkflowAction.START_PCB_STRUCTURE_REVIEW.name().equals(record.getAction())) {
-                roles.add(ReviewRole.STRUCTURE);
-            } else if (WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW.name().equals(record.getAction())) {
-                roles.add(ReviewRole.PROCESS);
-                roles.add(ReviewRole.STRUCTURE);
-            }
-        }
+        if (branches.find(task.getId(), "PROCESS") != null) roles.add(ReviewRole.PROCESS);
+        if (branches.find(task.getId(), "STRUCTURE") != null) roles.add(ReviewRole.STRUCTURE);
         return List.copyOf(roles);
     }
 
     /**
      * 读取任务，校验参数、权限、前序意见及附件，并计算目标状态。
-     * 正式结束前生成或保留检查项快照，未收齐确认时将 FINISH 记录为 FINISH_CONFIRM。
+     * 正式结束前生成或保留检查项快照，审核人多次确认均记录为 FINISH。
      */
     private TransitionContext prepareTransition(long taskId, TransitionCommand command, String operatorEmployeeNo) {
         requireTransitionCommand(command);
@@ -373,8 +333,8 @@ public class WorkflowApplicationService {
         WorkflowAction action = command.action();
         requireTaskCanTransition(task, action);
         validatePayload(task, action, command);
-        if (task.usesPcbBranches() && (action == WorkflowAction.START_PCB_PROCESS_REVIEW || action == WorkflowAction.START_PCB_STRUCTURE_REVIEW))
-            branches.requireStart(task, action);
+        if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW)
+            branches.requireStart(task);
 
         // 先确认当前用户、当前状态和前序意见允许执行该动作，再确定最终状态。
         TransitionPlan plan = resolveTransitionPlan(task, action, operatorEmployeeNo);
@@ -382,13 +342,11 @@ public class WorkflowApplicationService {
         validateStageFilePresence(task, action);
         // 结束前需要冻结检查项快照，且必须发生在任务状态变为 FINISHED 之前。
         freezeCheckItemsBeforeFinish(task, plan);
-        WorkflowAction loggedAction = action == WorkflowAction.FINISH && !plan.finishing()
-                ? WorkflowAction.FINISH_CONFIRM : action;
-        return new TransitionContext(task, loggedAction, command.comment(), operatorEmployeeNo,
+        return new TransitionContext(task, action, command.comment(), operatorEmployeeNo,
                 TaskStatus.valueOf(task.getStatus()), plan, command.reviewerEmployeeNos(), command.reviewerAssignments());
     }
 
-    /** 在同一事务内更新任务状态和当前处理人，并写入流转日志及状态变更事件。 */
+    /** 在当前事务中持久化一次主流程推进，并同步分支、待办、日志和状态事件。 */
     private void persistTransition(TransitionContext context) {
         resetReviewSubmissions(context);
         replaceSchematicManagerAssignments(context);
@@ -400,7 +358,7 @@ public class WorkflowApplicationService {
         publishStatusChangedEvent(context.task().getId(), context.action(), context.plan().targetStatus());
     }
 
-    /** 重新开启阶段只清除对应的完成标记，保留意见及答复历史；退回时从目标阶段重新评审。 */
+    /** 根据重新开启或退回的节点清理本轮评审完成记录，意见正文和答复历史不删除。 */
     private void resetReviewSubmissions(TransitionContext context) {
         if (context.action() == WorkflowAction.WITHDRAW || context.action() == WorkflowAction.RETURN
                 && (context.plan().targetStatus() == TaskStatus.PENDING_INITIATION
@@ -409,11 +367,6 @@ public class WorkflowApplicationService {
             return;
         }
         long taskId = context.task().getId();
-        if (context.action() == WorkflowAction.START_PCB_PROCESS_REVIEW || context.action() == WorkflowAction.START_PCB_STRUCTURE_REVIEW) {
-            opinionMapper.deleteSubmissionsByStage(taskId, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
-                    context.action() == WorkflowAction.START_PCB_PROCESS_REVIEW ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
-            return;
-        }
         List<TaskStatus> stages = context.action() == WorkflowAction.RETURN
                 ? switch (context.plan().targetStatus()) {
                     case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, TaskStatus.MUTUAL_CHECK_REVIEWING);
@@ -455,18 +408,14 @@ public class WorkflowApplicationService {
         ReviewTaskRecord task = context.task();
         Set<String> activeReviewerEmployeeNos = new LinkedHashSet<>(TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()));
         switch (context.action()) {
-            case START_PCB_PROCESS_REVIEW, START_PCB_STRUCTURE_REVIEW, START_PCB_PROCESS_STRUCTURE_REVIEW -> {
+            case START_PCB_PROCESS_STRUCTURE_REVIEW -> {
                 // 首次进入工艺/结构阶段时，前序 PCB、EMC 待办已全部闭环，直接重建当前阶段人员。
                 // 后续再开启另一类评审时必须保留已开启分支的人员：同一人可能同时是 PCB/EMC 与
                 // 工艺/结构专家，按工号删除前序角色人员会误删仍在进行中的结构或工艺待办。
                 if (context.fromStatus() == TaskStatus.PCB_EXPERT_REVIEWING) {
                     activeReviewerEmployeeNos.clear();
                 }
-                activeReviewerEmployeeNos.addAll(context.action() == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW
-                        ? reviewerEmployeeNosForRoles(task, ReviewRole.PROCESS, ReviewRole.STRUCTURE)
-                        : context.action() == WorkflowAction.START_PCB_PROCESS_REVIEW
-                        ? reviewerEmployeeNosForRoles(task, ReviewRole.PROCESS)
-                        : reviewerEmployeeNosForRoles(task, ReviewRole.STRUCTURE));
+                activeReviewerEmployeeNos.addAll(reviewerEmployeeNosForRoles(task, ReviewRole.PROCESS, ReviewRole.STRUCTURE));
             }
             case START_PCB_MATUAL_REVIEW, START_SCHEMATIC_MATUAL_REVIEW -> {
                 // 互检人员以本次分配为准，且前序阶段意见已在流转校验中闭环。
@@ -491,11 +440,11 @@ public class WorkflowApplicationService {
                 activeReviewerEmployeeNos.clear();
                 activeReviewerEmployeeNos.addAll(finishApprovers(task).values().stream().flatMap(List::stream).toList());
             }
-            case FINISH_CONFIRM -> {
+            case FINISH -> {
                 activeReviewerEmployeeNos.clear();
-                activeReviewerEmployeeNos.addAll(context.plan().pendingApprovers());
+                if (!context.plan().finishing()) activeReviewerEmployeeNos.addAll(context.plan().pendingApprovers());
             }
-            case FINISH, WITHDRAW, TERMINATE -> activeReviewerEmployeeNos.clear();
+            case WITHDRAW, TERMINATE -> activeReviewerEmployeeNos.clear();
             case RETURN -> {
                 activeReviewerEmployeeNos.clear();
                 activeReviewerEmployeeNos.addAll(context.reviewerEmployeeNos());
@@ -529,12 +478,10 @@ public class WorkflowApplicationService {
                 "{\"taskId\":" + taskId + ",\"action\":\"" + action.name() + "\",\"toStatus\":\"" + targetStatus.name() + "\"}", "PENDING"));
     }
 
-    /** 状态落库后登记业务通知：正式结束时归档并登记终版邮件，开启原理图专家评审时登记评审邮件。 */
+    /** 根据流程推进结果登记阶段邮件、任务归档和结束通知。 */
     private void executePostTransition(TransitionContext context) {
         if (context.action() == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW) {
             reviewMailNotificationApplicationService.enqueuePcbStageReview(context.task(), List.of(FileCategory.PROCESS, FileCategory.STRUCTURE));
-        } else if (PCB_STAGE_FILE_CATEGORIES.containsKey(context.action())) {
-            reviewMailNotificationApplicationService.enqueuePcbStageReview(context.task(), List.of(PCB_STAGE_FILE_CATEGORIES.get(context.action())));
         } else if (context.plan().finishing()) {
             taskArchiveApplicationService.archive(context.task());
             reviewMailNotificationApplicationService.enqueueTaskFinished(context.task());
@@ -562,9 +509,6 @@ public class WorkflowApplicationService {
         }
         if (TaskStatus.TERMINATED.name().equals(task.getStatus())) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已终止任务不允许流转");
-        }
-        if (action == WorkflowAction.FINISH_CONFIRM) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "确认结束请传 FINISH 动作");
         }
         if (action == WorkflowAction.WITHDRAW || action == WorkflowAction.TERMINATE || action == WorkflowAction.RETURN) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "撤回、终止和退回请使用对应的流程接口");
@@ -597,10 +541,12 @@ public class WorkflowApplicationService {
         Set<String> confirmedRoles = new LinkedHashSet<>();
         Set<String> confirmedOperators = new LinkedHashSet<>();
         for (TaskFlowRecord record : flowMapper.findByTaskId(task.getId())) {
+            // 每次重新进入待审核节点都重新计算确认进度，避免沿用上一轮审核结果。
             if (WorkflowAction.PENDING_FINISH.name().equals(record.getAction())) {
                 confirmedRoles.clear();
                 confirmedOperators.clear();
-            } else if (WorkflowAction.FINISH_CONFIRM.name().equals(record.getAction())) {
+            } else if (WorkflowAction.FINISH.name().equals(record.getAction())
+                    && TaskStatus.PENDING_FINISH.name().equals(record.getToStatus())) {
                 confirmedRoles.add(record.getApprovalRole());
                 confirmedOperators.add(record.getOperateEmployeeNo());
             }
@@ -627,6 +573,7 @@ public class WorkflowApplicationService {
                 .flatMap(entry -> entry.getValue().stream())
                 .filter(employeeNo -> !confirmedOperators.contains(employeeNo)).distinct().toList();
         boolean finished = confirmedRoles.size() == candidates.size();
+        // 未完成全部角色确认时仍停留在待审核，仅更新下一批待办人员。
         return new TransitionPlan(finished ? TaskStatus.FINISHED : TaskStatus.PENDING_FINISH,
                 finished, role, pendingApprovers);
     }
@@ -698,10 +645,7 @@ public class WorkflowApplicationService {
         }
     }
 
-    /**
-     * 校验经理提交的硬件评审分配是否与任务配置一致。
-     * 每个所需角色只能提交一组人员且至少一人，拒绝额外角色。
-     */
+    /** 校验硬件部经理为原理图任务分配的硬件专家角色及人员。 */
     private void validateSchematicManagerAssignments(ReviewTaskRecord task,
                                                       List<TaskReviewerAssignment> assignments) {
         Set<ReviewRole> expectedRoles = parseReviewRoles(task.getReviewRoles()).stream()
@@ -722,18 +666,13 @@ public class WorkflowApplicationService {
         }
     }
 
-    /** 按动作匹配任务类型和当前状态，并校验操作者权限，再返回目标状态。 */
+    /** 计算非 FINISH 动作的目标状态，并校验任务类型、当前节点和操作者权限。 */
     private TaskStatus resolveNonFinishTargetStatus(ReviewTaskRecord task, WorkflowAction action, String operatorEmployeeNo) {
         TaskStatus current = TaskStatus.valueOf(task.getStatus());
         ReviewType reviewType = task.workflowReviewType();
         return switch (action) {
-            case SUBMIT_PCB_EXPERT_REVIEW, SUBMIT_STRUCTURE_SELF_CHECK, ASSIGN_STRUCTURE_MUTUAL_REVIEWER,
-                    UPLOAD_STRUCTURE_DESIGNER_FILE, SUBMIT_STRUCTURE_ENGINEER_FILE,
-                    CREATE, FINISH, FINISH_CONFIRM, WITHDRAW, TERMINATE, RETURN, START_PCB_PROCESS_STRUCTURE_REVIEW -> throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前流程动作不能按普通节点推进");
-            case START_PCB_STRUCTURE_REVIEW -> requireDesignerTransition(task, reviewType == ReviewType.PCB
-                            && (current == TaskStatus.PCB_EXPERT_REVIEWING || current == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING),
-                    TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, operatorEmployeeNo);
-            case START_PCB_PROCESS_REVIEW -> requireDesignerTransition(task, reviewType == ReviewType.PCB
+            case CREATE, FINISH, WITHDRAW, TERMINATE, RETURN -> throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前流程动作不能按普通节点推进");
+            case START_PCB_PROCESS_STRUCTURE_REVIEW -> requireDesignerTransition(task, reviewType == ReviewType.PCB
                             && (current == TaskStatus.PCB_EXPERT_REVIEWING || current == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING),
                     TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, operatorEmployeeNo);
             case START_PCB_MATUAL_ASSIGNMENT -> requireDesignerTransition(task, reviewType == ReviewType.PCB
@@ -759,10 +698,7 @@ public class WorkflowApplicationService {
         };
     }
 
-    /**
-     * 调用方传入当前状态是否满足动作条件。
-     * 条件通过则返回目标状态，否则抛出状态冲突。
-     */
+    /** 在状态不符合时抛出流程冲突，否则返回目标状态。 */
     private TaskStatus requireTransition(boolean allowedStatus, TaskStatus target) {
         if (!allowedStatus) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前任务状态不允许执行该流程动作");
@@ -770,10 +706,7 @@ public class WorkflowApplicationService {
         return target;
     }
 
-    /**
-     * 校验节点准入条件和设计者身份。
-     * 状态不符返回状态冲突，工号不符返回禁止操作，通过后返回目标状态。
-     */
+    /** 校验设计者身份及当前状态后返回目标状态。 */
     private TaskStatus requireDesignerTransition(ReviewTaskRecord task, boolean allowedStatus, TaskStatus target,
                                                  String operatorEmployeeNo) {
         if (!allowedStatus) {
@@ -785,10 +718,7 @@ public class WorkflowApplicationService {
         return target;
     }
 
-    /**
-     * 校验节点准入和指定系统角色。
-     * 权限不足时使用调用方提供的提示，全部通过后返回目标状态。
-     */
+    /** 校验系统角色权限及当前状态后返回目标状态。 */
     private TaskStatus requireSystemRoleTransition(ReviewTaskRecord task, boolean allowedStatus, TaskStatus target,
                                                    String operatorEmployeeNo, SystemRole role, String forbiddenMessage) {
         if (!allowedStatus) {
@@ -800,10 +730,7 @@ public class WorkflowApplicationService {
         return target;
     }
 
-    /**
-     * 校验原理图互检分配资格。
-     * 操作者须同时是任务指定组长，并具有 SCHEMATIC-LEADER 系统角色。
-     */
+    /** 校验原理图组长身份、组长绑定关系和当前状态。 */
     private TaskStatus requireSchematicLeaderTransition(ReviewTaskRecord task, boolean allowedStatus, TaskStatus target,
                                                         String operatorEmployeeNo) {
         if (!allowedStatus) {
@@ -816,7 +743,7 @@ public class WorkflowApplicationService {
         return target;
     }
 
-    /** 原理图硬件专家分配任务仅归属于具备 HARDWARE-MANAGER 角色的用户。 */
+    /** 校验硬件部开发经理权限及当前状态。 */
     private TaskStatus requireHardwareManagerTransition(ReviewTaskRecord task, boolean allowedStatus, TaskStatus target,
                                                         String operatorEmployeeNo) {
         if (!allowedStatus) {
@@ -832,6 +759,7 @@ public class WorkflowApplicationService {
      * 按动作确定需要检查的前序意见来源，并校验意见闭环及对应评审人是否已确认提交。
      */
     private void validateActionPrerequisites(ReviewTaskRecord task, WorkflowAction action) {
+        // 先校验专家/互检人员是否明确点击“评审完成”，再校验意见是否全部闭环。
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) {
             requireStageCompleted(task, List.of(ReviewRole.PCB, ReviewRole.HARDWARE, ReviewRole.EMC), pcbReviewSubmissionRequirements(task),
                     "专家评审尚未全部完成");
@@ -839,7 +767,7 @@ public class WorkflowApplicationService {
             return;
         }
         switch (action) {
-            case START_PCB_STRUCTURE_REVIEW, START_PCB_PROCESS_REVIEW -> {
+            case START_PCB_PROCESS_STRUCTURE_REVIEW -> {
                 requireStageCompleted(task, List.of(ReviewRole.PCB, ReviewRole.HARDWARE, ReviewRole.EMC), pcbReviewSubmissionRequirements(task),
                         "专家评审意见尚未全部确认通过，不能开启工艺或结构评审");
             }
@@ -864,17 +792,11 @@ public class WorkflowApplicationService {
 
     /** 流程推进前确认文件接口已完成当前阶段文件的上传和落库。 */
     private void validateStageFilePresence(ReviewTaskRecord task, WorkflowAction action) {
+        // 工艺和结构分支只检查已选择角色对应的文件；未选择的分支不增加提交条件。
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) return;
-        if (PCB_STAGE_FILE_CATEGORIES.containsKey(action)) {
-            FileCategory category = PCB_STAGE_FILE_CATEGORIES.get(action);
-            var resetAt = flowMapper.findByTaskId(task.getId()).stream()
-                    .filter(flow -> "RETURN".equals(flow.getAction()) || "WITHDRAW".equals(flow.getAction()))
-                    .map(TaskFlowRecord::getCreatedAt).filter(java.util.Objects::nonNull)
-                    .max(java.time.LocalDateTime::compareTo).orElse(null);
-            boolean uploaded = fileMapper.findLatestByTaskIdAndCategory(task.getId(), category.name()).stream()
-                    .anyMatch(file -> task.getDesignerEmployeeNo().equals(file.getUploadedByEmployeeNo())
-                            && (resetAt == null || file.getUploadedAt() != null && !file.getUploadedAt().isBefore(resetAt)));
-            if (!uploaded) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请由设计者先上传最新" + (category == FileCategory.STRUCTURE ? "结构" : "工艺") + "文件");
+        if (action == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW) {
+            if (hasReviewRole(task, ReviewRole.PROCESS)) requireLatestStageFile(task, FileCategory.PROCESS);
+            if (hasReviewRole(task, ReviewRole.STRUCTURE)) requireLatestStageFile(task, FileCategory.STRUCTURE);
             return;
         }
         if (action == WorkflowAction.PENDING_FINISH || action == WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT) {
@@ -915,7 +837,7 @@ public class WorkflowApplicationService {
                         && task.getDesignerEmployeeNo().equals(file.getUploadedByEmployeeNo())
                         && (enteredAt==null || file.getUploadedAt()!=null && file.getUploadedAt().isAfter(enteredAt)))
                 .findFirst().orElseThrow(() -> new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,
-                        "请由设计者在当前评审阶段重新上传终版文件"));
+                        category == FileCategory.HARDWARE ? "请设计者上传最终版-F原理图" : "请由设计者在当前评审阶段重新上传终版文件"));
     }
 
     /**
@@ -929,10 +851,7 @@ public class WorkflowApplicationService {
         }
     }
 
-    /**
-     * 按文件类别生成上传提示。
-     * 工艺、结构、PCB 评审和原理图评审使用各自文案，其余类别使用通用提示。
-     */
+    /** 根据文件类别生成前端可直接展示的缺件提示。 */
     private String missingFileMessage(FileCategory category) {
         return switch (category) {
             case PROCESS -> "请先上传工艺图文件";
@@ -978,25 +897,29 @@ public class WorkflowApplicationService {
         }
     }
 
-    /** 每个角色独立确认；同一角色下的三种意见共用完成记录。 */
+    /** 构造 PCB、EMC、硬件首轮专家的完成提交要求。 */
     private List<ReviewerSubmissionRequirement> pcbReviewSubmissionRequirements(ReviewTaskRecord task) {
         return reviewerSubmissionRequirements(task, List.of(ReviewRole.PCB, ReviewRole.EMC, ReviewRole.HARDWARE), TaskStatus.PCB_EXPERT_REVIEWING);
     }
 
+    /** 构造 PCB 任务工艺和结构分支专家的完成提交要求。 */
     private List<ReviewerSubmissionRequirement> pcbOptionalReviewSubmissionRequirements(ReviewTaskRecord task) {
         return reviewerSubmissionRequirements(task, List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
     }
 
+    /** 构造原理图硬件和 EMC 专家的完成提交要求。 */
     private List<ReviewerSubmissionRequirement> schematicReviewSubmissionRequirements(ReviewTaskRecord task) {
         return reviewerSubmissionRequirements(task, List.of(ReviewRole.HARDWARE, ReviewRole.EMC, ReviewRole.PCB), TaskStatus.SCHEMATIC_REVIEWING);
     }
 
+    /** 构造当前任务互检人员的完成提交要求。 */
     private List<ReviewerSubmissionRequirement> mutualCheckSubmissionRequirements(ReviewTaskRecord task) {
         ReviewRole role = task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE;
         return TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()).stream()
                 .map(employeeNo -> new ReviewerSubmissionRequirement(employeeNo, TaskStatus.MUTUAL_CHECK_REVIEWING, role)).toList();
     }
 
+    /** 按评审角色和流程阶段展开专家分配，生成逐人逐角色的完成要求。 */
     private List<ReviewerSubmissionRequirement> reviewerSubmissionRequirements(ReviewTaskRecord task, List<ReviewRole> roles, TaskStatus stage) {
         List<TaskReviewerAssignment> assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
         if (!assignments.isEmpty()) return assignments.stream().filter(a -> roles.contains(a.reviewRole()))
@@ -1029,10 +952,7 @@ public class WorkflowApplicationService {
         return Set.copyOf(result);
     }
 
-    /**
-     * 检查指定专业的意见是否闭环，专业列表为空时检查整个任务。
-     * 确认通过和撤回视为闭环，其余状态会阻止流转。
-     */
+    /** 校验指定角色的意见均已确认通过或撤回，撤回意见不阻塞流程。 */
     private void requireOpinionsPassed(long taskId, List<ReviewRole> roles, String message) {
         List<com.bms.review.infrastructure.ReviewOpinionRecord> opinions = opinionMapper.findByTaskId(taskId);
         boolean passed = (opinions == null ? List.<com.bms.review.infrastructure.ReviewOpinionRecord>of() : opinions).stream()
@@ -1114,11 +1034,11 @@ public class WorkflowApplicationService {
         }
     }
 
-    /** 流程推进命令；actions 为空表示由后端根据任务上下文推导动作，非空仅供内部兼容调用。 */
+    /** 流程推进命令；公开入口根据任务上下文推导动作，动作列表仅用于服务内部组合流程。 */
     public record TransitionBatchCommand(List<WorkflowAction> actions, String comment, List<String> reviewerEmployeeNos,
                                          List<TaskReviewerAssignment> reviewerAssignments) {
         /**
-         * 归一化人员列表；空动作列表是公开接口的正常形式。
+         * 归一化人员列表。
          */
         public TransitionBatchCommand {
             if (actions != null && actions.stream().anyMatch(action -> action == null)) {

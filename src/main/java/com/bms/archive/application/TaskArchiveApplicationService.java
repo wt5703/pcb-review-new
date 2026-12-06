@@ -123,14 +123,6 @@ public class TaskArchiveApplicationService {
         }
     }
 
-    private <T> T read(String value, Class<T> type) {
-        try {
-            return objectMapper.readValue(value, type);
-        } catch (JsonProcessingException exception) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "归档快照格式无法读取");
-        }
-    }
-
     private <T> List<T> readList(String value, Class<T> elementType) {
         try {
             JavaType type = objectMapper.getTypeFactory().constructCollectionType(List.class, elementType);

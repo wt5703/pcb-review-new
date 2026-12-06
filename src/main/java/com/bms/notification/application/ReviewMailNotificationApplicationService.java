@@ -157,12 +157,15 @@ public class ReviewMailNotificationApplicationService {
         templateVariables.put("greeting", recipients.size() == 1 ? "您好" : "你们好");
         String content = mailTemplateService.render(type, templateVariables);
         MailMessage message = new MailMessage(type.name(), taskName, content, recipients, carbonCopies(type, taskRoles, options, recipients), attachments);
+        final String payload;
         try {
-            outboxEventMapper.insert(new OutboxEventRecord(REVIEW_MAIL_EVENT, "REVIEW_TASK", taskId,
-                    objectMapper.writeValueAsString(message), "PENDING"));
-        } catch (JsonProcessingException | RuntimeException exception) {
-            // Outbox 写入失败同样不能破坏已完成的核心业务；运维日志保留排查线索。
-            log.error("写入邮件 Outbox 失败：taskId={}, mailType={}, subject={}", taskId, type, taskName, exception);
+            payload = objectMapper.writeValueAsString(message);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("邮件通知载荷序列化失败：taskId=" + taskId, exception);
+        }
+        // Outbox 是核心事务的一部分。写入失败必须让外层事务失败，不能让流程成功但邮件意图丢失。
+        if (outboxEventMapper.insert(new OutboxEventRecord(REVIEW_MAIL_EVENT, "REVIEW_TASK", taskId, payload, "PENDING")) != 1) {
+            throw new IllegalStateException("邮件通知 Outbox 写入失败：taskId=" + taskId + ", mailType=" + type);
         }
     }
 

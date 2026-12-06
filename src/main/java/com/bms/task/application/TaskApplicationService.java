@@ -44,8 +44,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class TaskApplicationService {
-    @org.springframework.beans.factory.annotation.Autowired
-    private TaskStatusViewService statusViews;
+    private final TaskStatusViewService statusViews;
     private final ReviewTaskMapper taskMapper;
     private final TaskFlowMapper flowMapper;
     private final ReviewerWhitelistApplicationService reviewerWhitelistApplicationService;
@@ -53,17 +52,28 @@ public class TaskApplicationService {
     private final FileApplicationService fileApplicationService;
     private final ReviewFileMapper reviewFileMapper;
 
-    @Autowired
+    /** 测试和旧调用方兼容的构造器；生产环境由 Spring 使用包含状态投影的构造器。 */
     public TaskApplicationService(ReviewTaskMapper taskMapper, TaskFlowMapper flowMapper,
                                   ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
                                   ReviewMailNotificationApplicationService reviewMailNotificationApplicationService,
                                   FileApplicationService fileApplicationService, ReviewFileMapper reviewFileMapper) {
+        this(taskMapper, flowMapper, reviewerWhitelistApplicationService, reviewMailNotificationApplicationService,
+                fileApplicationService, reviewFileMapper, null);
+    }
+
+    @Autowired
+    public TaskApplicationService(ReviewTaskMapper taskMapper, TaskFlowMapper flowMapper,
+                                  ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
+                                  ReviewMailNotificationApplicationService reviewMailNotificationApplicationService,
+                                  FileApplicationService fileApplicationService, ReviewFileMapper reviewFileMapper,
+                                  TaskStatusViewService statusViews) {
         this.taskMapper = taskMapper;
         this.flowMapper = flowMapper;
         this.reviewerWhitelistApplicationService = reviewerWhitelistApplicationService;
         this.reviewMailNotificationApplicationService = reviewMailNotificationApplicationService;
         this.fileApplicationService = fileApplicationService;
         this.reviewFileMapper = reviewFileMapper;
+        this.statusViews = statusViews;
     }
 
     /**
@@ -140,11 +150,6 @@ public class TaskApplicationService {
         return List.copyOf(records);
     }
 
-    /** 返回全部符合筛选条件的任务；任务列表不按当前用户做数据隔离。 */
-    public List<TaskView> listVisibleTasks() {
-        return listTasks(TaskQuery.defaultQuery()).items();
-    }
-
     /** 根据筛选条件分页返回任务列表；该列表是公共查询，不依赖当前登录用户。 */
     public TaskPage listTasks(TaskQuery query) {
         TaskQuery validQuery = (query == null ? TaskQuery.defaultQuery() : query).normalized();
@@ -188,6 +193,36 @@ public class TaskApplicationService {
         fileApplicationService.replaceInitialFiles(taskId, command.files(), operatorEmployeeNo);
         return submitTask(taskId, List.of(), operatorEmployeeNo,
                 before.status() == TaskStatus.DRAFT ? null : expertsChanged(before, loadTask(taskId)));
+    }
+
+    /** 管理员修改已完成任务的完整基础信息，流程状态、历史意见和待办快照保持不变。 */
+    @Transactional
+    public TaskView adminUpdateTask(long taskId, CreateTaskCommand command, List<String> fileIds, String operatorEmployeeNo) {
+        if (!reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.ADMIN)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅 ADMIN 角色可以编辑已完成流程");
+        }
+        taskMapper.lockById(taskId);
+        ReviewTaskRecord existing = loadTaskRecord(taskId);
+        if (TaskStatus.valueOf(existing.getStatus()) != TaskStatus.FINISHED) {
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅已完成任务支持管理员编辑");
+        }
+        validateReviewerAssignments(command);
+        validateSchematicLeader(command);
+        validateCopyRecipients(command.reviewOptions());
+        ReviewTask updated = ReviewTask.draft(taskId, command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
+                command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
+                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
+        String assigned = existing.getAssignedReviewerEmployeeNos();
+        String mutual = existing.getMutualCheckReviewerEmployeeNos();
+        copyDraftTaskDetails(updated, existing);
+        existing.setAssignedReviewerEmployeeNos(assigned);
+        existing.setMutualCheckReviewerEmployeeNos(mutual);
+        existing.setStatus(TaskStatus.FINISHED.name());
+        if (taskMapper.updateAdmin(existing) != 1) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "任务不存在");
+        if (fileIds != null && !fileIds.isEmpty()) {
+            fileApplicationService.bindPendingInitialFilesForAdmin(taskId, fileIds, operatorEmployeeNo);
+        }
+        return getTaskDetail(taskId);
     }
 
     private boolean expertsChanged(ReviewTask before, ReviewTask after) {
@@ -309,7 +344,7 @@ public class TaskApplicationService {
     private TaskView toTaskSummary(ReviewTask task) {
         return TaskView.from(task, task.designerName(),
                 lookupEmployeeName(task.expertLeaderEmployeeNo(), task.expertLeaderName()), List.of(), null, null, Map.of(), List.of(), List.of(), null,
-                statusViews == null ? List.of() : statusViews.forTask(task.id()), null);
+                statusViews == null ? List.of() : statusViews.forTask(task.id()));
     }
 
     /** 任务列表批量读取评审人与互检人的白名单姓名、部门，避免逐条查询。 */
@@ -318,27 +353,26 @@ public class TaskApplicationService {
         ReviewTask task = restoreTask(record);
         LocalDate createdDate = record.getCreatedAt() == null ? null : record.getCreatedAt().toLocalDate();
         return TaskView.from(task, task.designerName(), task.expertLeaderName(), List.of(), createdDate, record.getCreatedAt(), reviewerProfiles,
-                toReviewerViews(record.getMutualCheckReviewerEmployeeNos(), reviewerProfiles), List.of(),
-                DesignerAction.forTask(task, record.isHasReviewOpinions()), statusViews == null ? List.of() : statusViews.forTask(record),
-                ReviewerView.from(record.getStructureMutualCheckReviewerEmployeeNo(), reviewerProfiles));
+                toMutualCheckReviewerViews(record.getMutualCheckReviewerEmployeeNos(), record.getStructureMutualCheckReviewerEmployeeNo(), reviewerProfiles), List.of(),
+                DesignerAction.forTask(task, record.isHasReviewOpinions()), statusViews == null ? List.of() : statusViews.forTask(record));
     }
 
     private TaskView toTaskDetailView(ReviewTask task, String mutualCheckReviewerEmployeeNos, List<TaskFlowRecordView> flowRecords,
-                                      java.time.LocalDateTime createdAt, List<TaskFileView> files, String structureMutualCheckReviewerEmployeeNo) {
+                                      java.time.LocalDateTime createdAt, List<TaskFileView> files, String structureReviewerEmployeeNo) {
         List<String> reviewerEmployeeNos = task.reviewerAssignments().stream()
                 .flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
                 .collect(Collectors.collectingAndThen(Collectors.toCollection(java.util.LinkedHashSet::new), List::copyOf));
         reviewerEmployeeNos = java.util.stream.Stream.of(reviewerEmployeeNos.stream(),
                         TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(mutualCheckReviewerEmployeeNos).stream(),
-                        java.util.stream.Stream.ofNullable(structureMutualCheckReviewerEmployeeNo)).flatMap(stream -> stream)
+                        java.util.stream.Stream.ofNullable(structureReviewerEmployeeNo)).flatMap(stream -> stream)
                 .distinct().toList();
         Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles = reviewerWhitelistApplicationService
                 .findReviewerProfilesByEmployeeNos(reviewerEmployeeNos);
         return TaskView.from(task, task.designerName(),
                 lookupEmployeeName(task.expertLeaderEmployeeNo(), task.expertLeaderName()), flowRecords,
                 createdAt == null ? null : createdAt.toLocalDate(), createdAt, reviewerProfiles == null ? Map.of() : reviewerProfiles,
-                toReviewerViews(mutualCheckReviewerEmployeeNos, reviewerProfiles), files, null, statusViews == null ? List.of() : statusViews.forTask(task.id()),
-                ReviewerView.from(structureMutualCheckReviewerEmployeeNo, reviewerProfiles));
+                toMutualCheckReviewerViews(mutualCheckReviewerEmployeeNos, structureReviewerEmployeeNo, reviewerProfiles), files, null,
+                statusViews == null ? List.of() : statusViews.forTask(task.id()));
     }
 
     private List<TaskFileView> taskFiles(long taskId) {
@@ -373,6 +407,25 @@ public class TaskApplicationService {
                             profile == null ? null : profile.deptName());
                 })
                 .toList();
+    }
+
+    /** 合并普通互检人员和结构互检人员，并通过 category 区分来源。 */
+    private List<MutualCheckReviewerView> toMutualCheckReviewerViews(String reviewerEmployeeNos,
+                                                                      String structureReviewerEmployeeNo,
+                                                                      Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles) {
+        Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> profiles = reviewerProfiles == null ? Map.of() : reviewerProfiles;
+        List<MutualCheckReviewerView> result = new java.util.ArrayList<>();
+        TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(reviewerEmployeeNos).forEach(employeeNo -> {
+            ReviewerWhitelistApplicationService.ReviewerProfile profile = profiles.get(employeeNo);
+            result.add(new MutualCheckReviewerView("MUTUAL_CHECK", employeeNo,
+                    profile == null ? employeeNo : profile.reviewerName(), profile == null ? null : profile.deptName()));
+        });
+        if (structureReviewerEmployeeNo != null && !structureReviewerEmployeeNo.isBlank()) {
+            ReviewerWhitelistApplicationService.ReviewerProfile profile = profiles.get(structureReviewerEmployeeNo);
+            result.add(new MutualCheckReviewerView("STRUCTURE", structureReviewerEmployeeNo,
+                    profile == null ? structureReviewerEmployeeNo : profile.reviewerName(), profile == null ? null : profile.deptName()));
+        }
+        return List.copyOf(result);
     }
 
     private String lookupEmployeeName(String employeeNo, String defaultName) {
@@ -443,13 +496,13 @@ public class TaskApplicationService {
         return switch (record.getAction()) {
             case "CREATE" -> task.workflowReviewType() == ReviewType.PCB
                     ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
-            case "START_PCB_PROCESS_REVIEW", "START_PCB_STRUCTURE_REVIEW", "START_PCB_PROCESS_STRUCTURE_REVIEW" -> TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
+            case "START_PCB_PROCESS_STRUCTURE_REVIEW" -> TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING;
             case "START_PCB_MATUAL_ASSIGNMENT" -> TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT;
             case "START_PCB_MATUAL_REVIEW", "START_SCHEMATIC_MATUAL_REVIEW" -> TaskStatus.MUTUAL_CHECK_REVIEWING;
             case "START_SCHEMATIC_EXPERT_ASSIGNMENT" -> TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT;
             case "START_SCHEMATIC_EXPERT_REVIEW" -> TaskStatus.SCHEMATIC_REVIEWING;
-            case "PENDING_FINISH", "FINISH_CONFIRM" -> TaskStatus.PENDING_FINISH;
-            case "FINISH" -> TaskStatus.FINISHED;
+            case "PENDING_FINISH" -> TaskStatus.PENDING_FINISH;
+            case "FINISH" -> "FINISHED".equals(record.getToStatus()) ? TaskStatus.FINISHED : TaskStatus.PENDING_FINISH;
             case "WITHDRAW" -> TaskStatus.PENDING_INITIATION;
             case "TERMINATE" -> TaskStatus.TERMINATED;
             case "RETURN" -> java.util.Arrays.stream(TaskStatus.values())
@@ -564,7 +617,7 @@ public class TaskApplicationService {
                            String designName, String pcbType, LocalDate expectedCompletedDate, String expertLeaderEmployeeNo, String expertLeaderName,
                            List<ReviewRole> reviewRoles, List<ReviewerAssignmentView> reviewerAssignments,
                            @Schema(description = "评审描述，HTML 富文本字符串，原样返回保存的内容；未填写时可为空") String reviewDescription, String status,
-                           @Schema(description = "互检单实际分配人员，包含工号和姓名；任务完成后仍保留用于追溯") List<ReviewerView> mutualCheckReviewers,
+                           @Schema(description = "互检单实际分配人员，包含类别、工号、姓名和部门；MUTUAL_CHECK 表示普通互检单，STRUCTURE 表示结构互检单") List<MutualCheckReviewerView> mutualCheckReviewers,
                            List<TaskFlowRecordView> flowRecords,
                            @Schema(description = "任务创建日期，格式 yyyy-MM-dd", example = "2026-10-19")
                            @JsonInclude(JsonInclude.Include.NON_NULL) @JsonFormat(pattern = "yyyy-MM-dd") LocalDate createdDate,
@@ -575,11 +628,8 @@ public class TaskApplicationService {
                            @JsonInclude(JsonInclude.Include.NON_NULL) DesignerAction designerAction,
                            @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC；普通任务为空") ReviewType ecnReviewType,
                            @Schema(description = "ECN 单选变更原因") String changeReason,
-                           @Schema(description = "任务指定的工艺邮件抄送人工号，用于编辑回显") List<String> processCcEmployeeNos,
-                           @Schema(description = "任务指定的结构邮件抄送人工号，用于编辑回显") List<String> structureCcEmployeeNos,
-                           @Schema(description="当前状态数组：并行阶段每个已选角色一项；非并行阶段一项。status 主状态字段保持兼容") List<TaskStatusView> statuses,
-                           @JsonInclude(JsonInclude.Include.ALWAYS)
-                           @Schema(description = "结构组长实际分配的单个结构互检人员，包含工号、姓名和部门；未选结构评审、尚未分配或退回后待重新分配时为 null；完成后保留当前分配人员") ReviewerView structureMutualCheckReviewer) {
+                           @Schema(description = "任务邮件抄送人员明细；category 为 PROCESS 或 STRUCTURE") List<CcRecipientView> ccRecipients,
+                           @Schema(description="当前状态数组：并行阶段每个已选角色一项；非并行阶段一项。status 主状态字段保持兼容") List<TaskStatusView> statuses) {
         static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords) {
             return from(task, designerName, expertLeaderName, flowRecords, (LocalDate) null);
         }
@@ -596,35 +646,53 @@ public class TaskApplicationService {
 
         static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords,
                              Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
-                             List<ReviewerView> mutualCheckReviewers) {
+                             List<MutualCheckReviewerView> mutualCheckReviewers) {
             return from(task, designerName, expertLeaderName, flowRecords, (LocalDate) null, reviewerProfiles, mutualCheckReviewers);
         }
 
         private static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords,
                                      LocalDate createdDate, Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
-                                     List<ReviewerView> mutualCheckReviewers) {
+                                     List<MutualCheckReviewerView> mutualCheckReviewers) {
             return from(task, designerName, expertLeaderName, flowRecords, createdDate, null, reviewerProfiles, mutualCheckReviewers);
         }
 
         private static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords,
                                      LocalDate createdDate, java.time.LocalDateTime createdTime,
                                      Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
-                                     List<ReviewerView> mutualCheckReviewers) {
+                                     List<MutualCheckReviewerView> mutualCheckReviewers) {
             return from(task, designerName, expertLeaderName, flowRecords, createdDate, createdTime, reviewerProfiles,
-                    mutualCheckReviewers, List.of(), null, List.of(), null);
+                    mutualCheckReviewers, List.of(), null, List.of());
         }
 
         private static TaskView from(ReviewTask task, String designerName, String expertLeaderName, List<TaskFlowRecordView> flowRecords,
                                      LocalDate createdDate, java.time.LocalDateTime createdTime,
                                      Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles,
-                                     List<ReviewerView> mutualCheckReviewers, List<TaskFileView> files, DesignerAction designerAction, List<TaskStatusView> statuses, ReviewerView structureMutualCheckReviewer) {
+                                     List<MutualCheckReviewerView> mutualCheckReviewers, List<TaskFileView> files, DesignerAction designerAction, List<TaskStatusView> statuses) {
             return new TaskView(task.id(), task.reviewType(), task.taskName(), task.projectNo(), task.projectName(), task.designerEmployeeNo(), designerName,
                     task.designName(), task.pcbType(), task.expectedCompletedDate(), task.expertLeaderEmployeeNo(), expertLeaderName,
                     task.reviewRoles(), task.reviewerAssignments().stream()
                     .map(assignment -> ReviewerAssignmentView.from(assignment, reviewerProfiles)).toList(),
                     task.reviewDescription(), task.status().name(), List.copyOf(mutualCheckReviewers), List.copyOf(flowRecords), createdDate, createdTime,
                     List.copyOf(files), designerAction, task.reviewOptions().ecnReviewType(), task.reviewOptions().changeReason(),
-                    task.reviewOptions().processCcEmployeeNos(), task.reviewOptions().structureCcEmployeeNos(), statuses, structureMutualCheckReviewer);
+                    CcRecipientView.from(task.reviewOptions()), statuses);
+        }
+    }
+
+    public record MutualCheckReviewerView(
+            @Schema(description = "互检类别：MUTUAL_CHECK 普通互检单，STRUCTURE 结构互检单") String category,
+            @Schema(description = "互检人员工号") String employeeNo,
+            @Schema(description = "互检人员姓名") String reviewerName,
+            @Schema(description = "互检人员部门") String deptName) { }
+
+    public record CcRecipientView(
+            @Schema(description = "抄送类别：PROCESS 工艺评审，STRUCTURE 结构评审") String category,
+            @Schema(description = "抄送人员工号") String employeeNo) {
+        static List<CcRecipientView> from(TaskReviewOptions options) {
+            if (options == null) return List.of();
+            return java.util.stream.Stream.concat(
+                    options.processCcEmployeeNos().stream().map(no -> new CcRecipientView("PROCESS", no)),
+                    options.structureCcEmployeeNos().stream().map(no -> new CcRecipientView("STRUCTURE", no)))
+                    .toList();
         }
     }
 
@@ -781,8 +849,7 @@ public class TaskApplicationService {
         record.setReviewType(task.reviewType().name());
         record.setEcnReviewType(task.reviewOptions().ecnReviewType() == null ? null : task.reviewOptions().ecnReviewType().name());
         record.setChangeReason(task.reviewOptions().changeReason());
-        record.setProcessCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().processCcEmployeeNos()));
-        record.setStructureCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().structureCcEmployeeNos()));
+        record.setCcEmployeeNos(TaskReviewerAssignmentCodec.encodeCcRecipients(task.reviewOptions().ccRecipients()));
         record.setTaskName(task.taskName());
         record.setProjectNo(task.projectNo());
         record.setProjectName(task.projectName());
@@ -862,8 +929,7 @@ public class TaskApplicationService {
         target.setReviewType(task.reviewType().name());
         target.setEcnReviewType(task.reviewOptions().ecnReviewType() == null ? null : task.reviewOptions().ecnReviewType().name());
         target.setChangeReason(task.reviewOptions().changeReason());
-        target.setProcessCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().processCcEmployeeNos()));
-        target.setStructureCcEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.reviewOptions().structureCcEmployeeNos()));
+        target.setCcEmployeeNos(TaskReviewerAssignmentCodec.encodeCcRecipients(task.reviewOptions().ccRecipients()));
         target.setTaskName(task.taskName());
         target.setProjectNo(task.projectNo());
         target.setProjectName(task.projectName());

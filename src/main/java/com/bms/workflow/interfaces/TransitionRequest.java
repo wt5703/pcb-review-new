@@ -13,11 +13,11 @@ import java.util.List;
 /** 流程接口使用的 application/json 字段及嵌套表单结构。 */
 @Schema(description = "任务流程推进 application/json 请求")
 public class TransitionRequest {
-    @Schema(description = "流转意见或说明；后端根据任务状态、评审类型、操作人和分支状态推导具体流程动作")
+    @Schema(description = "流程说明或操作原因，可不传。")
     private String comment;
-    @Schema(description = "本次流程推进涉及的人员工号；PCB互检分配单选，原理图互检分配可多人。具体动作由后端结合任务上下文推导。")
+    @Schema(description = "互检人员工号。PCB 互检分配时传 1 人；原理图互检分配时可传多人；其他流程阶段传空数组或不传。")
     private List<String> reviewerEmployeeNos = new ArrayList<>();
-    @Schema(description = "原理图硬件部开发经理分配的评审角色及专家；后端根据任务状态识别为专家分配操作。以 reviewerAssignments 对象数组传递")
+    @Schema(description = "原理图硬件专家分配参数。仅在原理图互检完成、进入硬件专家分配阶段时传递；按评审角色分组，每个角色至少指定 1 名专家。")
     @Valid
     private List<@NotNull TransitionReviewerAssignmentRequest> reviewerAssignments = new ArrayList<>();
 

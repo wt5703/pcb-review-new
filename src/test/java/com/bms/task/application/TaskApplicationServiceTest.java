@@ -240,8 +240,8 @@ class TaskApplicationServiceTest {
 
         assertThat(page.items()).singleElement().satisfies(item ->
                 assertThat(item.mutualCheckReviewers()).containsExactly(
-                        new TaskApplicationService.ReviewerView("BMS201", "互检员甲", "电子部"),
-                        new TaskApplicationService.ReviewerView("BMS202", "互检员乙", "电子部")));
+                        new TaskApplicationService.MutualCheckReviewerView("MUTUAL_CHECK", "BMS201", "互检员甲", "电子部"),
+                        new TaskApplicationService.MutualCheckReviewerView("MUTUAL_CHECK", "BMS202", "互检员乙", "电子部")));
     }
 
     @Test

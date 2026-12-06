@@ -81,7 +81,7 @@ class WorkflowApplicationServiceTest {
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "STRUCTURE")).thenReturn(List.of(designerFile()));
         WorkflowApplicationService.WorkflowView view = service.transition(1001L,
                 new WorkflowApplicationService.TransitionBatchCommand(List.of(
-                        WorkflowAction.START_PCB_STRUCTURE_REVIEW, WorkflowAction.START_PCB_PROCESS_REVIEW), null, List.of()),
+                        WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW, WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()),
                 "BMS010");
 
         assertThat(view.toStatus()).isEqualTo(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
@@ -97,7 +97,7 @@ class WorkflowApplicationServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = WorkflowAction.class, names = {"START_PCB_STRUCTURE_REVIEW", "START_PCB_PROCESS_REVIEW"})
+    @org.junit.jupiter.params.provider.EnumSource(value = WorkflowAction.class, names = {"START_PCB_PROCESS_STRUCTURE_REVIEW"})
     void shouldRejectEachOptionalReviewWithoutDesignerFiles(WorkflowAction action) {
         var task = task(TaskStatus.PCB_EXPERT_REVIEWING);
         task.setReviewRoles("PCB");
@@ -139,8 +139,8 @@ class WorkflowApplicationServiceTest {
                 .thenReturn(List.of(designerFile()));
         when(taskMapper.update(any())).thenReturn(1);
 
-        service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), null, List.of()), "BMS010");
-        WorkflowApplicationService.WorkflowView view = service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_REVIEW), null, List.of()), "BMS010");
+        service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010");
+        WorkflowApplicationService.WorkflowView view = service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010");
 
         assertThat(view.assignedReviewerEmployeeNos()).containsExactly("A", "B");
         assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("A,B");
@@ -156,7 +156,7 @@ class WorkflowApplicationServiceTest {
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PROCESS")).thenReturn(List.of(designerFile()));
         assertThatThrownBy(() -> service.transition(1001L,
                 new WorkflowApplicationService.TransitionBatchCommand(List.of(
-                        WorkflowAction.START_PCB_STRUCTURE_REVIEW, WorkflowAction.START_PCB_PROCESS_REVIEW), null, List.of()),
+                        WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW, WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()),
                 "BMS010"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("专家评审意见尚未全部确认通过，不能开启工艺或结构评审；以下评审人尚未确认提交：姓名未维护");
@@ -174,7 +174,7 @@ class WorkflowApplicationServiceTest {
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(savedDraft));
 
-        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
+        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("专家评审意见尚未全部确认通过，不能开启工艺或结构评审");
     }
@@ -187,7 +187,7 @@ class WorkflowApplicationServiceTest {
         opinion.setStatus("PENDING_CONFIRMATION");
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
 
-        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
+        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("专家评审意见尚未全部确认通过，不能开启工艺或结构评审");
     }
@@ -200,7 +200,7 @@ class WorkflowApplicationServiceTest {
         when(flowMapper.nextId()).thenReturn(2L);
 
         TaskFlowRecord confirmation = new TaskFlowRecord();
-        confirmation.setAction(WorkflowAction.FINISH_CONFIRM.name());
+        confirmation.setAction(WorkflowAction.FINISH.name());
         confirmation.setApprovalRole(SystemRole.HARDWARE_MANAGER.code());
         confirmation.setOperateEmployeeNo("BMS002");
         when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(confirmation));
@@ -508,7 +508,7 @@ class WorkflowApplicationServiceTest {
         when(flowMapper.findByTaskId(1001L)).thenReturn(List.of(returned));
         when(reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(List.of("BMS020"))).thenReturn(java.util.Map.of(
                 "BMS020", new ReviewerWhitelistApplicationService.ReviewerProfile("张工", "BMS硬件开发部")));
-        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
+        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
                 .hasMessageContaining("以下评审人尚未确认提交：张工");
     }
 

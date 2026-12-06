@@ -44,14 +44,14 @@ import static java.net.URLDecoder.decode;
 /**
  * @author 王涛
  * @date 2026-09-14
- * @description 对外提供评审任务保存、提交、分页查询和我的待办接口
+ * @description 对外提供评审任务提交、分页查询和我的待办接口
  */
 
 
 @RestController
 @Validated
 @RequestMapping("/tasks")
-@Tag(name = "评审任务", description = "分页查询任务、查询当前用户待办、保存草稿和提交任务。")
+@Tag(name = "评审任务", description = "提交评审任务、分页查询任务和查询当前用户待办。")
 public class TaskController {
     private final TaskApplicationService taskService;
     private final MyTaskApplicationService myTaskApplicationService;
@@ -81,17 +81,8 @@ public class TaskController {
         return ApiResponse.ok(taskLatestFileService.list(taskId, employeeNo), getTraceId(servletRequest));
     }
 
-    @PostMapping("/save")
-    @Operation(summary = "保存评审任务", description = "新建草稿不传 taskId，编辑草稿或待发起任务时通过 taskId 查询参数传入")
-    ApiResponse<TaskApplicationService.TaskView> saveTaskDraft(@RequestParam(required = false) @Parameter(description = "编辑草稿或待发起任务时传任务 ID；新建草稿不传") Long taskId,
-                                                                @Valid @RequestBody CreateTaskRequest request,
-                                                                @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
-        userName = decode(userName, StandardCharsets.UTF_8);
-        return ApiResponse.ok(saveTaskForm(taskId, request, false, employeeNo, userName), getTraceId(servletRequest));
-    }
-
     @PostMapping("/submit")
-    @Operation(summary = "提交评审任务", description = "提交任务，任务会进入流程的初始评审节点；撤回或退回到待发起的任务可传原 taskId 重新发起")
+    @Operation(summary = "直接提交评审任务", description = "前端填写完整任务信息后直接提交，不提供保存草稿操作；新建任务不传 taskId，撤回或退回到待发起的任务可传原 taskId 重新发起")
     ApiResponse<TaskApplicationService.TaskView> submitTask(@RequestParam(required = false) @Parameter(description = "提交草稿或待发起任务时传任务 ID；直接新建提交不传") Long taskId,
                                                              @Valid @RequestBody CreateTaskRequest request,
                                                              @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
@@ -141,12 +132,22 @@ public class TaskController {
                                                                   @Valid @RequestBody UpdateTaskRequest request,
                                                                   @NotBlank @RequestHeader("userId") String employeeNo,
                                                                   HttpServletRequest servletRequest) {
+        List<TaskReviewOptions.CcRecipient> ccRecipients = splitCcRecipients(request.ccRecipients());
         return ApiResponse.ok(taskService.updateTaskBasicInfo(taskId,
                 new TaskApplicationService.UpdateTaskCommand(request.projectNo(), request.projectName(), request.files(), request.reviewRoles(),
                         request.reviewerAssignments() == null ? null : request.reviewerAssignments().stream()
                                 .map(item -> new TaskReviewerAssignment(item.reviewRole(), item.reviewerEmployeeNos())).toList(), request.expertLeaderEmployeeNo(), request.ecnReviewType(), request.changeReason(),
-                        request.processCcEmployeeNos(), request.structureCcEmployeeNos()), employeeNo),
+                         ccRecipients.stream().filter(item -> item.category().equals("PROCESS")).map(TaskReviewOptions.CcRecipient::employeeNo).toList(),
+                         ccRecipients.stream().filter(item -> item.category().equals("STRUCTURE")).map(TaskReviewOptions.CcRecipient::employeeNo).toList()), employeeNo),
                 getTraceId(servletRequest));
+    }
+
+    @PutMapping("/{taskId}/admin-edit")
+    @Operation(summary = "管理员编辑已完成任务", description = "仅 ADMIN 角色可以修改已完成任务的完整基础信息；流程状态、历史意见和流程记录保持不变。")
+    ApiResponse<TaskApplicationService.TaskView> adminEdit(@PathVariable long taskId,
+            @Valid @RequestBody CreateTaskRequest request,
+            @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
+        return ApiResponse.ok(taskService.adminUpdateTask(taskId, toTaskCommand(request, employeeNo, request.designerName()), request.files(), employeeNo), getTraceId(servletRequest));
     }
 
     @GetMapping("/my")
@@ -200,11 +201,14 @@ public class TaskController {
                 && (request.expertLeaderEmployeeNo() == null || request.expertLeaderEmployeeNo().isBlank())) {
             throw new IllegalArgumentException("原理图评审必须选择硬件部开发经理并传入其工号");
         }
+        String designerEmployeeNo = request.designerEmployeeNo() == null || request.designerEmployeeNo().isBlank()
+                ? employeeNo : request.designerEmployeeNo().trim();
         String designerName = designerName(request.designerName(), userName);
+        List<TaskReviewOptions.CcRecipient> ccRecipients = splitCcRecipients(request.ccRecipients());
         ReviewerWhitelistApplicationService.WhitelistPersonView leader = request.expertLeaderEmployeeNo() == null || request.expertLeaderEmployeeNo().isBlank()
                 ? new ReviewerWhitelistApplicationService.WhitelistPersonView(employeeNo, designerName, null, null, null)
                 : whitelistApplicationService.findByEmployeeNo(request.expertLeaderEmployeeNo());
-        return new TaskApplicationService.CreateTaskCommand(request.reviewType(), request.taskName(), request.projectNo(), request.projectName(), employeeNo,
+        return new TaskApplicationService.CreateTaskCommand(request.reviewType(), request.taskName(), request.projectNo(), request.projectName(), designerEmployeeNo,
                 designerName, request.designName(), request.pcbType(), request.expectedCompletedDate() == null ? LocalDate.now() : request.expectedCompletedDate(),
                 leader.employeeNo(), leader.displayName(),
                 request.reviewRoles() == null || request.reviewRoles().isEmpty() ? List.of(ReviewRole.PCB) : request.reviewRoles(),
@@ -212,8 +216,16 @@ public class TaskController {
                         .map(assignment -> new TaskReviewerAssignment(assignment.reviewRole(), whitelistApplicationService
                                 .findByRoleAndEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.reviewRole()), assignment.reviewerEmployeeNos()).stream()
                                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList())).toList(),
-                request.reviewDescription(), new TaskReviewOptions(request.ecnReviewType(), request.changeReason(),
-                        request.processCcEmployeeNos(), request.structureCcEmployeeNos()));
+                request.reviewDescription(), new TaskReviewOptions(request.ecnReviewType(), request.changeReason(), ccRecipients));
+    }
+
+    /** 将前端统一提交的抄送人员按类别拆分给现有任务和邮件领域逻辑。 */
+    private List<TaskReviewOptions.CcRecipient> splitCcRecipients(List<CcRecipientRequest> recipients) {
+        List<CcRecipientRequest> values = recipients == null ? List.of() : recipients;
+        return values.stream()
+                .filter(item -> item != null && item.category() != null && item.employeeNo() != null)
+                .map(item -> new TaskReviewOptions.CcRecipient(item.category().name(), item.employeeNo()))
+                .distinct().toList();
     }
 
     /**
@@ -230,6 +242,7 @@ public class TaskController {
             @Schema(description = "任务名称", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String taskName,
             @Schema(description = "项目编号") String projectNo,
             @Schema(description = "项目名称，可不传") String projectName,
+            @Schema(description = "设计者工号；普通创建时默认当前登录用户，管理员编辑已完成任务时可修改") String designerEmployeeNo,
             @Schema(description = "设计者姓名；优先使用该 JSON 字段保存，避免中文姓名通过请求头传输时乱码", requiredMode = Schema.RequiredMode.REQUIRED) String designerName,
             @Schema(description = "原理图名称或 PCB 名称；随评审类型在页面显示不同标签", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String designName,
             @Schema(description = "PCB 板类型。PCB 评审必填，可选 BMU板、BSU板、分流器板、高压板、转接板、储能板、其他；原理图评审可不传") String pcbType,
@@ -241,13 +254,25 @@ public class TaskController {
             @Schema(description = "前端调用文件上传接口后返回的文件 UUID 列表；后端按 UUID 读取并保存文件元数据，同一任务不可重复传入相同 UUID") List<@NotBlank String> files,
             @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
             @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
-            @Schema(description = "工艺邮件抄送人工号数组，从现有白名单选择；提交时勾选工艺评审则至少选择一人，适用于任务后续所有邮件") List<@NotBlank String> processCcEmployeeNos,
-            @Schema(description = "结构邮件抄送人工号数组，从现有白名单选择；提交时勾选结构评审则至少选择一人，替代自动抄送结构领导，适用于任务后续所有邮件") List<@NotBlank String> structureCcEmployeeNos) { }
+            @Schema(description = "任务邮件抄送人员，统一使用一个数组传递；每项必须标明抄送类别：PROCESS 工艺抄送、STRUCTURE 结构抄送") List<@Valid CcRecipientRequest> ccRecipients) { }
 
     @Schema(description = "一个评审角色及其已选专家")
     record ReviewerAssignmentRequest(
             @Schema(description = "评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
             @Schema(description = "该角色下的白名单专家企业工号，至少一人", requiredMode = Schema.RequiredMode.REQUIRED) List<@NotBlank String> reviewerEmployeeNos) { }
+
+    @Schema(description = "任务邮件抄送人员及其类别")
+    record CcRecipientRequest(
+            @Schema(description = "抄送类别：PROCESS 工艺评审相关邮件；STRUCTURE 结构评审相关邮件", requiredMode = Schema.RequiredMode.REQUIRED)
+            @NotNull CcCategory category,
+            @Schema(description = "抄送人员工号，必须来自有效白名单", requiredMode = Schema.RequiredMode.REQUIRED)
+            @NotBlank String employeeNo) { }
+
+    @Schema(description = "任务邮件抄送类别")
+    enum CcCategory {
+        PROCESS,
+        STRUCTURE
+    }
 
     @Schema(description = "修改草稿或待发起任务并发起流程；未传专家分配、角色或组长时沿用原值")
     record UpdateTaskRequest(
@@ -259,6 +284,5 @@ public class TaskController {
             @Schema(description = "专家组长或硬件部开发经理工号，不传保留原值") String expertLeaderEmployeeNo,
             @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
             @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
-            @Schema(description = "工艺邮件抄送人工号数组，从现有白名单选择；提交时勾选工艺评审则至少选择一人，适用于任务后续所有邮件") List<@NotBlank String> processCcEmployeeNos,
-            @Schema(description = "结构邮件抄送人工号数组，从现有白名单选择；提交时勾选结构评审则至少选择一人，替代自动抄送结构领导，适用于任务后续所有邮件") List<@NotBlank String> structureCcEmployeeNos) { }
+            @Schema(description = "任务邮件抄送人员，统一使用一个数组传递；每项必须标明抄送类别：PROCESS 工艺抄送、STRUCTURE 结构抄送") List<@Valid CcRecipientRequest> ccRecipients) { }
 }

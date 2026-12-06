@@ -21,6 +21,11 @@ public interface ReviewOpinionMapper {
     @Select("SELECT review_stage AS reviewStage, review_role AS reviewRole, reviewer_employee_no AS reviewerEmployeeNo FROM review_submission WHERE delete_status=0 AND task_id=#{taskId}")
     List<ReviewSubmissionRecord> findSubmissionsByTaskId(long taskId);
 
+    @Select("<script>SELECT task_id AS taskId, review_stage AS reviewStage, review_role AS reviewRole, reviewer_employee_no AS reviewerEmployeeNo "
+            + "FROM review_submission WHERE delete_status=0 AND task_id IN "
+            + "<foreach collection='taskIds' item='taskId' open='(' separator=',' close=')'>#{taskId}</foreach></script>")
+    List<TaskSubmissionRecord> findSubmissionsByTaskIds(@Param("taskIds") List<Long> taskIds);
+
     @Insert("INSERT INTO review_submission (task_id, review_stage, review_role, reviewer_employee_no) VALUES (#{taskId}, #{reviewStage}, #{reviewRole}, #{employeeNo})")
     int insertSubmission(@Param("taskId") long taskId, @Param("reviewStage") TaskStatus reviewStage,
                          @Param("reviewRole") ReviewRole reviewRole, @Param("employeeNo") String employeeNo);
@@ -136,6 +141,11 @@ public interface ReviewOpinionMapper {
             + "FROM opinion_reply WHERE delete_status=0 AND opinion_id=#{opinionId} ORDER BY reply_no")
     List<OpinionReplyRecord> findRepliesByOpinionId(long opinionId);
 
+    @Select("<script>SELECT id, opinion_id AS opinionId, reply_type AS replyType, reason, replied_by_employee_no AS repliedByEmployeeNo, reply_no AS replyNo, created_at AS createdAt "
+            + "FROM opinion_reply WHERE delete_status=0 AND opinion_id IN "
+            + "<foreach collection='opinionIds' item='opinionId' open='(' separator=',' close=')'>#{opinionId}</foreach> ORDER BY opinion_id, reply_no</script>")
+    List<OpinionReplyRecord> findRepliesByOpinionIds(@Param("opinionIds") List<Long> opinionIds);
+
     @Insert("INSERT INTO opinion_confirmation (id, opinion_id, reply_id, passed, confirmation_comment, confirmed_by_employee_no) "
             + "VALUES (#{id}, #{opinionId}, #{replyId}, #{passed}, #{comment}, #{confirmedByEmployeeNo})")
     int insertConfirmation(OpinionConfirmationRecord record);
@@ -143,4 +153,9 @@ public interface ReviewOpinionMapper {
     @Select("SELECT id, opinion_id AS opinionId, reply_id AS replyId, passed, confirmation_comment AS comment, confirmed_by_employee_no AS confirmedByEmployeeNo, created_at AS createdAt "
             + "FROM opinion_confirmation WHERE delete_status=0 AND opinion_id=#{opinionId} ORDER BY id")
     List<OpinionConfirmationRecord> findConfirmationsByOpinionId(long opinionId);
+
+    @Select("<script>SELECT id, opinion_id AS opinionId, reply_id AS replyId, passed, confirmation_comment AS comment, confirmed_by_employee_no AS confirmedByEmployeeNo, created_at AS createdAt "
+            + "FROM opinion_confirmation WHERE delete_status=0 AND opinion_id IN "
+            + "<foreach collection='opinionIds' item='opinionId' open='(' separator=',' close=')'>#{opinionId}</foreach> ORDER BY opinion_id, id</script>")
+    List<OpinionConfirmationRecord> findConfirmationsByOpinionIds(@Param("opinionIds") List<Long> opinionIds);
 }

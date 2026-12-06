@@ -36,8 +36,7 @@ import java.util.LinkedHashSet;
  */
 @Service
 public class TaskCheckItemApplicationService {
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.bms.workflow.application.StructureWorkflowApplicationService branches;
+    private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
     private record CheckContext(String scene, String owner, int round, String templateType, ReviewRole reviewRole) { }
     private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE); }
     private List<TaskCheckItemRecord> records(long taskId, CheckContext context) {
@@ -59,6 +58,15 @@ public class TaskCheckItemApplicationService {
     public TaskCheckItemApplicationService(ReviewTaskMapper taskMapper, CheckItemTemplateMapper templateMapper,
                                            TaskCheckItemMapper taskCheckItemMapper, TaskProcessorAuthorizationService taskProcessorAuthorizationService,
                                            ReviewOpinionMapper opinionMapper, UserCenterUserProfileClient userProfileClient) {
+        this(taskMapper, templateMapper, taskCheckItemMapper, taskProcessorAuthorizationService, opinionMapper, userProfileClient, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public TaskCheckItemApplicationService(ReviewTaskMapper taskMapper, CheckItemTemplateMapper templateMapper,
+                                           TaskCheckItemMapper taskCheckItemMapper, TaskProcessorAuthorizationService taskProcessorAuthorizationService,
+                                           ReviewOpinionMapper opinionMapper, UserCenterUserProfileClient userProfileClient,
+                                           com.bms.workflow.application.StructureWorkflowApplicationService branches) {
+        this.branches = branches;
         this.taskMapper = taskMapper;
         this.templateMapper = templateMapper;
         this.taskCheckItemMapper = taskCheckItemMapper;
