@@ -9,6 +9,7 @@ import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import java.util.List;
@@ -25,19 +26,22 @@ public class NotificationApplicationService {
     private final NotificationSendRecordMapper sendRecordMapper;
     private final MailGateway mailGateway;
     private final ObjectMapper objectMapper;
+    private final boolean mailEnabled;
 
     public NotificationApplicationService(OutboxEventMapper outboxEventMapper, NotificationSendRecordMapper sendRecordMapper,
-                                          MailGateway mailGateway, ObjectMapper objectMapper) {
+                                          MailGateway mailGateway, ObjectMapper objectMapper,
+                                          @Value("${review-mail.enabled:true}") boolean mailEnabled) {
         this.outboxEventMapper = outboxEventMapper;
         this.sendRecordMapper = sendRecordMapper;
         this.mailGateway = mailGateway;
         this.objectMapper = objectMapper;
+        this.mailEnabled = mailEnabled;
     }
 
     public DispatchResult dispatch(int limit, int maxRetries) {
         int success = 0;
         int failed = 0;
-        for (OutboxEventEntity event : outboxEventMapper.findDispatchable(normalizeLimit(limit), normalizeRetries(maxRetries))) {
+        for (OutboxEventEntity event : outboxEventMapper.findDispatchable(normalizeLimit(limit), normalizeRetries(maxRetries), mailEnabled)) {
             if (dispatchOne(event)) {
                 success++;
             } else {

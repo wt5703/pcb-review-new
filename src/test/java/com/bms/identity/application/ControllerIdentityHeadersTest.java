@@ -30,7 +30,7 @@ class ControllerIdentityHeadersTest {
                 "CheckItemTemplateController.update",
                 "CheckItemTemplateController.disable");
         Set<String> bothIdentityHeaders = Set.of(
-                "CurrentUserController.currentUser", "TaskController.saveTaskDraft", "TaskController.submitTask",
+                "TaskController.submitTask",
                 "OpinionController.raise", "OpinionController.submitNoOpinion",
                 "CheckItemController.submit", "CheckItemController.submitBatch", "CheckItemController.saveBatch");
         var scanner = new ClassPathScanningCandidateComponentProvider(false);

@@ -42,7 +42,7 @@ class ReviewerAssignmentControllerIntegrationTest {
                         .header("userId", "BMS001")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].whitelistRoles[0]").value("PCB_EXPERT"));
+                .andExpect(jsonPath("$.data[0].whitelistRoles[0]").value("PCB"));
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS001").header("userName", "测试用户")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
@@ -64,24 +64,23 @@ class ReviewerAssignmentControllerIntegrationTest {
                         .header("userId", "BMS001")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].whitelistRoles[0]").value("PCB_EXPERT"));
+                .andExpect(jsonPath("$.data[0].whitelistRoles[0]").value("PCB"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"EMC,EMC_EXPERT,3", "HARDWARE,HARDWARE_EXPERT,2", "STRUCTURE,STRUCTURE_EXPERT,1", "PROCESS,PROCESS_EXPERT,1", "PCB,PCB_EXPERT,2"})
-    void shouldReturnOnlyExpertsOfRequestedProfession(String role,String whitelistRole,int count) throws Exception {
+    @org.junit.jupiter.params.provider.CsvSource({"EMC,3", "HARDWARE,2", "STRUCTURE,1", "PROCESS,1", "PCB,2"})
+    void shouldReturnOnlyExpertsOfRequestedProfession(String role, int count) throws Exception {
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewRole",role))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(count))
-                .andExpect(jsonPath("$.data[*].whitelistRoles[0]",org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is(whitelistRole))));
+                .andExpect(jsonPath("$.data[*].whitelistRoles[0]", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is(role))));
     }
 
     @Test void shouldRejectMissingProfessionAndRemovedWhitelistRoles() throws Exception {
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewType","PCB")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewRole","PCB_MUTUAL_CHECK")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/dictionaries/task-options")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.reviewerWhitelistRoles.length()").value(5));
-        org.assertj.core.api.Assertions.assertThat(com.bms.review.domain.ReviewerWhitelistRole.values())
-                .extracting(Enum::name).doesNotContain("PCB_MUTUAL_CHECK","SCHEMATIC_MUTUAL_CHECK");
+                .andExpect(jsonPath("$.data.reviewerWhitelistRoles[*].code",
+                        org.hamcrest.Matchers.containsInAnyOrder("HARDWARE", "EMC", "PCB", "PROCESS", "STRUCTURE")));
     }
 
     @Test void shouldAssignHardwareExpertForSchematicMutualReview() throws Exception {
@@ -95,7 +94,7 @@ class ReviewerAssignmentControllerIntegrationTest {
 
     @Test void shouldExcludeDeletedPeopleAndDeletedRolesFromCandidates() throws Exception {
         jdbc.update("UPDATE reviewer_whitelist SET delete_status=1 WHERE employee_no='BMS003'");
-        jdbc.update("UPDATE reviewer_whitelist_role SET delete_status=1 WHERE employee_no='BMS006' AND review_role='PCB_EXPERT'");
+        jdbc.update("UPDATE reviewer_whitelist_role SET delete_status=1 WHERE employee_no='BMS006' AND review_role='PCB'");
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewRole","PCB"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
     }

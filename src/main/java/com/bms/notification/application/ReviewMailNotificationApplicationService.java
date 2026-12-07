@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -44,19 +45,23 @@ public class ReviewMailNotificationApplicationService {
     private final ReviewerWhitelistMapper whitelistMapper;
     private final ObjectMapper objectMapper;
     private final MailTemplateService mailTemplateService;
+    private final boolean mailEnabled;
 
     public ReviewMailNotificationApplicationService(OutboxEventMapper outboxEventMapper, ReviewFileMapper fileMapper,
                                                     ReviewerWhitelistMapper whitelistMapper, ObjectMapper objectMapper,
-                                                    MailTemplateService mailTemplateService) {
+                                                    MailTemplateService mailTemplateService,
+                                                    @Value("${review-mail.enabled:true}") boolean mailEnabled) {
         this.outboxEventMapper = outboxEventMapper;
         this.fileMapper = fileMapper;
         this.whitelistMapper = whitelistMapper;
         this.objectMapper = objectMapper;
         this.mailTemplateService = mailTemplateService;
+        this.mailEnabled = mailEnabled;
     }
 
     /** 任务提交后通知 PCB 首阶段实际分配的 PCB/EMC 专家；原理图任务通知其硬件部开发经理。 */
     public void enqueueTaskCreated(ReviewTask task) {
+        if (!mailEnabled) return;
         List<TaskReviewerAssignment> assignments = assignments(task.reviewerAssignments(), task.expertLeaderEmployeeNo(), task.reviewRoles());
         if (task.workflowReviewType() == ReviewType.PCB) {
             List<TaskReviewerAssignment> receivers = filter(assignments,
@@ -81,6 +86,7 @@ public class ReviewMailNotificationApplicationService {
     }
 
     private void enqueueTaskCreated(ReviewTaskRecord task, boolean resubmitted) {
+        if (!mailEnabled) return;
         Map<String, String> variables = Map.of("projectName", task.getProjectName(), "resubmissionNotice", resubmitted
                 ? "本任务已撤回并重新发起，专家分配已调整。请以本次通知及系统中的最新任务信息为准，重新开展评审。" : "");
         List<TaskReviewerAssignment> assignments = assignments(task);
@@ -100,6 +106,7 @@ public class ReviewMailNotificationApplicationService {
 
     /** PCB 设计者开启工艺和/或结构评审后，仅通知本次实际开启阶段的评审人员。 */
     public void enqueuePcbStageReview(ReviewTaskRecord task, Collection<FileCategory> requestedCategories) {
+        if (!mailEnabled) return;
         List<FileCategory> categories = requestedCategories.stream()
                 .filter(category -> category == FileCategory.PROCESS || category == FileCategory.STRUCTURE)
                 .distinct().toList();
@@ -117,6 +124,7 @@ public class ReviewMailNotificationApplicationService {
 
     /** 硬件部开发经理完成原理图硬件专家分配后，通知刚进入评审阶段的全部实际专家。 */
     public void enqueueSchematicReviewStarted(ReviewTaskRecord task) {
+        if (!mailEnabled) return;
         List<TaskReviewerAssignment> receivers = filter(assignments(task), assignment ->
                 assignment.reviewRole() == ReviewRole.HARDWARE || assignment.reviewRole() == ReviewRole.EMC);
         List<MailMessage.MailAttachment> attachments = latestAttachments(task.getId(), List.of(FileCategory.HARDWARE));
@@ -130,6 +138,7 @@ public class ReviewMailNotificationApplicationService {
 
     /** 任务结束后发送当前任务中实际分配人员所需的终版文件。 */
     public void enqueueTaskFinished(ReviewTaskRecord task) {
+        if (!mailEnabled) return;
         ReviewType reviewType = task.workflowReviewType();
         if (reviewType == ReviewType.PCB) {
             List<TaskReviewerAssignment> hardwareReceivers = filter(assignments(task),

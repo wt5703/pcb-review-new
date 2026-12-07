@@ -169,7 +169,7 @@ public class StructureWorkflowApplicationService {
         }
         require(employeeNos!=null && employeeNos.size()==1 && employeeNos.get(0)!=null && !employeeNos.get(0).isBlank(), "请选择一名结构评审白名单人员");
         String selected=employeeNos.get(0).trim();
-        require(whitelist.listAssignableUsers(List.of(ReviewerWhitelistRole.STRUCTURE_EXPERT)).stream().anyMatch(p->selected.equals(p.employeeNo())), "所选人员必须属于 STRUCTURE_EXPERT 白名单");
+        require(whitelist.listAssignableUsers(List.of(ReviewRole.STRUCTURE)).stream().anyMatch(p->selected.equals(p.employeeNo())), "所选人员必须属于 STRUCTURE 白名单");
         if (structureAction == StructureWorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK) {
             require(b.getStatus()==SELF_CHECK,"当前不处于结构自检阶段");
             actor(operator,b.getEngineerEmployeeNo());

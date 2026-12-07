@@ -5,7 +5,6 @@ import com.bms.common.TraceIdFilter;
 import com.bms.file.application.TaskLatestFileService;
 import com.bms.file.domain.FileCategory;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.application.TaskApplicationService;
 import com.bms.task.application.MyTaskApplicationService;
 import com.bms.task.domain.ReviewType;
@@ -21,6 +20,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -107,7 +107,7 @@ public class TaskController {
     }
 
     @GetMapping("/{taskId}")
-    @Operation(summary = "查询评审任务详情", description = "返回任务基础信息、流程记录及关联文件；关联文件包含文件名称、类型、UUID 和上传时间。")
+    @Operation(summary = "查询评审任务详情", description = "返回任务基础信息、流程记录及关联文件。pcbType 和 changeReason 为原始编码，pcbTypeName 和 changeReasonName 为字典名称。")
     ApiResponse<TaskApplicationService.TaskView> detail(@PathVariable long taskId, HttpServletRequest servletRequest) {
         return ApiResponse.ok(taskService.getTaskDetail(taskId), getTraceId(servletRequest));
     }
@@ -214,17 +214,17 @@ public class TaskController {
                 request.reviewRoles() == null || request.reviewRoles().isEmpty() ? List.of(ReviewRole.PCB) : request.reviewRoles(),
                 (request.reviewerAssignments() == null ? List.<ReviewerAssignmentRequest>of() : request.reviewerAssignments()).stream()
                         .map(assignment -> new TaskReviewerAssignment(assignment.reviewRole(), whitelistApplicationService
-                                .findByRoleAndEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.reviewRole()), assignment.reviewerEmployeeNos()).stream()
+                                .findPeopleByEmployeeNos(assignment.reviewerEmployeeNos()).stream()
                                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList())).toList(),
                 request.reviewDescription(), new TaskReviewOptions(request.ecnReviewType(), request.changeReason(), ccRecipients));
     }
 
-    /** 将前端统一提交的抄送人员按类别拆分给现有任务和邮件领域逻辑。 */
+    /** 将按角色提交的工号列表展开为逐人抄送记录。 */
     private List<TaskReviewOptions.CcRecipient> splitCcRecipients(List<CcRecipientRequest> recipients) {
         List<CcRecipientRequest> values = recipients == null ? List.of() : recipients;
         return values.stream()
-                .filter(item -> item != null && item.category() != null && item.employeeNo() != null)
-                .map(item -> new TaskReviewOptions.CcRecipient(item.category().name(), item.employeeNo()))
+                .flatMap(item -> item.employeeNos().stream()
+                        .map(employeeNo -> new TaskReviewOptions.CcRecipient(item.reviewRole().name(), employeeNo)))
                 .distinct().toList();
     }
 
@@ -245,7 +245,7 @@ public class TaskController {
             @Schema(description = "设计者工号；普通创建时默认当前登录用户，管理员编辑已完成任务时可修改") String designerEmployeeNo,
             @Schema(description = "设计者姓名；优先使用该 JSON 字段保存，避免中文姓名通过请求头传输时乱码", requiredMode = Schema.RequiredMode.REQUIRED) String designerName,
             @Schema(description = "原理图名称或 PCB 名称；随评审类型在页面显示不同标签", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String designName,
-            @Schema(description = "PCB 板类型。PCB 评审必填，可选 BMU板、BSU板、分流器板、高压板、转接板、储能板、其他；原理图评审可不传") String pcbType,
+            @Schema(description = "PCB 板类型字典 PCB-DESIGN-TYPE 的编码；PCB 评审必填，原理图评审可不传") String pcbType,
             @Schema(description = "期望完成日期，格式 yyyy-MM-dd", example = "2026-09-30", requiredMode = Schema.RequiredMode.REQUIRED) @JsonFormat(pattern = "yyyy-MM-dd") LocalDate expectedCompletedDate,
             @Schema(description = "原理图组长的企业工号；必须具备 SCHEMATIC-LEADER 角色，原理图互检单待分配任务仅归属于该人员。PCB 任务不需要传，默认使用当前登录设计者", example = "10002") String expertLeaderEmployeeNo,
             @Schema(description = "评审角色，可多选；PCB 仅支持硬件、EMC、PCB、工艺、结构，原理图仅支持硬件、EMC", requiredMode = Schema.RequiredMode.REQUIRED) List<ReviewRole> reviewRoles,
@@ -253,26 +253,20 @@ public class TaskController {
             @Schema(description = "评审描述，非必填；支持 HTML 富文本字符串，包括段落、样式、链接及图片 URL。后端原样保存并返回；请通过 JSON 序列化传递字符串，不传编辑器 JSON 对象", example = "<p>请重点检查<strong>电源布局</strong>。</p>") String reviewDescription,
             @Schema(description = "前端调用文件上传接口后返回的文件 UUID 列表；后端按 UUID 读取并保存文件元数据，同一任务不可重复传入相同 UUID") List<@NotBlank String> files,
             @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
-            @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
-            @Schema(description = "任务邮件抄送人员，统一使用一个数组传递；每项必须标明抄送类别：PROCESS 工艺抄送、STRUCTURE 结构抄送") List<@Valid CcRecipientRequest> ccRecipients) { }
+            @Schema(description = "ECN 变更原因字典 PCB-CHANGE-REASON 的编码，提交 ECN 时必填") String changeReason,
+            @Schema(description = "按评审角色分组的任务邮件抄送人员") List<@NotNull @Valid CcRecipientRequest> ccRecipients) { }
 
     @Schema(description = "一个评审角色及其已选专家")
     record ReviewerAssignmentRequest(
             @Schema(description = "评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
             @Schema(description = "该角色下的白名单专家企业工号，至少一人", requiredMode = Schema.RequiredMode.REQUIRED) List<@NotBlank String> reviewerEmployeeNos) { }
 
-    @Schema(description = "任务邮件抄送人员及其类别")
+    @Schema(description = "一个评审角色及其邮件抄送人员")
     record CcRecipientRequest(
-            @Schema(description = "抄送类别：PROCESS 工艺评审相关邮件；STRUCTURE 结构评审相关邮件", requiredMode = Schema.RequiredMode.REQUIRED)
-            @NotNull CcCategory category,
-            @Schema(description = "抄送人员工号，必须来自有效白名单", requiredMode = Schema.RequiredMode.REQUIRED)
-            @NotBlank String employeeNo) { }
-
-    @Schema(description = "任务邮件抄送类别")
-    enum CcCategory {
-        PROCESS,
-        STRUCTURE
-    }
+            @Schema(description = "抄送对应的评审角色，仅支持 PROCESS 和 STRUCTURE", requiredMode = Schema.RequiredMode.REQUIRED)
+            @NotNull ReviewRole reviewRole,
+            @Schema(description = "该角色下的抄送人员工号列表，工号必须来自有效白名单", requiredMode = Schema.RequiredMode.REQUIRED)
+            @NotEmpty List<@NotBlank String> employeeNos) { }
 
     @Schema(description = "修改草稿或待发起任务并发起流程；未传专家分配、角色或组长时沿用原值")
     record UpdateTaskRequest(
@@ -283,6 +277,6 @@ public class TaskController {
             @Schema(description = "专家分配，不传保留原值") List<@Valid ReviewerAssignmentRequest> reviewerAssignments,
             @Schema(description = "专家组长或硬件部开发经理工号，不传保留原值") String expertLeaderEmployeeNo,
             @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
-            @Schema(description = "ECN 单选变更原因，提交 ECN 时必填；以单个字符串传递，选项尚未固定") String changeReason,
-            @Schema(description = "任务邮件抄送人员，统一使用一个数组传递；每项必须标明抄送类别：PROCESS 工艺抄送、STRUCTURE 结构抄送") List<@Valid CcRecipientRequest> ccRecipients) { }
+            @Schema(description = "ECN 变更原因字典 PCB-CHANGE-REASON 的编码，提交 ECN 时必填") String changeReason,
+            @Schema(description = "按评审角色分组的任务邮件抄送人员") List<@NotNull @Valid CcRecipientRequest> ccRecipients) { }
 }

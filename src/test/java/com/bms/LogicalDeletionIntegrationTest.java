@@ -95,7 +95,7 @@ class LogicalDeletionIntegrationTest {
         assertThat(checks.findByTaskId(99100L)).isEmpty();
         assertThat(flows.findByTaskId(99100L)).isEmpty();
         assertThat(outbox.findByAggregate("REVIEW_TASK", 99100L)).isEmpty();
-        assertThat(outbox.findDispatchable(100, 3)).noneMatch(event -> event.getId() == 99108L);
+        assertThat(outbox.findDispatchable(100, 3, true)).noneMatch(event -> event.getId() == 99108L);
         assertThat(notifications.findByTaskId(99100L)).isEmpty();
         assertThat(notifications.findByOutboxEventId(99108L)).isEmpty();
         assertThat(archives.existsByTaskId(99100L)).isFalse();
@@ -113,20 +113,20 @@ class LogicalDeletionIntegrationTest {
     @Test
     void whitelistRestoresTheSamePersonAndRoleRows() {
         var person = whitelist.findActiveByEmployeeNo("BMS003");
-        whitelist.addOrRestoreRole("BMS003", "PCB_EXPERT", "D");
-        Long roleId = jdbc.queryForObject("SELECT id FROM reviewer_whitelist_role WHERE employee_no='BMS003' AND review_role='PCB_EXPERT'", Long.class);
+        whitelist.addOrRestoreRole("BMS003", "PCB", "D");
+        Long roleId = jdbc.queryForObject("SELECT id FROM reviewer_whitelist_role WHERE employee_no='BMS003' AND review_role='PCB'", Long.class);
         assertThat(whitelist.logicDeleteById(person.getId(), "D")).isEqualTo(1);
         whitelist.logicDeleteRolesByEmployeeNo("BMS003", "D");
         assertThat(whitelist.findActiveByEmployeeNo("BMS003")).isNull();
-        assertThat(whitelist.findByRoleAndEmployeeNo("PCB_EXPERT", "BMS003")).isNull();
+        assertThat(whitelist.findByRoleAndEmployeeNo("PCB", "BMS003")).isNull();
         assertThat(whitelist.findAnyByEmployeeNo("BMS003").getDeleted()).isTrue();
         assertThat(whitelist.updateProfile(person)).isZero();
         assertThat(whitelist.logicDeleteById(person.getId(), "D")).isZero();
         assertThat(whitelist.restore(person)).isEqualTo(1);
-        whitelist.addOrRestoreRole("BMS003", "PCB_EXPERT", "D");
+        whitelist.addOrRestoreRole("BMS003", "PCB", "D");
         assertThat(whitelist.findActiveByEmployeeNo("BMS003").getId()).isEqualTo(person.getId());
-        assertThat(whitelist.findByRoleAndEmployeeNo("PCB_EXPERT", "BMS003")).isNotNull();
-        assertThat(jdbc.queryForObject("SELECT id FROM reviewer_whitelist_role WHERE employee_no='BMS003' AND review_role='PCB_EXPERT'", Long.class)).isEqualTo(roleId);
+        assertThat(whitelist.findByRoleAndEmployeeNo("PCB", "BMS003")).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT id FROM reviewer_whitelist_role WHERE employee_no='BMS003' AND review_role='PCB'", Long.class)).isEqualTo(roleId);
     }
 
     @Test

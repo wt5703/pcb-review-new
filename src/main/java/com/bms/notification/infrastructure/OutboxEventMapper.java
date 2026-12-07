@@ -18,9 +18,10 @@ public interface OutboxEventMapper {
             + "VALUES (#{eventType}, #{aggregateType}, #{aggregateId}, #{payload}, #{status})")
     int insert(OutboxEventRecord record);
 
-    @Select("SELECT id, event_type AS eventType, aggregate_type AS aggregateType, aggregate_id AS aggregateId, payload, event_status AS status, retry_count AS retryCount "
-            + "FROM outbox_event WHERE delete_status=0 AND event_status IN ('PENDING', 'FAILED') AND retry_count < #{maxRetries} ORDER BY id LIMIT #{limit}")
-    List<OutboxEventEntity> findDispatchable(int limit, int maxRetries);
+    @Select("<script>SELECT id, event_type AS eventType, aggregate_type AS aggregateType, aggregate_id AS aggregateId, payload, event_status AS status, retry_count AS retryCount "
+            + "FROM outbox_event WHERE delete_status=0 AND event_status IN ('PENDING', 'FAILED') AND retry_count &lt; #{maxRetries} "
+            + "<if test='!mailEnabled'>AND event_type != 'REVIEW_MAIL' </if>ORDER BY id LIMIT #{limit}</script>")
+    List<OutboxEventEntity> findDispatchable(int limit, int maxRetries, boolean mailEnabled);
 
     @Update("UPDATE outbox_event SET event_status='PROCESSING' WHERE delete_status=0 AND id=#{id} AND event_status IN ('PENDING', 'FAILED')")
     int claimForDispatch(long id);

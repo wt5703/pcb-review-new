@@ -3,7 +3,6 @@ package com.bms.workflow.interfaces;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.domain.TaskReviewerAssignment;
 import com.bms.workflow.application.WorkflowApplicationService.TransitionBatchCommand;
 import org.springframework.stereotype.Component;
@@ -31,14 +30,13 @@ final class WorkflowTransitionRequestMapper {
         }
         List<TaskReviewerAssignment> assignments = request.getReviewerAssignments().stream()
                 .map(assignment -> new TaskReviewerAssignment(assignment.getReviewRole(),
-                        resolveEmployeeNos(ReviewerWhitelistRole.fromReviewRole(assignment.getReviewRole()),
-                                assignment.getReviewerEmployeeNos())))
+                        resolveEmployeeNos(assignment.getReviewerEmployeeNos())))
                 .toList();
         return new TransitionBatchCommand(List.of(), request.getComment(), List.of(), assignments);
     }
 
-    private List<String> resolveEmployeeNos(ReviewerWhitelistRole role, List<String> employeeNos) {
-        return whitelist.findByRoleAndEmployeeNos(role, employeeNos).stream()
+    private List<String> resolveEmployeeNos(List<String> employeeNos) {
+        return whitelist.findPeopleByEmployeeNos(employeeNos).stream()
                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo)
                 .toList();
     }

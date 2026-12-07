@@ -3,7 +3,6 @@ package com.bms.common.interfaces;
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.domain.TaskStatus;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -27,11 +26,11 @@ import java.util.List;
 @Tag(name = "系统字典", description = "提供前端下拉框和多选框使用的固定业务字典。")
 public class DictionaryController {
     private static final List<DictionaryItem> REVIEWER_WHITELIST_ROLES = List.of(
-            new DictionaryItem(ReviewerWhitelistRole.HARDWARE_EXPERT.name(), ReviewerWhitelistRole.HARDWARE_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.EMC_EXPERT.name(), ReviewerWhitelistRole.EMC_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.STRUCTURE_EXPERT.name(), ReviewerWhitelistRole.STRUCTURE_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.PROCESS_EXPERT.name(), ReviewerWhitelistRole.PROCESS_EXPERT.displayName()),
-            new DictionaryItem(ReviewerWhitelistRole.PCB_EXPERT.name(), ReviewerWhitelistRole.PCB_EXPERT.displayName()));
+            new DictionaryItem(ReviewRole.HARDWARE.name(), ReviewRole.HARDWARE.displayName()),
+            new DictionaryItem(ReviewRole.EMC.name(), ReviewRole.EMC.displayName()),
+            new DictionaryItem(ReviewRole.STRUCTURE.name(), ReviewRole.STRUCTURE.displayName()),
+            new DictionaryItem(ReviewRole.PROCESS.name(), ReviewRole.PROCESS.displayName()),
+            new DictionaryItem(ReviewRole.PCB.name(), ReviewRole.PCB.displayName()));
 
     private static final List<DictionaryItem> TASK_STATUSES = java.util.Arrays.stream(TaskStatus.values())
             .map(status -> new DictionaryItem(status.name(), status.displayName()))

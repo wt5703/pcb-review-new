@@ -277,7 +277,7 @@ public class MyTaskApplicationService {
                              TaskApplicationService.DesignerAction designerAction,
                              @Schema(description = "ECN 复用的具体流程：PCB 或 SCHEMATIC") ReviewType ecnReviewType,
                              @Schema(description = "ECN 单选变更原因") String changeReason,
-                             @Schema(description = "任务邮件抄送人员明细；category 为 PROCESS 或 STRUCTURE") List<TaskApplicationService.CcRecipientView> ccRecipients,
+                             @Schema(description = "按评审角色分组的任务邮件抄送人员") List<TaskApplicationService.CcRecipientView> ccRecipients,
                              @Schema(description="与任务列表、详情一致的当前状态数组") List<TaskStatusView> statuses) {
         static MyTaskView from(ReviewTaskRecord record, String designerName, String expertLeaderName,
                                List<TaskApplicationService.ReviewerAssignmentView> reviewerAssignments,

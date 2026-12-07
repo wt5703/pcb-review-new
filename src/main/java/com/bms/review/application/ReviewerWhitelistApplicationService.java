@@ -4,7 +4,7 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.identity.domain.SystemRole;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
-import com.bms.review.domain.ReviewerWhitelistRole;
+import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.AssignableReviewerRecord;
 import com.bms.review.infrastructure.ReviewerWhitelistMapper;
 import com.bms.review.infrastructure.ReviewerWhitelistRecord;
@@ -24,13 +24,13 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ReviewerWhitelistApplicationService {
-    private static final List<ReviewerWhitelistRole> SUPPORTED_ROLE_ORDER = List.of(
-            ReviewerWhitelistRole.HARDWARE_EXPERT,
-            ReviewerWhitelistRole.EMC_EXPERT,
-            ReviewerWhitelistRole.STRUCTURE_EXPERT,
-            ReviewerWhitelistRole.PROCESS_EXPERT,
-            ReviewerWhitelistRole.PCB_EXPERT);
-    private static final Set<ReviewerWhitelistRole> SUPPORTED_ROLES = Set.copyOf(SUPPORTED_ROLE_ORDER);
+    private static final List<ReviewRole> SUPPORTED_ROLE_ORDER = List.of(
+            ReviewRole.HARDWARE,
+            ReviewRole.EMC,
+            ReviewRole.STRUCTURE,
+            ReviewRole.PROCESS,
+            ReviewRole.PCB);
+    private static final Set<ReviewRole> SUPPORTED_ROLES = Set.copyOf(SUPPORTED_ROLE_ORDER);
 
     private final ReviewerWhitelistMapper whitelistMapper;
     private final UserCenterUserProfileClient userProfileClient;
@@ -51,7 +51,7 @@ public class ReviewerWhitelistApplicationService {
         if (roleEmployeeNos == null || roleEmployeeNos.isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "至少需要提供一类评审人员白名单");
         }
-        Set<ReviewerWhitelistRole> duplicateRoles = roleEmployeeNos.stream().map(RoleEmployeeNos::reviewRole).collect(Collectors.toSet());
+        Set<ReviewRole> duplicateRoles = roleEmployeeNos.stream().map(RoleEmployeeNos::reviewRole).collect(Collectors.toSet());
         if (duplicateRoles.size() != roleEmployeeNos.size()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一评审角色只能提交一次");
         }
@@ -60,6 +60,7 @@ public class ReviewerWhitelistApplicationService {
             if (!SUPPORTED_ROLES.contains(roleEmployeeNo.reviewRole())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "白名单仅支持硬件、EMC、结构、工艺、PCB 评审及 PCB/原理图互检职责");
             }
+            String reviewRoleCode = roleEmployeeNo.reviewRole().name();
             Set<String> employeeNos = roleEmployeeNo.employeeNos().stream()
                     .map(String::trim)
                     .collect(Collectors.toSet());
@@ -69,7 +70,7 @@ public class ReviewerWhitelistApplicationService {
             for (String employeeNo : employeeNos) {
                 // 锁定人员，串行处理该人员的角色增删，避免并发删除最后一个角色时状态不一致。
                 ReviewerWhitelistRecord person = whitelistMapper.lockByEmployeeNo(employeeNo);
-                ReviewerWhitelistRecord existingRole = whitelistMapper.lockActiveRole(roleEmployeeNo.reviewRole().name(), employeeNo);
+                ReviewerWhitelistRecord existingRole = whitelistMapper.lockActiveRole(reviewRoleCode, employeeNo);
                 if (person == null) {
                     person = new ReviewerWhitelistRecord();
                     person.setEmployeeNo(employeeNo);
@@ -84,7 +85,7 @@ public class ReviewerWhitelistApplicationService {
                     whitelistMapper.updateProfile(person);
                 }
                 if (existingRole == null) {
-                    whitelistMapper.addOrRestoreRole(employeeNo, roleEmployeeNo.reviewRole().name(), operatorEmployeeNo);
+                    whitelistMapper.addOrRestoreRole(employeeNo, reviewRoleCode, operatorEmployeeNo);
                     createdCount++;
                 }
             }
@@ -113,7 +114,7 @@ public class ReviewerWhitelistApplicationService {
 
     /** 删除一个人的指定角色；最后一个角色删除时同时停用人员记录。 */
     @Transactional
-    public DeleteResult removeRole(long id, ReviewerWhitelistRole role, String operatorEmployeeNo) {
+    public DeleteResult removeRole(long id, ReviewRole role, String operatorEmployeeNo) {
         ReviewerWhitelistRecord person = whitelistMapper.lockActiveById(id);
         if (person == null || role == null || whitelistMapper.logicDeleteRole(person.getEmployeeNo(), role.name(), operatorEmployeeNo) == 0) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "未找到可删除的白名单角色");
@@ -125,8 +126,8 @@ public class ReviewerWhitelistApplicationService {
     }
 
     public List<RoleEmployeeNosView> views() {
-        Map<ReviewerWhitelistRole, List<String>> employeeNosByRole = whitelistMapper.findAll().stream()
-                .collect(Collectors.groupingBy(record -> ReviewerWhitelistRole.valueOf(record.getReviewRole()),
+        Map<ReviewRole, List<String>> employeeNosByRole = whitelistMapper.findAll().stream()
+                .collect(Collectors.groupingBy(record -> ReviewRole.valueOf(record.getReviewRole()),
                         Collectors.mapping(ReviewerWhitelistRecord::getEmployeeNo, Collectors.toList())));
         return SUPPORTED_ROLE_ORDER.stream()
                 .filter(employeeNosByRole::containsKey)
@@ -146,7 +147,7 @@ public class ReviewerWhitelistApplicationService {
         long total = whitelistMapper.countByKeyword(keyword);
         long offset = (long) (pageNum - 1) * pageSize;
         List<ReviewerWhitelistRecord> people = total == 0 ? List.of() : whitelistMapper.findPageByKeyword(keyword, offset, pageSize);
-        Map<String, List<ReviewerWhitelistRole>> rolesByEmployee = rolesByEmployee(people.stream().map(ReviewerWhitelistRecord::getEmployeeNo).toList());
+        Map<String, List<ReviewRole>> rolesByEmployee = rolesByEmployee(people.stream().map(ReviewerWhitelistRecord::getEmployeeNo).toList());
         List<ReviewerWhitelistView> items = people.stream().map(person -> toView(person, rolesByEmployee.getOrDefault(person.getEmployeeNo(), List.of()))).toList();
         return new ReviewerWhitelistPage(total, pageNum, pageSize, items);
     }
@@ -154,30 +155,31 @@ public class ReviewerWhitelistApplicationService {
     /**
      * 返回指定白名单职责下可被实际分配的人员。白名单自身即为人员目录，不再关联本地用户表。
      */
-    public List<AssignableReviewerView> listAssignableUsers(List<ReviewerWhitelistRole> whitelistRoles) {
+    public List<AssignableReviewerView> listAssignableUsers(List<ReviewRole> whitelistRoles) {
         if (whitelistRoles == null || whitelistRoles.isEmpty()) {
             return List.of();
         }
-        List<String> roleCodes = whitelistRoles.stream().distinct().map(Enum::name).toList();
+        List<String> roleCodes = whitelistRoles.stream().distinct().map(ReviewRole::name).toList();
         List<AssignableReviewerRecord> records = whitelistMapper.findAssignableUsersByRoles(roleCodes);
         Map<String, AssignableReviewerRecord> people = records.stream().collect(Collectors.toMap(
                 AssignableReviewerRecord::getEmployeeNo, record -> record, (first, ignored) -> first, LinkedHashMap::new));
-        Map<String, List<ReviewerWhitelistRole>> roles = rolesByEmployee(List.copyOf(people.keySet()));
-        return people.values().stream().map(record -> AssignableReviewerView.from(record, roles.getOrDefault(record.getEmployeeNo(), List.of()))).toList();
+        Map<String, List<ReviewRole>> roles = rolesByEmployee(List.copyOf(people.keySet()));
+        return people.values().stream().map(record -> AssignableReviewerView.from(record,
+                roles.getOrDefault(record.getEmployeeNo(), List.of()))).toList();
     }
 
-    public Map<ReviewerWhitelistRole, List<ReviewerWhitelistView>> listPeopleGroupedByRole() {
+    public Map<ReviewRole, List<ReviewerWhitelistView>> listPeopleGroupedByRole() {
         List<ReviewerWhitelistRecord> records = whitelistMapper.findAll();
-        Map<String, List<ReviewerWhitelistRole>> rolesByEmployee = records.stream().collect(Collectors.groupingBy(
+        Map<String, List<ReviewRole>> rolesByEmployee = records.stream().collect(Collectors.groupingBy(
                 ReviewerWhitelistRecord::getEmployeeNo,
-                Collectors.mapping(record -> ReviewerWhitelistRole.valueOf(record.getReviewRole()), Collectors.toList())));
-        Map<ReviewerWhitelistRole, Map<String, ReviewerWhitelistRecord>> grouped = new LinkedHashMap<>();
+                Collectors.mapping(record -> ReviewRole.valueOf(record.getReviewRole()), Collectors.toList())));
+        Map<ReviewRole, Map<String, ReviewerWhitelistRecord>> grouped = new LinkedHashMap<>();
         for (ReviewerWhitelistRecord record : records) {
-            grouped.computeIfAbsent(ReviewerWhitelistRole.valueOf(record.getReviewRole()), key -> new LinkedHashMap<>())
+            grouped.computeIfAbsent(ReviewRole.valueOf(record.getReviewRole()), key -> new LinkedHashMap<>())
                     .putIfAbsent(record.getEmployeeNo(), record);
         }
-        Map<ReviewerWhitelistRole, List<ReviewerWhitelistView>> result = new LinkedHashMap<>();
-        for (ReviewerWhitelistRole role : SUPPORTED_ROLE_ORDER) {
+        Map<ReviewRole, List<ReviewerWhitelistView>> result = new LinkedHashMap<>();
+        for (ReviewRole role : SUPPORTED_ROLE_ORDER) {
             Map<String, ReviewerWhitelistRecord> people = grouped.get(role);
             if (people == null) {
                 continue;
@@ -189,11 +191,11 @@ public class ReviewerWhitelistApplicationService {
         return result;
     }
 
-    private Map<String, List<ReviewerWhitelistRole>> rolesByEmployee(List<String> employeeNos) {
+    private Map<String, List<ReviewRole>> rolesByEmployee(List<String> employeeNos) {
         if (employeeNos.isEmpty()) return Map.of();
         return whitelistMapper.findRolesByEmployeeNos(employeeNos).stream().collect(Collectors.groupingBy(
                 ReviewerWhitelistRecord::getEmployeeNo,
-                Collectors.mapping(record -> ReviewerWhitelistRole.valueOf(record.getReviewRole()), Collectors.toList())));
+                Collectors.mapping(record -> ReviewRole.valueOf(record.getReviewRole()), Collectors.toList())));
     }
 
     /** 白名单目录查询与维护共用同一应用服务，确保任务分配只读取本地已固化的人员资料。 */
@@ -237,7 +239,7 @@ public class ReviewerWhitelistApplicationService {
                         record -> new ReviewerProfile(
                                 record.getDisplayName() == null || record.getDisplayName().isBlank()
                                         ? record.getEmployeeNo() : record.getDisplayName(),
-                                record.getDepartmentName())));
+                                record.getDepartmentName(), record.getEmail())));
     }
 
     /** 当前用户是否拥有用户中心 PCB 评审工具中配置的系统角色。 */
@@ -257,8 +259,7 @@ public class ReviewerWhitelistApplicationService {
     }
 
     /** 暂不校验人员和角色是否属于白名单；已有人员资料仍用于返回展示信息。 */
-    public List<WhitelistPersonView> findByRoleAndEmployeeNos(ReviewerWhitelistRole whitelistRole,
-                                                               List<String> employeeNos) {
+    public List<WhitelistPersonView> findPeopleByEmployeeNos(List<String> employeeNos) {
         if (employeeNos == null || employeeNos.isEmpty()) {
             return List.of();
         }
@@ -290,7 +291,7 @@ public class ReviewerWhitelistApplicationService {
         return true;
     }
 
-    private ReviewerWhitelistView toView(ReviewerWhitelistRecord record, List<ReviewerWhitelistRole> roles) {
+    private ReviewerWhitelistView toView(ReviewerWhitelistRecord record, List<ReviewRole> roles) {
         return new ReviewerWhitelistView(record.getId(), List.copyOf(roles), record.getEmployeeNo(),
                 record.getDisplayName(), record.getEmail(), record.getMobile(), record.getDepartmentName(), systemRoles(record.getRoles()), record.getCreatedAt());
     }
@@ -320,9 +321,9 @@ public class ReviewerWhitelistApplicationService {
         return pageSize == null ? 20 : pageSize;
     }
 
-    public record RoleEmployeeNos(ReviewerWhitelistRole reviewRole, List<String> employeeNos) { }
-    public record RoleEmployeeNosView(ReviewerWhitelistRole reviewRole, List<String> employeeNos) { }
-    public record ReviewerWhitelistView(Long id, List<ReviewerWhitelistRole> reviewRoles, String employeeNo, String displayName,
+    public record RoleEmployeeNos(ReviewRole reviewRole, List<String> employeeNos) { }
+    public record RoleEmployeeNosView(ReviewRole reviewRole, List<String> employeeNos) { }
+    public record ReviewerWhitelistView(Long id, List<ReviewRole> reviewRoles, String employeeNo, String displayName,
                                         String email, String mobile, String deptName, List<String> roles,
                                         java.time.LocalDateTime createdAt) {
     }
@@ -330,9 +331,9 @@ public class ReviewerWhitelistApplicationService {
     /** 分页响应字段与前端约定为 pageNum、pageSize、total。 */
     public record ReviewerWhitelistPage(long total, int pageNum, int pageSize, List<ReviewerWhitelistView> items) { }
     public record AssignableReviewerView(String employeeNo, String displayName, String email, String mobile,
-                                         String deptName, List<ReviewerWhitelistRole> whitelistRoles,
+                                         String deptName, List<ReviewRole> whitelistRoles,
                                          java.time.LocalDateTime createdAt) {
-        static AssignableReviewerView from(AssignableReviewerRecord record, List<ReviewerWhitelistRole> roles) {
+        static AssignableReviewerView from(AssignableReviewerRecord record, List<ReviewRole> roles) {
             return new AssignableReviewerView(record.getEmployeeNo(), record.getDisplayName(), record.getEmail(), record.getMobile(),
                     record.getDepartmentName(), List.copyOf(roles), record.getCreatedAt());
         }
@@ -344,7 +345,11 @@ public class ReviewerWhitelistApplicationService {
                     record.getMobile(), record.getDepartmentName());
         }
     }
-    public record ReviewerProfile(String reviewerName, String deptName) { }
+    public record ReviewerProfile(String reviewerName, String deptName, String email) {
+        public ReviewerProfile(String reviewerName, String deptName) {
+            this(reviewerName, deptName, null);
+        }
+    }
     public record SaveResult(int createdCount, List<RoleEmployeeNosView> roleEmployeeNos) { }
     public record DeleteResult(int deletedCount) { }
 }

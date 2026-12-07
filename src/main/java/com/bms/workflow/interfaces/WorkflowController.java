@@ -143,7 +143,7 @@ public class WorkflowController {
     }
 
     @GetMapping("/workflow/mutual-check-reviewers")
-    @Operation(summary = "按评审专业查询互检可分配人员", description = "reviewRole 必填：EMC→EMC_EXPERT，HARDWARE（硬件/原理图）→HARDWARE_EXPERT，STRUCTURE→STRUCTURE_EXPERT，PROCESS→PROCESS_EXPERT，PCB→PCB_EXPERT。仅返回有效白名单人员，每人一条。互检不再使用独立白名单角色；不再传 reviewType、ecnReviewType。")
+    @Operation(summary = "按评审专业查询互检可分配人员", description = "reviewRole 必填，支持 HARDWARE、EMC、PCB、PROCESS、STRUCTURE。每人一条，whitelistRoles 返回该人员的全部有效 ReviewRole 编码。")
     ApiResponse<List<ReviewerWhitelistApplicationService.AssignableReviewerView>> listMutualCheckReviewers(
             @RequestParam @Schema(description = "评审专业：EMC、HARDWARE、STRUCTURE、PROCESS、PCB。原理图传 HARDWARE", requiredMode = Schema.RequiredMode.REQUIRED) com.bms.review.domain.ReviewRole reviewRole,
             HttpServletRequest servletRequest) {

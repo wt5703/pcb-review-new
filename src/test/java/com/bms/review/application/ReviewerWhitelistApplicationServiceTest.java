@@ -1,7 +1,7 @@
 package com.bms.review.application;
 
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
-import com.bms.review.domain.ReviewerWhitelistRole;
+import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.ReviewerWhitelistMapper;
 import com.bms.review.infrastructure.ReviewerWhitelistRecord;
 import com.bms.review.infrastructure.AssignableReviewerRecord;
@@ -42,11 +42,11 @@ class ReviewerWhitelistApplicationServiceTest {
     void shouldAddEmployeeNumbersForSupportedReviewRoles() {
         when(whitelistMapper.findAll()).thenReturn(List.of());
         ReviewerWhitelistApplicationService.SaveResult result = service.add(List.of(
-                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.HARDWARE_EXPERT, List.of("HW-1001", "HW-1002")),
-                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.EMC_EXPERT, List.of("EMC-1001")),
-                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.STRUCTURE_EXPERT, List.of("STR-1001")),
-                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.PROCESS_EXPERT, List.of("PRO-1001")),
-                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.PCB_EXPERT, List.of("PCB-1001"))),
+                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.HARDWARE, List.of("HW-1001", "HW-1002")),
+                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.EMC, List.of("EMC-1001")),
+                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.STRUCTURE, List.of("STR-1001")),
+                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.PROCESS, List.of("PRO-1001")),
+                        new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.PCB, List.of("PCB-1001"))),
                 "BMS001");
 
         assertThat(result.createdCount()).isEqualTo(6);
@@ -62,7 +62,7 @@ class ReviewerWhitelistApplicationServiceTest {
         when(whitelistMapper.findAll()).thenReturn(List.of());
 
         service.add(List.of(new ReviewerWhitelistApplicationService.RoleEmployeeNos(
-                ReviewerWhitelistRole.EMC_EXPERT, List.of("BMS002"))), "BMS001");
+                ReviewRole.EMC, List.of("BMS002"))), "BMS001");
 
         ArgumentCaptor<ReviewerWhitelistRecord> captor = ArgumentCaptor.forClass(ReviewerWhitelistRecord.class);
         verify(whitelistMapper).insert(captor.capture());
@@ -71,7 +71,7 @@ class ReviewerWhitelistApplicationServiceTest {
 
     @Test
     void shouldLogicallyDeleteEveryActiveRoleMappingForEmployeeNumber() {
-        ReviewerWhitelistRecord person = person(1L, "PCB-1001", "PCB_EXPERT");
+        ReviewerWhitelistRecord person = person(1L, "PCB-1001", "PCB");
         when(whitelistMapper.lockByEmployeeNo("PCB-1001")).thenReturn(person);
         when(whitelistMapper.logicDeleteById(1L, "BMS001")).thenReturn(1);
 
@@ -87,58 +87,58 @@ class ReviewerWhitelistApplicationServiceTest {
         when(whitelistMapper.lockByEmployeeNo("BMS002")).thenReturn(null, existingPerson);
         when(whitelistMapper.findAll()).thenReturn(List.of());
         var result = service.add(List.of(
-                new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.HARDWARE_EXPERT, List.of("BMS002")),
-                new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewerWhitelistRole.EMC_EXPERT, List.of("BMS002"))),
+                new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.HARDWARE, List.of("BMS002")),
+                new ReviewerWhitelistApplicationService.RoleEmployeeNos(ReviewRole.EMC, List.of("BMS002"))),
                 "BMS001");
         assertThat(result.createdCount()).isEqualTo(2);
         verify(whitelistMapper, times(1)).insert(any());
-        verify(whitelistMapper).addOrRestoreRole("BMS002", "HARDWARE_EXPERT", "BMS001");
-        verify(whitelistMapper).addOrRestoreRole("BMS002", "EMC_EXPERT", "BMS001");
+        verify(whitelistMapper).addOrRestoreRole("BMS002", "HARDWARE", "BMS001");
+        verify(whitelistMapper).addOrRestoreRole("BMS002", "EMC", "BMS001");
     }
 
     @Test
     void shouldKeepPersonWhenRemovingOneOfMultipleRoles() {
         when(whitelistMapper.lockActiveById(1L)).thenReturn(person(1L, "BMS002", null));
-        when(whitelistMapper.logicDeleteRole("BMS002", "EMC_EXPERT", "BMS001")).thenReturn(1);
+        when(whitelistMapper.logicDeleteRole("BMS002", "EMC", "BMS001")).thenReturn(1);
         when(whitelistMapper.countActiveRoles("BMS002")).thenReturn(1L);
-        service.removeRole(1L, ReviewerWhitelistRole.EMC_EXPERT, "BMS001");
+        service.removeRole(1L, ReviewRole.EMC, "BMS001");
         verify(whitelistMapper, times(0)).logicDeleteById(anyLong(), any());
     }
 
     @Test
     void shouldDisablePersonWhenRemovingLastRole() {
         when(whitelistMapper.lockActiveById(1L)).thenReturn(person(1L, "BMS002", null));
-        when(whitelistMapper.logicDeleteRole("BMS002", "EMC_EXPERT", "BMS001")).thenReturn(1);
+        when(whitelistMapper.logicDeleteRole("BMS002", "EMC", "BMS001")).thenReturn(1);
         when(whitelistMapper.countActiveRoles("BMS002")).thenReturn(0L);
-        service.removeRole(1L, ReviewerWhitelistRole.EMC_EXPERT, "BMS001");
+        service.removeRole(1L, ReviewRole.EMC, "BMS001");
         verify(whitelistMapper).logicDeleteById(1L, "BMS001");
     }
 
     @Test
     void shouldPagePeopleAndIncludeAllRoles() {
-        ReviewerWhitelistRecord hardware = person(1L, "BMS002", "HARDWARE_EXPERT");
+        ReviewerWhitelistRecord hardware = person(1L, "BMS002", "HARDWARE");
         hardware.setRoles("PCB-LEADER,PLAIN-USER");
-        ReviewerWhitelistRecord emc = person(1L, "BMS002", "EMC_EXPERT");
+        ReviewerWhitelistRecord emc = person(1L, "BMS002", "EMC");
         when(whitelistMapper.countByKeyword("")).thenReturn(2L);
         when(whitelistMapper.findPageByKeyword("", 0, 1)).thenReturn(List.of(hardware));
         when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS002"))).thenReturn(List.of(hardware, emc));
         var page = service.listPage(new ReviewerWhitelistApplicationService.ReviewerWhitelistQuery(null, 1, 1));
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).hasSize(1);
-        assertThat(page.items().get(0).reviewRoles()).containsExactlyInAnyOrder(ReviewerWhitelistRole.HARDWARE_EXPERT, ReviewerWhitelistRole.EMC_EXPERT);
+        assertThat(page.items().get(0).reviewRoles()).containsExactlyInAnyOrder(ReviewRole.HARDWARE, ReviewRole.EMC);
         assertThat(page.items().get(0).roles()).containsExactly("PCB-LEADER", "PLAIN-USER");
     }
 
 
     @Test
     void shouldDeduplicateAssignablePeopleAcrossRoles() {
-        AssignableReviewerRecord first = new AssignableReviewerRecord(); first.setEmployeeNo("BMS002"); first.setWhitelistRole("HARDWARE_EXPERT");
-        AssignableReviewerRecord second = new AssignableReviewerRecord(); second.setEmployeeNo("BMS002"); second.setWhitelistRole("EMC_EXPERT");
-        when(whitelistMapper.findAssignableUsersByRoles(any())).thenReturn(List.of(first, second));
-        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS002"))).thenReturn(List.of(person(1L, "BMS002", "HARDWARE_EXPERT"), person(1L, "BMS002", "EMC_EXPERT")));
-        var people = service.listAssignableUsers(List.of(ReviewerWhitelistRole.HARDWARE_EXPERT, ReviewerWhitelistRole.EMC_EXPERT));
+        AssignableReviewerRecord first = new AssignableReviewerRecord(); first.setEmployeeNo("BMS002"); first.setWhitelistRole("HARDWARE");
+        AssignableReviewerRecord second = new AssignableReviewerRecord(); second.setEmployeeNo("BMS002"); second.setWhitelistRole("EMC");
+        when(whitelistMapper.findAssignableUsersByRoles(List.of("HARDWARE", "EMC"))).thenReturn(List.of(first, second));
+        when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS002"))).thenReturn(List.of(person(1L, "BMS002", "HARDWARE"), person(1L, "BMS002", "EMC")));
+        var people = service.listAssignableUsers(List.of(ReviewRole.HARDWARE, ReviewRole.EMC));
         assertThat(people).hasSize(1);
-        assertThat(people.get(0).whitelistRoles()).containsExactlyInAnyOrder(ReviewerWhitelistRole.HARDWARE_EXPERT, ReviewerWhitelistRole.EMC_EXPERT);
+        assertThat(people.get(0).whitelistRoles()).containsExactlyInAnyOrder(ReviewRole.HARDWARE, ReviewRole.EMC);
     }
 
     @Test
@@ -147,8 +147,7 @@ class ReviewerWhitelistApplicationServiceTest {
         existing.setDisplayName("张三");
         when(whitelistMapper.findActiveByEmployeeNo("BMS002")).thenReturn(existing);
 
-        var people = service.findByRoleAndEmployeeNos(ReviewerWhitelistRole.EMC_EXPERT,
-                List.of("BMS002", "BMS099", "BMS099"));
+        var people = service.findPeopleByEmployeeNos(List.of("BMS002", "BMS099", "BMS099"));
 
         assertThat(people).extracting(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo)
                 .containsExactly("BMS002", "BMS099");

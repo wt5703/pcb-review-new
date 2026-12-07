@@ -35,14 +35,28 @@ class ReviewMailNotificationApplicationServiceTest {
     private final ReviewerWhitelistMapper whitelistMapper = mock(ReviewerWhitelistMapper.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ReviewMailNotificationApplicationService service = new ReviewMailNotificationApplicationService(outboxEventMapper,
-            fileMapper, whitelistMapper, objectMapper, new MailTemplateService());
+            fileMapper, whitelistMapper, objectMapper, new MailTemplateService(), true);
 
     @org.junit.jupiter.api.BeforeEach
     void hardwareDepartmentMembers() {
+        when(outboxEventMapper.insert(org.mockito.ArgumentMatchers.any())).thenReturn(1);
         when(whitelistMapper.findActiveByDepartmentName("BMS硬件开发部")).thenReturn(List.of(
                 user(101L, "H1", "硬件成员", "hardware@example.com"),
                 user(102L, "H2", "重复邮箱", " HARDWARE@example.com "),
                 user(103L, "H3", "无邮箱", " ")));
+    }
+
+    @Test
+    void shouldNotEnqueueTaskMailWhenDisabled() {
+        var disabled = new ReviewMailNotificationApplicationService(outboxEventMapper, fileMapper, whitelistMapper,
+                objectMapper, new MailTemplateService(), false);
+        var task = new ReviewTaskRecord();
+        disabled.enqueueTaskCreated(task);
+        disabled.enqueueTaskResubmitted(task);
+        disabled.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS));
+        disabled.enqueueSchematicReviewStarted(task);
+        disabled.enqueueTaskFinished(task);
+        org.mockito.Mockito.verifyNoInteractions(outboxEventMapper, fileMapper, whitelistMapper);
     }
 
     @Test

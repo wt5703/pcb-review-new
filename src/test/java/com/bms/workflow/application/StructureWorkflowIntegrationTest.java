@@ -48,7 +48,7 @@ class StructureWorkflowIntegrationTest {
 
     @BeforeEach void templatesAndPeople() {
         jdbc.update("UPDATE reviewer_whitelist SET roles='STRUCTURE_EXPERT' WHERE employee_no IN (?,?)",LEADER,CHECKER);
-        for (String p:List.of(LEADER,CHECKER)) jdbc.update("INSERT INTO reviewer_whitelist_role(employee_no,review_role,created_by_employee_no) VALUES(?,'STRUCTURE_EXPERT','BMS001')",p);
+        for (String p:List.of(LEADER,CHECKER)) jdbc.update("INSERT INTO reviewer_whitelist_role(employee_no,review_role,created_by_employee_no) VALUES(?,'STRUCTURE','BMS001')",p);
         template(9610,"PROCESS"); template(9620,"STRUCTURE");
     }
     private void template(long id,String type) {
@@ -129,7 +129,7 @@ class StructureWorkflowIntegrationTest {
         start(true,true);
         assertThat(flows.findByTaskId(TASK)).singleElement().satisfies(f->{
             assertThat(f.getActionName()).isEqualTo("开启工艺结构评审");
-            assertThat(f.getComment()).isEqualTo("开启工艺结构评审");
+            assertThat(f.getComment()).isEqualTo("开启");
             assertThat(f.getFromStatus()).isEqualTo("PCB_EXPERT_REVIEWING");
             assertThat(f.getToStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
         });
@@ -540,7 +540,8 @@ class StructureWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers[1].employeeNo").value(CHECKER));
         workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",ENGINEER);
         mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers").isEmpty());
+                .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers[0].category").value("MUTUAL_CHECK"));
     }
 
     @Test void finishedTasksKeepStructureReviewerEvenWhenWhitelistProfileIsRemoved() throws Exception {

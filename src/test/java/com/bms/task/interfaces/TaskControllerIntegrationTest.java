@@ -32,8 +32,8 @@ class TaskControllerIntegrationTest {
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"save", "submit"})
-    void shouldPreserveLongHtmlDescriptionWhenCreatingEditingAndReadingTask(String action) throws Exception {
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void shouldPreserveLongHtmlDescriptionWhenCreatingEditingAndReadingTask(boolean edit) throws Exception {
         String fileId = "c778c14e-6f1a-4f4f-9f11-100000000099";
         reviewFileMapper.insert(pending(fileId, "富文本任务.pcb", 99L, "company-rich-text"));
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -52,20 +52,19 @@ class TaskControllerIntegrationTest {
                 + "<a href=\"https://example.com/spec?a=1&amp;b=2\">规范</a>"
                 + "<img src=\"/files/example.png\" alt=\"示意图\" style=\"width:100px\">";
         request.put("reviewDescription", html);
-        String response = mockMvc.perform(post("/tasks/" + action).contentType(MediaType.APPLICATION_JSON)
+        String response = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(request)).header("userId", "BMS010").header("userName", "测试用户"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewDescription").value(html))
                 .andReturn().getResponse().getContentAsString();
         long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(response, "$.data.id")).longValue();
-        if (action.equals("save")) {
+        if (edit) {
+            withdraw(taskId);
             html = "<h2>编辑后的评审描述</h2>" + html;
             request.put("reviewDescription", html);
-            for (String nextAction : java.util.List.of("save", "submit")) {
-                mockMvc.perform(post("/tasks/" + nextAction).param("taskId", Long.toString(taskId))
+            mockMvc.perform(post("/tasks/submit").param("taskId", Long.toString(taskId))
                                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request))
                                 .header("userId", "BMS010").header("userName", "测试用户"))
-                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewDescription").value(html));
-            }
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.reviewDescription").value(html));
         }
         org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
                 "SELECT review_description FROM review_task WHERE id=?", String.class, taskId)).isEqualTo(html);
@@ -113,7 +112,7 @@ class TaskControllerIntegrationTest {
     }
 
     @Test
-    void shouldSaveDraftWithMultipleCompanyFileReferences() throws Exception {
+    void shouldResubmitWithMultipleCompanyFileReferences() throws Exception {
         String firstFileId = "c778c14e-6f1a-4f4f-9f11-100000000021";
         String secondFileId = "c778c14e-6f1a-4f4f-9f11-100000000022";
         reviewFileMapper.insert(pending(firstFileId, "BMS-DRAFT-A.pcb", 8L, "company-draft-a"));
@@ -122,11 +121,11 @@ class TaskControllerIntegrationTest {
                 {"reviewType":"PCB","taskName":"多文件草稿保存","projectName":"BMS","designName":"BMS-DRAFT","pcbType":"BMU","expectedCompletedDate":"2026-09-30","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000021","c778c14e-6f1a-4f4f-9f11-100000000022"]}
                 """;
 
-        String response = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(request)
+        String response = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(request)
                         .header("userId", "BMS010")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.status").value("PCB_EXPERT_REVIEWING"))
                 .andReturn().getResponse().getContentAsString();
         long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(response, "$.data.id")).longValue();
 
@@ -135,7 +134,8 @@ class TaskControllerIntegrationTest {
                 .extracting(ReviewFileRecord::getFileId)
                 .containsExactlyInAnyOrder(firstFileId, secondFileId);
 
-        mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(request)
+        withdraw(taskId);
+        mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(request)
                         .param("taskId", String.valueOf(taskId))
                         .header("userId", "BMS010")
                         .header("userName", "测试用户"))
@@ -153,26 +153,15 @@ class TaskControllerIntegrationTest {
         String taskRequest = """
                 {"reviewType":"PCB","taskName":"REST-BMS PCB评审","projectNo":"PRJ-REST-001","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                 """;
-        String createResponse = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
+        String createResponse = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(withInitialFile(taskRequest))
                         .header("userId", "BMS010")
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.status").value("PCB_EXPERT_REVIEWING"))
                 .andReturn().getResponse().getContentAsString();
         long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(createResponse, "$.data.id")).longValue();
 
-        String updateTaskRequest = """
-                {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
-                """;
-        mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(updateTaskRequest)
-                        .param("taskId", String.valueOf(taskId))
-                        .header("userId", "BMS010")
-                        .header("userName", "测试用户"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(taskId))
-                .andExpect(jsonPath("$.data.taskName").value("REST-BMS PCB评审（已编辑）"))
-                .andExpect(jsonPath("$.data.projectNo").value("PRJ-REST-002"));
-
+        withdraw(taskId);
         String submitTaskRequest = """
                 {"reviewType":"PCB","taskName":"REST-BMS PCB评审（已编辑）","projectNo":"PRJ-REST-002","projectName":"BMS","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000003"]}
                 """;
@@ -214,7 +203,7 @@ class TaskControllerIntegrationTest {
         String taskRequest = """
                 {"reviewType":"PCB","taskName":"设计者名称来源","projectName":"BMS","designerName":"设计师张三","designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
                 """;
-        mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
+        mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(withInitialFile(taskRequest))
                         .header("userId", "BMS010")
                         .header("userName", "header-user-name"))
                 .andExpect(status().isOk())
@@ -224,12 +213,12 @@ class TaskControllerIntegrationTest {
 
     @Test
     void shouldUploadMultipleLatestFilesAndDeleteTaskDataOnlyForDesigner() throws Exception {
-        String response = mockMvc.perform(post("/tasks/save").contentType(MediaType.APPLICATION_JSON)
-                        .content("""
+        String response = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON)
+                        .content(withInitialFile("""
                                 {"reviewType":"PCB","taskName":"批量文件任务","projectName":"BMS","designName":"BMS-P1",
                                  "pcbType":"BMU","reviewRoles":["PCB"],
                                  "reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}]}
-                                """)
+                                """))
                         .header("userId", "BMS010").header("userName", "设计者"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long taskId = ((Number) com.jayway.jsonpath.JsonPath.read(response, "$.data.id")).longValue();
@@ -242,7 +231,6 @@ class TaskControllerIntegrationTest {
         org.assertj.core.api.Assertions.assertThat(reviewFileMapper.findLatestByTaskId(taskId))
                 .extracting(ReviewFileRecord::getFileName).containsExactly("A.pcb", "B.pcb");
 
-        jdbcTemplate.update("UPDATE review_task SET task_status=? WHERE id=?", "PCB_EXPERT_REVIEWING", taskId);
         mockMvc.perform(get("/tasks").param("taskId", String.valueOf(taskId))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].designerAction").value("WITHDRAW"));
         jdbcTemplate.update("INSERT INTO review_opinion (id, task_id, review_role, opinion_type, severity, raised_by_employee_no, raised_by_name, opinion_status) "
@@ -277,5 +265,20 @@ class TaskControllerIntegrationTest {
         record.setFileName(fileName); record.setFileFormat("pcb"); record.setLatest(true);
         record.setFileSize(fileSize); record.setMd5("test-md5-" + fileId); record.setResourcePath(resourcePath); record.setUploadedByEmployeeNo("BMS010");
         return record;
+    }
+
+    private String withInitialFile(String request) throws Exception {
+        String fileId = java.util.UUID.randomUUID().toString();
+        reviewFileMapper.insert(pending(fileId, "initial.pcb", 1L, "company-initial"));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var form = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(request);
+        form.putArray("files").add(fileId);
+        return json.writeValueAsString(form);
+    }
+
+    private void withdraw(long taskId) throws Exception {
+        mockMvc.perform(post("/tasks/{id}/workflow/withdraw", taskId).header("userId", "BMS010")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"编辑任务\"}"))
+                .andExpect(status().isOk());
     }
 }

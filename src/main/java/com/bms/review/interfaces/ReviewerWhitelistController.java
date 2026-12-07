@@ -2,8 +2,9 @@ package com.bms.review.interfaces;
 
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
+import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
-import com.bms.review.domain.ReviewerWhitelistRole;
+import com.bms.review.domain.ReviewRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,6 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RequestHeader;
 
+import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,29 +41,44 @@ import java.util.Map;
 @Tag(name = "评审人员白名单", description = "维护硬件、EMC、结构、工艺、PCB 评审及 PCB/原理图互检职责的可选员工工号。")
 public class ReviewerWhitelistController {
     private final ReviewerWhitelistApplicationService whitelistApplicationService;
+    private final UserCenterDictionaryClient dictionaryClient;
 
-    public ReviewerWhitelistController(ReviewerWhitelistApplicationService whitelistApplicationService) {
+    public ReviewerWhitelistController(ReviewerWhitelistApplicationService whitelistApplicationService,
+                                       UserCenterDictionaryClient dictionaryClient) {
         this.whitelistApplicationService = whitelistApplicationService;
+        this.dictionaryClient = dictionaryClient;
     }
 
     @PostMapping("/query")
-    @Operation(summary = "分页查询评审人员白名单", description = "按人员分页，每人返回一条、全部有效白名单角色 reviewRoles，以及用户中心 PCB 系统角色 roles；keyword 支持工号或姓名，分页参数为 pageNum、pageSize。")
-    ApiResponse<ReviewerWhitelistApplicationService.ReviewerWhitelistPage> list(
+    @Operation(summary = "分页查询评审人员白名单", description = "按人员分页，reviewRoles 每项包含角色编码 code 和名称 name。roles 返回用户中心 PCB 系统角色，keyword 支持工号或姓名。")
+    ApiResponse<ReviewerWhitelistListPage> list(
             @RequestBody(required = false) ReviewerWhitelistQueryRequest request,
             HttpServletRequest servletRequest) {
         ReviewerWhitelistQueryRequest query = request == null ? new ReviewerWhitelistQueryRequest(null, null, null) : request;
-        return ApiResponse.ok(whitelistApplicationService.listPage(
-                new ReviewerWhitelistApplicationService.ReviewerWhitelistQuery(query.keyword(), query.pageNum(), query.pageSize())), traceId(servletRequest));
+        var page = whitelistApplicationService.listPage(
+                new ReviewerWhitelistApplicationService.ReviewerWhitelistQuery(query.keyword(), query.pageNum(), query.pageSize()));
+        var roles = new EnumMap<ReviewRole, ReviewRoleView>(ReviewRole.class);
+        List<ReviewerWhitelistListItem> items = page.items().stream()
+                .map(person -> new ReviewerWhitelistListItem(person.id(), person.reviewRoles().stream()
+                        .map(role -> roles.computeIfAbsent(role, this::reviewRoleView)).toList(), person.employeeNo(),
+                        person.displayName(), person.email(), person.mobile(), person.deptName(), person.roles(), person.createdAt()))
+                .toList();
+        return ApiResponse.ok(new ReviewerWhitelistListPage(page.total(), page.pageNum(), page.pageSize(), items), traceId(servletRequest));
+    }
+
+    private ReviewRoleView reviewRoleView(ReviewRole role) {
+        String name = dictionaryClient.findName(UserCenterDictionaryClient.REVIEW_ROLE, role.name());
+        return new ReviewRoleView(role.name(), name == null ? role.displayName() : name);
     }
 
     @GetMapping("/people")
-    @Operation(summary = "查询白名单人员", description = "无需传参，返回 Map：key 为角色、value 为该角色下的人员列表；同一人可同时出现在多个角色下。")
-    ApiResponse<Map<ReviewerWhitelistRole, List<ReviewerWhitelistApplicationService.ReviewerWhitelistView>>> people(HttpServletRequest servletRequest) {
+    @Operation(summary = "查询白名单人员", description = "按评审角色 HARDWARE、EMC、PCB、PROCESS、STRUCTURE 分组；同一人可出现在多个分组。")
+    ApiResponse<Map<ReviewRole, List<ReviewerWhitelistApplicationService.ReviewerWhitelistView>>> people(HttpServletRequest servletRequest) {
         return ApiResponse.ok(whitelistApplicationService.listPeopleGroupedByRole(), traceId(servletRequest));
     }
 
     @PostMapping
-    @Operation(summary = "批量新增评审人员白名单", description = "按角色批量新增白名单。硬件评审=HARDWARE_EXPERT、EMC评审=EMC_EXPERT、结构评审=STRUCTURE_EXPERT、工艺评审=PROCESS_EXPERT、PCB评审=PCB_EXPERT；各专业互检共用对应的专家白名单角色")
+    @Operation(summary = "批量新增评审人员白名单", description = "按 ReviewRole 批量新增白名单，支持 HARDWARE、EMC、STRUCTURE、PROCESS、PCB。")
     ApiResponse<ReviewerWhitelistApplicationService.SaveResult> add(
             @Valid @RequestBody AddReviewerWhitelistRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
@@ -82,7 +100,7 @@ public class ReviewerWhitelistController {
     @DeleteMapping("/{id}/roles/{role}")
     @Operation(summary = "删除白名单人员的指定角色", description = "仅删除指定角色；若该人员没有其他有效角色，则同时停用人员。")
     ApiResponse<ReviewerWhitelistApplicationService.DeleteResult> removeRole(@PathVariable long id,
-            @PathVariable ReviewerWhitelistRole role, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
+            @PathVariable ReviewRole role, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         return ApiResponse.ok(whitelistApplicationService.removeRole(id, role, employeeNo), traceId(servletRequest));
     }
 
@@ -101,9 +119,16 @@ public class ReviewerWhitelistController {
             @Schema(description = "页码，从 1 开始，默认 1") Integer pageNum,
             @Schema(description = "每页条数，默认 20，最大 1000") Integer pageSize) { }
 
+    record ReviewerWhitelistListPage(long total, int pageNum, int pageSize, List<ReviewerWhitelistListItem> items) { }
+
+    record ReviewerWhitelistListItem(Long id, List<ReviewRoleView> reviewRoles, String employeeNo, String displayName,
+                                     String email, String mobile, String deptName, List<String> roles, LocalDateTime createdAt) { }
+
+    record ReviewRoleView(String code, String name) { }
+
     @Schema(description = "单个评审角色与多个员工工号")
     record RoleEmployeeNosRequest(
-            @Schema(description = "白名单人员类别", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewerWhitelistRole reviewRole,
+            @Schema(description = "白名单评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
             @Schema(description = "该角色对应的员工工号列表", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotEmpty List<@NotBlank String> employeeNos) { }
 }

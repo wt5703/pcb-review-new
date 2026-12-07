@@ -2,6 +2,7 @@ package com.bms.task.interfaces;
 
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
+import com.bms.identity.infrastructure.UserCenterFeignClient;
 import com.bms.notification.domain.MailMessage;
 import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -19,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -31,6 +35,22 @@ class EcnTaskIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ReviewFileMapper files;
     @Autowired OutboxEventMapper outbox;
+    @MockBean UserCenterFeignClient userCenter;
+
+    @Test
+    void taskDetailReturnsDictionaryNamesAlongsideStoredCodes() throws Exception {
+        when(userCenter.queryDictCode("LEAPENERGY_PCB", "PCB-DESIGN-TYPE", "BMU"))
+                .thenReturn(new UserCenterFeignClient.RestResult(0, new UserCenterFeignClient.DictEntry("BMU板")));
+        when(userCenter.queryDictCode("LEAPENERGY_PCB", "PCB-CHANGE-REASON", "DESIGN_CHANGE"))
+                .thenReturn(new UserCenterFeignClient.RestResult(0, new UserCenterFeignClient.DictEntry("设计变更")));
+        long taskId = save("submit", request("PCB").put("changeReason", "DESIGN_CHANGE"));
+
+        mvc.perform(get("/tasks/{id}", taskId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pcbType").value("BMU"))
+                .andExpect(jsonPath("$.data.pcbTypeName").value("BMU板"))
+                .andExpect(jsonPath("$.data.changeReason").value("DESIGN_CHANGE"))
+                .andExpect(jsonPath("$.data.changeReasonName").value("设计变更"));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"PCB", "SCHEMATIC"})
@@ -92,16 +112,12 @@ class EcnTaskIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"ecnReviewType", "changeReason"})
-    void ecnDraftMayBeIncompleteButSubmissionRequiresFlowAndReason(String missing) throws Exception {
+    void ecnSubmissionRequiresFlowAndReason(String missing) throws Exception {
         ObjectNode request = request("PCB");
         request.remove(missing);
         if (missing.equals("ecnReviewType")) request.remove("files");
-        long taskId = save("save", request);
-        mvc.perform(post("/tasks/submit").param("taskId", Long.toString(taskId)).header("userId", "BMS010").header("userName", "设计者")
-                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
-                .andExpect(status().isBadRequest());
-        assertThat(jdbc.queryForObject("SELECT task_status FROM review_task WHERE id=?", String.class, taskId)).isEqualTo("DRAFT");
-        assertThat(outbox.findByAggregate("REVIEW_TASK", taskId)).isEmpty();
+        rejected(request);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task", Integer.class)).isZero();
     }
 
     @Test
@@ -129,26 +145,40 @@ class EcnTaskIntegrationTest {
         addRole(request, "EMC", "BMS009");
         addRole(request, "PROCESS", "BMS005");
         addRole(request, "STRUCTURE", "BMS004");
-        long taskId = save("save", request);
-        rejected(taskId, request);
-        request.putArray("processCcEmployeeNos").add("BMS006");
-        rejected(taskId, request);
-        request.putArray("structureCcEmployeeNos").add("BMS007");
-        request.withArray("processCcEmployeeNos").add(" BMS006 ").add("BMS003");
-        mvc.perform(post("/tasks/save").param("taskId", Long.toString(taskId)).header("userId", "BMS010").header("userName", "设计者")
-                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.processCcEmployeeNos.length()").value(2));
-        // PUT 提交沿用已保存的名单，避免修改基础信息时丢失抄送配置。
-        ObjectNode update = json.createObjectNode().put("projectName", "BMS");
-        update.set("files", request.get("files"));
-        mvc.perform(put("/tasks/{id}", taskId).header("userId", "BMS010").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsBytes(update))).andExpect(status().isOk());
+        rejected(request);
+        var recipients = request.putArray("ccRecipients");
+        var process = recipients.addObject().put("reviewRole", "PROCESS").putArray("employeeNos").add("BMS006");
+        rejected(request);
+        recipients.addObject().put("reviewRole", "STRUCTURE").putArray("employeeNos").add("BMS007");
+        process.add(" BMS006 ").add("BMS003");
+        long taskId = save("submit", request);
         mvc.perform(get("/tasks/{id}", taskId)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.processCcEmployeeNos[0]").value("BMS006"))
-                .andExpect(jsonPath("$.data.structureCcEmployeeNos[0]").value("BMS007"));
+                .andExpect(jsonPath("$.data.ccRecipients.length()").value(2))
+                .andExpect(jsonPath("$.data.ccRecipients[0].reviewRole").value("PROCESS"))
+                .andExpect(jsonPath("$.data.ccRecipients[0].employeeNos").value(contains("BMS006", "BMS003")))
+                .andExpect(jsonPath("$.data.ccRecipients[1].reviewRole").value("STRUCTURE"))
+                .andExpect(jsonPath("$.data.ccRecipients[1].employeeNos").value(contains("BMS007")))
+                .andExpect(jsonPath("$.data.ccRecipients[1].recipients[0].employeeNo").value("BMS007"))
+                .andExpect(jsonPath("$.data.ccRecipients[1].recipients[0].displayName").value("李阳"))
+                .andExpect(jsonPath("$.data.ccRecipients[1].recipients[0].email").value("li.yang@bms.example.com"))
+                .andExpect(jsonPath("$.data.ccRecipients[1].recipients[0].deptName").value("其他部门"));
+        mvc.perform(get("/tasks/my").header("userId", "BMS003").param("taskId", Long.toString(taskId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].ccRecipients[0].reviewRole").value("PROCESS"))
+                .andExpect(jsonPath("$.data.items[0].ccRecipients[0].employeeNos").value(contains("BMS006", "BMS003")));
         assertThat(mail(taskId).carbonCopies()).extracting(MailMessage.MailRecipient::email)
                 .contains("li.shaocai@bms.example.com", "li.yang@bms.example.com", "guo.zhe@bms.example.com")
                 .doesNotContain("reviewer20@bms.example.com", "wang.tengfei@bms.example.com", "zhang.tengyu@bms.example.com");
+        mvc.perform(post("/tasks/{id}/workflow/withdraw", taskId).header("userId", "BMS010")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"修改抄送名单\"}"))
+                .andExpect(status().isOk());
+        ObjectNode update = json.createObjectNode().put("projectName", "BMS");
+        update.set("ccRecipients", recipients);
+        update.set("files", request.get("files"));
+        process.removeAll().add("BMS003").add("BMS006");
+        mvc.perform(put("/tasks/{id}", taskId).header("userId", "BMS010").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(update))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ccRecipients[0].employeeNos").value(contains("BMS003", "BMS006")));
         // 工艺结构阶段上传后产生的邮件仍使用任务保存的两类名单。
         for (var entry : java.util.Map.of("PCB", "BMS003", "EMC", "BMS009").entrySet()) {
             mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).header("userId", entry.getValue()).header("userName", "专家")
@@ -174,12 +204,13 @@ class EcnTaskIntegrationTest {
     void selectedCopiesMustExistAndHaveEmail() throws Exception {
         ObjectNode request = request("PCB");
         addRole(request, "STRUCTURE", "BMS004");
-        request.putArray("structureCcEmployeeNos").add("UNKNOWN");
+        var employeeNos = request.putArray("ccRecipients").addObject().put("reviewRole", "STRUCTURE")
+                .putArray("employeeNos").add("UNKNOWN");
         mvc.perform(post("/tasks/submit").header("userId", "BMS010").header("userName", "设计者")
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
                 .andExpect(status().is4xxClientError());
         jdbc.update("UPDATE reviewer_whitelist SET email='' WHERE employee_no='BMS007'");
-        request.putArray("structureCcEmployeeNos").add("BMS007");
+        employeeNos.removeAll().add("BMS007");
         rejected(request);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task", Integer.class)).isZero();
     }
@@ -214,12 +245,6 @@ class EcnTaskIntegrationTest {
 
     private void rejected(ObjectNode request) throws Exception {
         mvc.perform(post("/tasks/submit").header("userId", "BMS010").header("userName", "设计者")
-                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
-                .andExpect(status().isBadRequest());
-    }
-
-    private void rejected(long taskId, ObjectNode request) throws Exception {
-        mvc.perform(post("/tasks/submit").param("taskId", Long.toString(taskId)).header("userId", "BMS010").header("userName", "设计者")
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(request)))
                 .andExpect(status().isBadRequest());
     }

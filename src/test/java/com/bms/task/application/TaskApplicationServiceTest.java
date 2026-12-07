@@ -7,7 +7,6 @@ import com.bms.identity.domain.SystemRole;
 import com.bms.notification.application.ReviewMailNotificationApplicationService;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignment;
 import com.bms.task.domain.TaskStatus;
@@ -80,8 +79,8 @@ class TaskApplicationServiceTest {
     @Test
     void shouldCreateTaskWithoutProjectNameOrFlowRecord() {
         assignGeneratedTaskId(101L);
-        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.PCB_EXPERT)))
-                .thenReturn(List.of(assignableReviewer(DESIGNER_NO, "设计者", ReviewerWhitelistRole.PCB_EXPERT)));
+        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewRole.PCB)))
+                .thenReturn(List.of(assignableReviewer(DESIGNER_NO, "设计者", ReviewRole.PCB)));
 
         TaskApplicationService.TaskView result = service.saveNewTask(new TaskApplicationService.CreateTaskCommand(ReviewType.PCB, "BMS PCB评审", "PRJ-001", null, DESIGNER_NO, "设计者", "BMS-P1", "BMU", LocalDate.now(), LEADER_NO, "组长", List.of(ReviewRole.PCB), List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(DESIGNER_NO))), null, com.bms.task.domain.TaskReviewOptions.EMPTY), List.of(), false, DESIGNER_NO);
 
@@ -97,8 +96,8 @@ class TaskApplicationServiceTest {
     @Test
     void shouldAssignSchematicEmcReviewerAtCreationAndDeferHardwareReviewerUntilManagerAssignment() {
         assignGeneratedTaskId(102L);
-        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.EMC_EXPERT)))
-                .thenReturn(List.of(assignableReviewer("BMS012", "EMC专家", ReviewerWhitelistRole.EMC_EXPERT)));
+        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewRole.EMC)))
+                .thenReturn(List.of(assignableReviewer("BMS012", "EMC专家", ReviewRole.EMC)));
         when(reviewerWhitelistApplicationService.hasSystemRole(LEADER_NO, SystemRole.SCHEMATIC_LEADER)).thenReturn(true);
 
         service.saveNewTask(new TaskApplicationService.CreateTaskCommand(ReviewType.SCHEMATIC, "VCU 原理图评审", "PRJ-VCU", "VCU", DESIGNER_NO, "设计者", "VCU-SCH", null, LocalDate.now(), LEADER_NO, "硬件部开发经理", List.of(ReviewRole.HARDWARE, ReviewRole.EMC), List.of(new TaskReviewerAssignment(ReviewRole.EMC, List.of("BMS012"))), null, com.bms.task.domain.TaskReviewOptions.EMPTY), List.of(), false, DESIGNER_NO);
@@ -353,9 +352,9 @@ class TaskApplicationServiceTest {
         when(taskMapper.updateDraft(any())).thenReturn(1);
         when(taskMapper.update(any())).thenReturn(1);
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
-        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.PCB_EXPERT)))
-                .thenReturn(List.of(assignableReviewer("BMS011", "原专家", ReviewerWhitelistRole.PCB_EXPERT),
-                        assignableReviewer("BMS012", "新专家", ReviewerWhitelistRole.PCB_EXPERT)));
+        when(reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewRole.PCB)))
+                .thenReturn(List.of(assignableReviewer("BMS011", "原专家", ReviewRole.PCB),
+                        assignableReviewer("BMS012", "新专家", ReviewRole.PCB)));
         var result = service.updateTaskBasicInfo(101L, new TaskApplicationService.UpdateTaskCommand("NEW", "新项目", List.of(), null, List.of(new TaskReviewerAssignment(ReviewRole.PCB, List.of(changed ? "BMS012" : "BMS011"))), null, null, null, null, null), DESIGNER_NO);
         assertThat(result.status()).isEqualTo("PCB_EXPERT_REVIEWING");
         verify(flowMapper).insert(any());
@@ -370,7 +369,7 @@ class TaskApplicationServiceTest {
     }
 
     private ReviewerWhitelistApplicationService.AssignableReviewerView assignableReviewer(
-            String employeeNo, String displayName, ReviewerWhitelistRole role) {
+            String employeeNo, String displayName, ReviewRole role) {
         return new ReviewerWhitelistApplicationService.AssignableReviewerView(
                 employeeNo, displayName, null, null, "研发", List.of(role), null);
     }

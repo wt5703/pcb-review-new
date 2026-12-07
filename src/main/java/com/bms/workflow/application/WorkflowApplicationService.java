@@ -13,7 +13,6 @@ import com.bms.review.application.TaskCheckItemApplicationService;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.review.domain.OpinionStatus;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignment;
@@ -122,16 +121,16 @@ public class WorkflowApplicationService {
     /** 返回流程分配使用的专家白名单；原理图任务由硬件部开发经理在互检结束后分配硬件专家。 */
     public List<ReviewerWhitelistApplicationService.AssignableReviewerView> listAssignableReviewers(ReviewType reviewType) {
         if (reviewType == null || reviewType == ReviewType.ECN) throw new IllegalArgumentException("请选择 PCB 或原理图具体流程");
-        List<ReviewerWhitelistRole> roles = reviewType == ReviewType.PCB
-                ? List.of(ReviewerWhitelistRole.HARDWARE_EXPERT, ReviewerWhitelistRole.EMC_EXPERT, ReviewerWhitelistRole.PCB_EXPERT)
-                : List.of(ReviewerWhitelistRole.HARDWARE_EXPERT);
+        List<ReviewRole> roles = reviewType == ReviewType.PCB
+                ? List.of(ReviewRole.HARDWARE, ReviewRole.EMC, ReviewRole.PCB)
+                : List.of(ReviewRole.HARDWARE);
         return reviewerWhitelistApplicationService.listAssignableUsers(roles);
     }
 
     /** 五类互检共用对应专业的专家白名单，与任务类型、ECN 流程无关。 */
     public List<ReviewerWhitelistApplicationService.AssignableReviewerView> listMutualCheckReviewers(ReviewRole reviewRole) {
         if (reviewRole == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"请选择评审专业");
-        return reviewerWhitelistApplicationService.listAssignableUsers(List.of(ReviewerWhitelistRole.fromReviewRole(reviewRole)));
+        return reviewerWhitelistApplicationService.listAssignableUsers(List.of(reviewRole));
     }
 
     /** 根据任务完整上下文推导主流程动作。 */
@@ -149,16 +148,11 @@ public class WorkflowApplicationService {
                 .map(String::trim).anyMatch(role.name()::equals);
     }
 
-    /** 将前端传入的互检人员工号按当前动作过滤为对应白名单中的有效人员。 */
+    /** 互检分配时解析前端传入的工号并去重。 */
     private List<String> resolveReviewerEmployeeNos(WorkflowAction action, List<String> employeeNos) {
         if (employeeNos == null || employeeNos.isEmpty()) return List.of();
-        ReviewerWhitelistRole whitelistRole = switch (action) {
-            case START_PCB_MATUAL_REVIEW -> ReviewerWhitelistRole.PCB_EXPERT;
-            case START_SCHEMATIC_MATUAL_REVIEW -> ReviewerWhitelistRole.HARDWARE_EXPERT;
-            default -> null;
-        };
-        if (whitelistRole == null) return employeeNos;
-        return reviewerWhitelistApplicationService.findByRoleAndEmployeeNos(whitelistRole, employeeNos).stream()
+        if (action != WorkflowAction.START_PCB_MATUAL_REVIEW && action != WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW) return employeeNos;
+        return reviewerWhitelistApplicationService.findPeopleByEmployeeNos(employeeNos).stream()
                 .map(ReviewerWhitelistApplicationService.WhitelistPersonView::employeeNo).toList();
     }
 

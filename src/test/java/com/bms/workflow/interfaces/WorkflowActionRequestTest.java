@@ -5,7 +5,6 @@ import com.bms.common.TraceIdFilter;
 import com.bms.file.domain.FileCategory;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ReviewerWhitelistRole;
 import com.bms.task.domain.TaskStatus;
 import com.bms.workflow.application.WorkflowApplicationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,7 +65,7 @@ class WorkflowActionRequestTest {
 
     @Test
     void bindsIndexedSchematicReviewerAssignments() throws Exception {
-        when(whitelist.findByRoleAndEmployeeNos(ReviewerWhitelistRole.HARDWARE_EXPERT, List.of("BMS002", "BMS003")))
+        when(whitelist.findPeopleByEmployeeNos(List.of("BMS002", "BMS003")))
                 .thenReturn(List.of(
                         new ReviewerWhitelistApplicationService.WhitelistPersonView("BMS002", "甲", null, null, null),
                         new ReviewerWhitelistApplicationService.WhitelistPersonView("BMS003", "乙", null, null, null)));

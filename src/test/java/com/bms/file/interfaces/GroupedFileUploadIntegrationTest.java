@@ -23,6 +23,7 @@ class GroupedFileUploadIntegrationTest {
     @Autowired ReviewFileMapper files;
     @Autowired com.bms.notification.infrastructure.OutboxEventMapper outbox;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
+    @Autowired com.bms.review.infrastructure.ReviewOpinionMapper opinions;
 
     @BeforeEach
     void task() {
@@ -121,11 +122,11 @@ class GroupedFileUploadIntegrationTest {
     @Test
     void sendsOneMailOnlyAfterJsonTransitionAndUsesLatestDesignerFiles() throws Exception {
         var task = tasks.findById(9901L);
-        task.setReviewRoles("PROCESS,STRUCTURE");
-        task.setReviewerAssignments("PROCESS:BMS003;STRUCTURE:BMS004"); tasks.update(task);
+        task.setReviewRoles("PCB,PROCESS,STRUCTURE");
+        task.setReviewerAssignments("PCB:BMS003;PROCESS:BMS005;STRUCTURE:BMS004"); tasks.update(task);
         var body = "{}";
         mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
-                        .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+                        .contentType("application/json").content(body)).andExpect(status().isConflict());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
         mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "old.zip"))
                         .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PROCESS"))
@@ -138,8 +139,17 @@ class GroupedFileUploadIntegrationTest {
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
         // 未完成专家评审时，流程接口仍拒绝推进；uploadGrouped 本身不发送邮件。
         mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
-                        .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+                        .contentType("application/json").content(body)).andExpect(status().isConflict());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
+        opinions.insertSubmission(9901L, com.bms.task.domain.TaskStatus.PCB_EXPERT_REVIEWING, com.bms.review.domain.ReviewRole.PCB, "BMS003");
+        mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
+                        .contentType("application/json").content(body)).andExpect(status().isOk());
+        var mailEvents = outbox.findByAggregate("REVIEW_TASK", 9901L).stream()
+                .filter(event -> "REVIEW_MAIL".equals(event.getEventType())).toList();
+        assertThat(mailEvents).hasSize(1);
+        var message = json.readValue(mailEvents.get(0).getPayload(), com.bms.notification.domain.MailMessage.class);
+        assertThat(message.attachments()).extracting(com.bms.notification.domain.MailMessage.MailAttachment::fileName)
+                .containsExactlyInAnyOrder("process.zip", "process.pdf", "structure.zip");
     }
 
     @Test

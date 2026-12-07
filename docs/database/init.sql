@@ -15,9 +15,9 @@ INSERT INTO reviewer_whitelist (employee_no, display_name, email, mobile, depart
     ('BMS020', '测试评审人', 'reviewer20@bms.example.com', '13800000020', 'BMS硬件开发部', NULL, 'BMS001');
 
 INSERT INTO reviewer_whitelist_role (employee_no, review_role, created_by_employee_no) VALUES
-    ('BMS002', 'HARDWARE_EXPERT', 'BMS001'), ('BMS003', 'PCB_EXPERT', 'BMS001'),
-    ('BMS004', 'STRUCTURE_EXPERT', 'BMS001'), ('BMS005', 'PROCESS_EXPERT', 'BMS001'),
-    ('BMS006', 'PCB_EXPERT', 'BMS001'), ('BMS007', 'HARDWARE_EXPERT', 'BMS001'),
-    ('BMS009', 'EMC_EXPERT', 'BMS001'), ('BMS010', 'EMC_EXPERT', 'BMS001'),
-    ('BMS011', 'EMC_EXPERT', 'BMS001');
+    ('BMS002', 'HARDWARE', 'BMS001'), ('BMS003', 'PCB', 'BMS001'),
+    ('BMS004', 'STRUCTURE', 'BMS001'), ('BMS005', 'PROCESS', 'BMS001'),
+    ('BMS006', 'PCB', 'BMS001'), ('BMS007', 'HARDWARE', 'BMS001'),
+    ('BMS009', 'EMC', 'BMS001'), ('BMS010', 'EMC', 'BMS001'),
+    ('BMS011', 'EMC', 'BMS001');
 -- 白名单中人员身份统一使用 employee_no；请勿在此文件维护重复数据。

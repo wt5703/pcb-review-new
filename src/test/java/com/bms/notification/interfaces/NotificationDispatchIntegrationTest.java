@@ -51,4 +51,18 @@ class NotificationDispatchIntegrationTest {
                     assertThat(record.deliveryStatus()).isEqualTo("SUCCESS");
                 });
     }
+
+    @Test
+    void disabledMailLeavesPendingMailUntouchedAndProcessesOtherEvents() {
+        var gateway = org.mockito.Mockito.mock(com.bms.notification.application.MailGateway.class);
+        var disabled = new NotificationApplicationService(outboxEventMapper, notificationSendRecordMapper, gateway, objectMapper, false);
+        long taskId = 9702L;
+        outboxEventMapper.insert(new OutboxEventRecord("REVIEW_MAIL", "REVIEW_TASK", taskId, "{}", "PENDING"));
+        outboxEventMapper.insert(new OutboxEventRecord("TASK_STATUS_CHANGED", "REVIEW_TASK", taskId, "{}", "PENDING"));
+
+        assertThat(disabled.dispatch(1, 3).successCount()).isEqualTo(1);
+        assertThat(outboxEventMapper.findByAggregate("REVIEW_TASK", taskId)).extracting(OutboxEventEntity::getStatus)
+                .containsExactly("PENDING", "PUBLISHED");
+        org.mockito.Mockito.verifyNoInteractions(gateway);
+    }
 }
