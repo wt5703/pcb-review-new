@@ -119,9 +119,6 @@ UPDATE reviewer_whitelist_role SET delete_status=1
 WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK');
 
 -- 2026-12-07：将有效白名单角色改为统一评审角色编码；恢复已存在的目标编码记录，不复活已删除的旧角色。
-START TRANSACTION;
-
--- 只有有效旧角色对应的已删除目标记录需要恢复。
 UPDATE reviewer_whitelist_role e
 SET delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL
 WHERE e.delete_status=1 AND e.review_role IN ('HARDWARE','EMC','PCB','PROCESS','STRUCTURE')
@@ -142,5 +139,3 @@ SET delete_status=1, deleted_at=CURRENT_TIMESTAMP
 WHERE x.delete_status=0 AND x.review_role IN ('HARDWARE_EXPERT','EMC_EXPERT','PCB_EXPERT','PROCESS_EXPERT','STRUCTURE_EXPERT')
   AND EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role WHERE delete_status=0) e
               WHERE e.employee_no=x.employee_no AND x.review_role=CONCAT(e.review_role, '_EXPERT'));
-
-COMMIT;
