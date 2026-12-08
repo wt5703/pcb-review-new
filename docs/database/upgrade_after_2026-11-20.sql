@@ -1,9 +1,3 @@
--- 本文件仅用于已执行历史升级（含 review_submission 建表及 uk_review_submission_active 唯一键、各表 delete_status）的数据库。
--- 2026-12-07：按 SQL 审核要求，同一表的多个 ALTER 已合并为一条语句。
--- 本基线不存在 process_cc_employee_nos / structure_cc_employee_nos 列，旧抄送名单迁移 UPDATE 已移除。
-
--- 2026-11-20：评审描述支持 HTML 富文本；ECN 复用具体流程，工艺和结构评审保存用户指定的抄送名单。
--- 已合并 2026-11-21 的 optional_workflow_version：历史任务保留版本1，新建任务由应用写入版本2。
 ALTER TABLE review_task
     MODIFY COLUMN review_description MEDIUMTEXT COMMENT '评审描述，可为空；保存 HTML 富文本字符串',
     ADD COLUMN ecn_review_type VARCHAR(32) COMMENT 'ECN 具体流程：PCB 或 SCHEMATIC',
@@ -103,35 +97,50 @@ WHERE file_category IN ('PCB_REVIEW','SCHEMATIC_REVIEW','PCB_PROCESS_REVIEW','PC
 ALTER TABLE task_flow_record MODIFY COLUMN create_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
 
 -- 2026-12-02：互检候选人统一使用专家白名单；保留旧人员，不产生重复角色。
-INSERT INTO reviewer_whitelist_role (employee_no, review_role, created_by_employee_no)
-SELECT employee_no,
-       CASE review_role WHEN 'PCB_MUTUAL_CHECK' THEN 'PCB_EXPERT' ELSE 'HARDWARE_EXPERT' END,
-       created_by_employee_no
-FROM reviewer_whitelist_role
+-- 目标专家角色记录已存在（含逻辑删除）时，直接恢复该记录；子查询用派生表规避 MySQL 同表更新限制。
+UPDATE reviewer_whitelist_role e
+SET delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL
+WHERE review_role IN ('PCB_EXPERT','HARDWARE_EXPERT')
+  AND EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role
+                             WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK')) m
+              WHERE m.employee_no=e.employee_no
+                AND m.review_role=CASE e.review_role WHEN 'PCB_EXPERT' THEN 'PCB_MUTUAL_CHECK' ELSE 'SCHEMATIC_MUTUAL_CHECK' END);
+
+-- 目标专家角色记录不存在时，直接将互检角色行改名为专家角色。
+UPDATE reviewer_whitelist_role m
+SET review_role = CASE review_role WHEN 'PCB_MUTUAL_CHECK' THEN 'PCB_EXPERT' ELSE 'HARDWARE_EXPERT' END
 WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK')
-    ON DUPLICATE KEY UPDATE delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL;
+  AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role) e
+                  WHERE e.employee_no=m.employee_no
+                    AND e.review_role=CASE m.review_role WHEN 'PCB_MUTUAL_CHECK' THEN 'PCB_EXPERT' ELSE 'HARDWARE_EXPERT' END);
+
+-- 目标角色已存在的剩余互检角色行逻辑删除。
 UPDATE reviewer_whitelist_role SET delete_status=1
 WHERE delete_status=0 AND review_role IN ('PCB_MUTUAL_CHECK','SCHEMATIC_MUTUAL_CHECK');
 
--- 2026-12-07：将有效白名单角色统一为 ReviewRole 编码。已存在同一员工的新编码时合并为一条有效记录。
+-- 2026-12-07：将有效白名单角色改为统一评审角色编码；恢复已存在的目标编码记录，不复活已删除的旧角色。
 START TRANSACTION;
 
-INSERT INTO reviewer_whitelist_role (employee_no, review_role, created_by_employee_no, created_at)
-SELECT employee_no,
-       CASE review_role
-           WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE'
-           WHEN 'EMC_EXPERT' THEN 'EMC'
-           WHEN 'PCB_EXPERT' THEN 'PCB'
-           WHEN 'PROCESS_EXPERT' THEN 'PROCESS'
-           WHEN 'STRUCTURE_EXPERT' THEN 'STRUCTURE'
-       END,
-       created_by_employee_no, created_at
-FROM reviewer_whitelist_role
-WHERE delete_status=0 AND review_role IN ('HARDWARE_EXPERT','EMC_EXPERT','PCB_EXPERT','PROCESS_EXPERT','STRUCTURE_EXPERT')
-ON DUPLICATE KEY UPDATE delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL;
+-- 只有有效旧角色对应的已删除目标记录需要恢复。
+UPDATE reviewer_whitelist_role e
+SET delete_status=0, deleted_at=NULL, deleted_by_employee_no=NULL
+WHERE e.delete_status=1 AND e.review_role IN ('HARDWARE','EMC','PCB','PROCESS','STRUCTURE')
+  AND EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role WHERE delete_status=0) x
+              WHERE x.employee_no=e.employee_no AND x.review_role=CONCAT(e.review_role, '_EXPERT'));
 
-UPDATE reviewer_whitelist_role
+-- 目标编码记录不存在时，直接将专家角色行改名为统一编码。
+UPDATE reviewer_whitelist_role x
+SET review_role = CASE review_role WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE' WHEN 'EMC_EXPERT' THEN 'EMC' WHEN 'PCB_EXPERT' THEN 'PCB' WHEN 'PROCESS_EXPERT' THEN 'PROCESS' ELSE 'STRUCTURE' END
+WHERE delete_status=0 AND review_role IN ('HARDWARE_EXPERT','EMC_EXPERT','PCB_EXPERT','PROCESS_EXPERT','STRUCTURE_EXPERT')
+  AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role) e
+                  WHERE e.employee_no=x.employee_no
+                    AND e.review_role=CASE x.review_role WHEN 'HARDWARE_EXPERT' THEN 'HARDWARE' WHEN 'EMC_EXPERT' THEN 'EMC' WHEN 'PCB_EXPERT' THEN 'PCB' WHEN 'PROCESS_EXPERT' THEN 'PROCESS' ELSE 'STRUCTURE' END);
+
+-- 新旧编码并存时保留目标行，旧行逻辑删除以保留历史。
+UPDATE reviewer_whitelist_role x
 SET delete_status=1, deleted_at=CURRENT_TIMESTAMP
-WHERE delete_status=0 AND review_role IN ('HARDWARE_EXPERT','EMC_EXPERT','PCB_EXPERT','PROCESS_EXPERT','STRUCTURE_EXPERT');
+WHERE x.delete_status=0 AND x.review_role IN ('HARDWARE_EXPERT','EMC_EXPERT','PCB_EXPERT','PROCESS_EXPERT','STRUCTURE_EXPERT')
+  AND EXISTS (SELECT 1 FROM (SELECT DISTINCT employee_no, review_role FROM reviewer_whitelist_role WHERE delete_status=0) e
+              WHERE e.employee_no=x.employee_no AND x.review_role=CONCAT(e.review_role, '_EXPERT'));
 
 COMMIT;

@@ -74,10 +74,13 @@ class OpinionApplicationServiceTest {
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
         var passed = opinion(31L, 1001L, "BMS020", OpinionStatus.CONFIRMED_PASS);
         passed.setReviewRole(ReviewRole.valueOf(role)); passed.setOpinionType(OpinionType.REVIEW);
+        passed.setDraft(true);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(passed));
-
         assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.valueOf(role)), null).unsubmittedReviewers()).hasSize(1);
+        passed.setDraft(false);
+        assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.valueOf(role)), null).unsubmittedReviewers()).isEmpty();
         service.submitNoOpinion(1001L, ReviewRole.valueOf(role), OpinionType.REVIEW, "BMS020", "张工");
+        assertThat(submissions).hasSize(1);
 
         assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020");
         assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.valueOf(role)), null).unsubmittedReviewers()).isEmpty();
@@ -101,8 +104,8 @@ class OpinionApplicationServiceTest {
 
         service.submitNoOpinion(1001L, ReviewRole.PROCESS, OpinionType.REVIEW, "BMS020", "张工");
         assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("BMS020,BMS021");
-        assertThat(service.summaryFiltered(1001L, null, null).unsubmittedReviewers())
-                .extracting(OpinionApplicationService.OutstandingReviewerView::reviewRole).containsExactly("STRUCTURE");
+        assertThat(service.summaryFiltered(1001L, null, null).unsubmittedReviewers()).isEmpty();
+        assertThat(submissions).extracting(ReviewSubmissionRecord::reviewRole).containsExactly(ReviewRole.PROCESS);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.submitNoOpinion(1001L, ReviewRole.PROCESS, OpinionType.REVIEW, "BMS020", "张工")).hasMessage("当前评审阶段已确认提交");
 
         service.submitNoOpinion(1001L, ReviewRole.STRUCTURE, OpinionType.REVIEW, "BMS021", "李工");
@@ -126,7 +129,7 @@ class OpinionApplicationServiceTest {
     }
 
     @Test
-    void shouldShowReturnedExpertsAsUnsubmittedUntilTheySubmitAgain() {
+    void shouldRecordCompletionSeparatelyFromExistingOpinions() {
         ReviewTaskRecord task = task("BMS009");
         task.setStatus("PCB_EXPERT_REVIEWING"); task.setReviewerAssignments("PCB:BMS020");
         task.setAssignedReviewerEmployeeNos("BMS020");
@@ -135,8 +138,10 @@ class OpinionApplicationServiceTest {
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(old));
         when(taskMapper.updateAssignedReviewerEmployeeNos(any())).thenReturn(1);
-        assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.PCB), null).unsubmittedReviewers()).hasSize(1);
+        assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.PCB), null).unsubmittedReviewers()).isEmpty();
+        assertThat(submissions).isEmpty();
         service.submitNoOpinion(1001L, ReviewRole.PCB, OpinionType.REVIEW, "BMS020", "专家");
+        assertThat(submissions).hasSize(1);
         assertThat(service.summaryFiltered(1001L, List.of(ReviewRole.PCB), null).unsubmittedReviewers()).isEmpty();
         assertThat(old.getStatus()).isEqualTo("CONFIRMED_PASS");
     }

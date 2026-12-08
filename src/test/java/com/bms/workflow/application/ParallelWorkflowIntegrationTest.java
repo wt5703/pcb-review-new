@@ -59,16 +59,16 @@ class ParallelWorkflowIntegrationTest {
 
     @Test void pcbParallelBranchesWaitForEveryExpertAndAllViewsReturnTheSameArray() throws Exception {
         task(ReviewType.PCB,TaskStatus.PCB_EXPERT_REVIEWING,"EMC,PCB,HARDWARE","EMC:BMS009;PCB:BMS003,BMS007;HARDWARE:BMS008","BMS009,BMS003,BMS007,BMS008");
-        assertBranches("EMC:PENDING_REVIEW","PCB:PENDING_REVIEW","HARDWARE:PENDING_REVIEW");
+        assertBranches("EMC:REVIEWING","PCB:REVIEWING","HARDWARE:REVIEWING");
         complete(ReviewRole.EMC,"BMS009"); complete(ReviewRole.HARDWARE,"BMS008"); complete(ReviewRole.PCB,"BMS003");
-        assertBranches("EMC:FINISHED","PCB:PENDING_REVIEW","HARDWARE:FINISHED");
+        assertBranches("EMC:FINISHED","PCB:REVIEWING","HARDWARE:FINISHED");
         assertThatThrownBy(()->step(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW,DESIGNER)).isInstanceOf(BusinessException.class);
         for (String url:List.of("/tasks/"+ID,"/tasks?taskId="+ID,"/tasks/my?taskId="+ID)) {
             String root=url.startsWith("/tasks/"+ID) ? "$.data" : "$.data.items[0]";
             mvc.perform(get(url).header("userId",DESIGNER)).andExpect(status().isOk())
                     .andExpect(jsonPath(root+".statuses.length()").value(3))
                     .andExpect(jsonPath(root+".statuses[0].statusName").value("评审完成"))
-                    .andExpect(jsonPath(root+".statuses[1].statusName").value("待评审"));
+                    .andExpect(jsonPath(root+".statuses[1].statusName").value("评审中"));
         }
         complete(ReviewRole.PCB,"BMS007");
         assertBranches("EMC:FINISHED","PCB:FINISHED","HARDWARE:FINISHED");
@@ -88,7 +88,7 @@ class ParallelWorkflowIntegrationTest {
         upload(FileCategory.HARDWARE); step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER);
         workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER);
         assertThat(tasks.findById(ID).getReviewerAssignments()).contains("EMC:BMS009");
-        assertBranches("HARDWARE:PENDING_REVIEW","EMC:PENDING_REVIEW");
+        assertBranches("HARDWARE:REVIEWING","EMC:REVIEWING");
         // EXTRA 同样阻塞评审完成；撤回后不再阻塞。
         var extra=opinions.raise(new OpinionApplicationService.RaiseOpinionCommand(ID,ReviewRole.EMC,OpinionType.EXTRA,null,
                 "EMC额外意见","EMC额外意见",OpinionSeverity.GENERAL),"BMS009","EMC专家");
@@ -110,20 +110,23 @@ class ParallelWorkflowIntegrationTest {
         task(ReviewType.SCHEMATIC,TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT,"EMC","EMC:BMS009","");
         upload(FileCategory.HARDWARE);
         step(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW,MANAGER);
-        assertBranches("EMC:PENDING_REVIEW");
+        assertBranches("EMC:REVIEWING");
         complete(ReviewRole.EMC,"BMS009"); assertBranches("EMC:FINISHED");
         upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("PENDING_FINISH");
     }
 
     @Test void returningForReReviewInvalidatesCompletionsAndPreviousRoundFinalFilesAndApprovals() {
-        task(ReviewType.SCHEMATIC,TaskStatus.SCHEMATIC_REVIEWING,"HARDWARE","HARDWARE:BMS003","BMS003");
-        complete(ReviewRole.HARDWARE,"BMS003"); upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
+        task(ReviewType.SCHEMATIC,TaskStatus.SCHEMATIC_REVIEWING,"HARDWARE,EMC","HARDWARE:BMS003;EMC:BMS009","BMS003,BMS009");
+        complete(ReviewRole.HARDWARE,"BMS003"); complete(ReviewRole.EMC,"BMS009"); upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
         step(WorkflowAction.FINISH,LEADER);
-        workflow.returnTo(ID,TaskStatus.SCHEMATIC_REVIEWING,"审核退回",MANAGER);
-        assertBranches("HARDWARE:PENDING_REVIEW");
+        var returned = workflow.returnTo(ID,TaskStatus.SCHEMATIC_REVIEWING,"审核退回",MANAGER);
+        assertThat(returned.assignedReviewerEmployeeNos()).containsExactlyInAnyOrder("BMS003", "BMS009", DESIGNER);
+        assertBranches("HARDWARE:REVIEWING", "EMC:REVIEWING");
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).isInstanceOf(BusinessException.class);
         complete(ReviewRole.HARDWARE,"BMS003");
+        assertBranches("HARDWARE:FINISHED", "EMC:REVIEWING");
+        complete(ReviewRole.EMC,"BMS009");
         jdbc.update("UPDATE review_file SET uploaded_at='2020-01-01 00:00:00' WHERE task_id=?",ID);
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).hasMessageContaining("请设计者上传最终版-F原理图");
         upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);

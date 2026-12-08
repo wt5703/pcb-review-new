@@ -279,8 +279,8 @@ class OpinionClassificationIntegrationTest {
     }
 
     private long expertItem(ReviewRole role) throws Exception {
-        String response = mvc.perform(get("/tasks/{id}/check-items", TASK).param("checkScene", "EXPERT_REVIEW")
-                        .param("reviewRole", role.name()).param("checkerEmployeeNo", reviewer(role)))
+        String response = mvc.perform(get("/tasks/{id}/check-items", TASK)
+                        .param("reviewRole", role.name()).header("userId", reviewer(role)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].category.itemName").value(role.name()))
                 .andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(response, "$.data[0].items[0].items[0].id")).longValue();

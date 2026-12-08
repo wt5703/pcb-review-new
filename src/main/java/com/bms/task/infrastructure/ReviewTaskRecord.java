@@ -51,6 +51,7 @@ public class ReviewTaskRecord {
     private String initialFileIds;
     private boolean hasReviewOpinions;
     private boolean finishApprovalInitialized;
+    private boolean returnedToMutualCheck;
     private Long version;
     private LocalDateTime createdAt;
 
@@ -119,6 +120,8 @@ public class ReviewTaskRecord {
     public void setHasReviewOpinions(boolean hasReviewOpinions) { this.hasReviewOpinions = hasReviewOpinions; }
     public boolean isFinishApprovalInitialized() { return finishApprovalInitialized; }
     public void setFinishApprovalInitialized(boolean finishApprovalInitialized) { this.finishApprovalInitialized = finishApprovalInitialized; }
+    public boolean isReturnedToMutualCheck() { return returnedToMutualCheck; }
+    public void setReturnedToMutualCheck(boolean returnedToMutualCheck) { this.returnedToMutualCheck = returnedToMutualCheck; }
     public Long getVersion() { return version; }
     public void setVersion(Long version) { this.version = version; }
     public LocalDateTime getCreatedAt() { return createdAt; }

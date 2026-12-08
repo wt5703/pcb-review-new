@@ -51,16 +51,67 @@ public class StructureWorkflowApplicationService {
         return task.getReviewRoles()!=null && Arrays.asList(task.getReviewRoles().split(",")).contains(role.name());
     }
 
-    public void requireStart(ReviewTaskRecord task) {
+    public ReviewRole restartingRole(ReviewTaskRecord task) {
+        if (!task.usesPcbBranches() || !TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus())) return null;
+        return branches.findByTaskId(task.getId()).stream().filter(b -> b.getStatus() == PENDING_RESTART)
+                .map(b -> ReviewRole.valueOf(b.getBranchType())).findFirst().orElse(null);
+    }
+
+    /** 开启新轮次，仅清理选中分支的评审进度。 */
+    public void prepareSelectiveReturn(ReviewTaskRecord task, ReviewRole role) {
+        require(selected(task, role), "当前任务未选择该评审分支");
+        if (!task.usesPcbBranches()) {
+            migrateLegacyOptionalReviews(task);
+            task.setOptionalWorkflowVersion(2);
+        }
+        var branch = find(task.getId(), role.name());
+        require(branch != null, "对应评审分支尚未开启");
+        resetRound(branch, PENDING_RESTART);
+        opinions.deleteSubmissionsByStage(task.getId(), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, role);
+    }
+
+    private void migrateLegacyOptionalReviews(ReviewTaskRecord task) {
+        var submissions = opinions.findSubmissionsByTaskId(task.getId());
+        for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
+            if (!selected(task, role) || find(task.getId(), role.name()) != null) continue;
+            var people = assigned(task, role);
+            var branch = new PcbBranchRecord();
+            branch.setTaskId(task.getId());
+            branch.setBranchType(role.name());
+            branch.setRoundNo(0);
+            if (role == ReviewRole.STRUCTURE && !people.isEmpty()) branch.setEngineerEmployeeNo(people.get(0));
+            boolean completed = !people.isEmpty() && people.stream()
+                    .allMatch(person -> submissions.stream().anyMatch(s -> s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, role, person)));
+            branch.setStatus(completed ? FINISHED : NOT_STARTED);
+            branches.insert(branch);
+        }
+    }
+
+    private void resetRound(PcbBranchRecord branch, PcbBranchStatus status) {
+        branch.setRoundNo(branch.getRoundNo() + 1);
+        branch.setInitialFilesUploaded(false);
+        branch.setLeaderEmployeeNo(null);
+        branch.setReviewerEmployeeNo(null);
+        branch.setStatus(status);
+        branches.update(branch);
+    }
+
+    public boolean hasRestartFile(ReviewTaskRecord task, ReviewRole role) {
+        var branch = find(task.getId(), role.name());
+        return branch != null && hasCurrentFile(branch, FileCategory.valueOf(role.name()), PENDING_RESTART, task.getDesignerEmployeeNo());
+    }
+
+    public void requireStart(ReviewTaskRecord task, ReviewRole restarting) {
         if (!task.usesPcbBranches()) return;
         for (String type : List.of("PROCESS", "STRUCTURE")) {
             ReviewRole role = type.equals("PROCESS") ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
-            if (!selected(task, role)) continue;
+            if (!selected(task, role) || restarting != null && restarting != role) continue;
             List<String> people = assigned(task, role);
             require(!people.isEmpty() && (type.equals("PROCESS") || people.size() == 1),
                     type.equals("PROCESS") ? "工艺评审至少分配一名专家" : "结构评审必须且只能分配一名工程师");
             PcbBranchRecord branch = find(task.getId(), type);
-            require(branch == null || branch.getStatus() == NOT_STARTED, "该评审分支已经开启，不能重复开启");
+            require(branch == null || branch.getStatus() == NOT_STARTED || branch.getStatus() == PENDING_RESTART,
+                    "该评审分支已经开启，不能重复开启");
         }
     }
 
@@ -68,20 +119,22 @@ public class StructureWorkflowApplicationService {
     public void afterTransition(ReviewTaskRecord task, WorkflowAction action, TaskStatus target) {
         if (!task.usesPcbBranches()) return;
         if (action==WorkflowAction.RETURN || action==WorkflowAction.WITHDRAW) {
+            if (action == WorkflowAction.RETURN && restartingRole(task) != null) return;
             if (target==TaskStatus.PCB_EXPERT_REVIEWING || target==TaskStatus.PENDING_INITIATION
                     || target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
                 for (PcbBranchRecord b:branches.findByTaskId(task.getId())) {
-                    b.setRoundNo(b.getRoundNo()+1); b.setInitialFilesUploaded(false);
-                    b.setLeaderEmployeeNo(null); b.setReviewerEmployeeNo(null);
                     boolean enabled=selected(task,b.getBranchType().equals("PROCESS") ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
-                    b.setStatus(enabled && target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
+                    resetRound(b, enabled && target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
                             ? (b.getBranchType().equals("PROCESS") ? REVIEWING : SELF_CHECK) : NOT_STARTED);
-                    branches.update(b);
                 }
             }
         } else if (action == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW) {
-            if (selected(task, ReviewRole.PROCESS)) start(task,"PROCESS");
-            if (selected(task, ReviewRole.STRUCTURE)) start(task,"STRUCTURE");
+            var existing = branches.findByTaskId(task.getId());
+            boolean restarting = existing.stream().anyMatch(b -> b.getStatus() == PENDING_RESTART);
+            for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
+                if (selected(task, role) && (!restarting || existing.stream().anyMatch(b -> b.getBranchType().equals(role.name())
+                        && (b.getStatus() == PENDING_RESTART || b.getStatus() == NOT_STARTED)))) start(task, role.name());
+            }
         }
         if (target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) refreshActive(task);
     }
@@ -90,6 +143,7 @@ public class StructureWorkflowApplicationService {
         PcbBranchRecord b=find(task.getId(),type);
         boolean fresh=b==null;
         if (fresh) { b=new PcbBranchRecord(); b.setTaskId(task.getId()); b.setBranchType(type); b.setRoundNo(1); }
+        if (b.getRoundNo() == 0) b.setRoundNo(1);
         b.setStatus(type.equals("PROCESS") ? REVIEWING : SELF_CHECK);
         b.setEngineerEmployeeNo(type.equals("STRUCTURE") ? assigned(task,ReviewRole.STRUCTURE).get(0) : null);
         if (fresh) branches.insert(b); else branches.update(b);
@@ -276,7 +330,7 @@ public class StructureWorkflowApplicationService {
             var b=find(task.getId(),role==ReviewRole.PROCESS ? "PROCESS" : "STRUCTURE");
             require(b!=null && b.getStatus()==FINISHED,"所选工艺/结构分支尚未完成，不能开启 PCB 互检分配");
             requireOpinionsPassed(task,source(b));
-            if (role==ReviewRole.STRUCTURE) {
+            if (role==ReviewRole.STRUCTURE && b.getRoundNo() > 0) {
                 require(hasCurrentFile(b,FileCategory.STRUCTURE,PENDING_DESIGNER_FILE,task.getDesignerEmployeeNo())
                         && hasCurrentFile(b,FileCategory.STRUCTURE_EXPERT,PENDING_ENGINEER_FILE,b.getEngineerEmployeeNo()),
                         "本轮两位上传者的结构终版文件不完整");
@@ -295,7 +349,7 @@ public class StructureWorkflowApplicationService {
         if (!task.usesPcbBranches()) return false;
         if (category == FileCategory.STRUCTURE) {
             var b = find(task.getId(), "STRUCTURE");
-            if (b == null || b.getStatus() == NOT_STARTED) return false;
+            if (b == null || b.getStatus() == NOT_STARTED || b.getStatus() == PENDING_RESTART) return false;
         }
         return category == FileCategory.STRUCTURE_EXPERT || category == FileCategory.STRUCTURE;
     }
@@ -329,6 +383,14 @@ public class StructureWorkflowApplicationService {
     }
 
     public void describeUpload(ReviewTaskRecord task, FileCategory category, ReviewFileRecord file) {
+        if (category == FileCategory.PROCESS || category == FileCategory.STRUCTURE) {
+            ReviewRole restarting = restartingRole(task);
+            if (restarting != null && category.name().equals(restarting.name())) {
+                file.setBranchRound(find(task.getId(), restarting.name()).getRoundNo());
+                file.setBranchStep(PENDING_RESTART.name());
+                return;
+            }
+        }
         if (!handlesFile(task,category)) return;
         var b=requireBranch(task,"STRUCTURE");
         file.setBranchRound(b.getRoundNo()); file.setBranchStep(b.getStatus().name());
@@ -455,7 +517,7 @@ public class StructureWorkflowApplicationService {
 
     @Schema(description="工艺/结构分支当前进度。主任务状态仍为 PCB_PROCESS_STRUCTURE_REVIEWING；两条已选分支均结束后方可进入 PCB 互检分配。")
     public record BranchView(@Schema(description="PROCESS 工艺，STRUCTURE 结构") String branchType,
-        @Schema(description="SELF_CHECK 结构评审中（含自检和评审意见），REVIEWING 工艺评审中，PENDING_ASSIGNMENT 待组长分配，MUTUAL_REVIEWING 结构互检及答复，PENDING_DESIGNER_FILE 待PCB设计者结构终版，PENDING_ENGINEER_FILE 待结构工程师终版，FINISHED 分支结束，NOT_STARTED 未开启") PcbBranchStatus status,
+        @Schema(description="SELF_CHECK 结构评审中，REVIEWING 工艺评审中，PENDING_RESTART 退回后待设计者上传并提交，PENDING_ASSIGNMENT 待组长分配，MUTUAL_REVIEWING 结构互检及答复，PENDING_DESIGNER_FILE 待设计者结构终版，PENDING_ENGINEER_FILE 待结构工程师终版，FINISHED 分支结束，NOT_STARTED 未开启") PcbBranchStatus status,
         @Schema(description="当前评审轮次，退回后递增，历史检查结果保留") int roundNo,
         @Schema(description="结构自检工程师工号") String engineerEmployeeNo, @Schema(description="结构自检工程师姓名") String engineerName,
         @Schema(description="选定的结构小组长工号") String leaderEmployeeNo, @Schema(description="结构小组长姓名") String leaderName,

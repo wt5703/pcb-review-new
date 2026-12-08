@@ -14,6 +14,9 @@ import java.util.List;
  */
 @Mapper
 public interface TaskCheckItemMapper {
+    @Update("UPDATE task_check_item SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND check_scene='MAIN'")
+    int retireMutualCheckItems(long taskId);
+
     @Update("UPDATE task_check_item SET check_result='PASS', check_status='COMPLETED', updated_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id}")
     int markConfirmedPass(long taskId, long id);
     @Update("UPDATE task_check_item SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id} AND check_status='PENDING' AND check_result IS NULL AND (check_comment IS NULL OR check_comment='') AND (rich_text IS NULL OR rich_text='')")

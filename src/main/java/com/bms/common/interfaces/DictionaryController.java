@@ -74,7 +74,7 @@ public class DictionaryController {
                         new DictionaryItem("EMC","EMC评审")),
                 List.of(new DictionaryItem("MAIN","PCB/原理图互检"), new DictionaryItem("EXPERT_REVIEW","专家按角色填写检查单"), new DictionaryItem("PROCESS_SELF","工艺自检"),
                         new DictionaryItem("STRUCTURE_SELF","结构自检"), new DictionaryItem("STRUCTURE_MUTUAL","结构互检")),
-                List.of(new DictionaryItem("NOT_STARTED","未开启"), new DictionaryItem("SELF_CHECK","评审中"),
+                List.of(new DictionaryItem("NOT_STARTED","未开启"), new DictionaryItem("PENDING_RESTART","待设计者上传文件"), new DictionaryItem("SELF_CHECK","评审中"),
                         new DictionaryItem("REVIEWING","评审中"), new DictionaryItem("PENDING_ASSIGNMENT","待分配互检单"),
                         new DictionaryItem("MUTUAL_REVIEWING","互检中"), new DictionaryItem("PENDING_DESIGNER_FILE","待上传结构文件"),
                         new DictionaryItem("PENDING_ENGINEER_FILE","待装配结构文件"), new DictionaryItem("FINISHED","评审完成")),

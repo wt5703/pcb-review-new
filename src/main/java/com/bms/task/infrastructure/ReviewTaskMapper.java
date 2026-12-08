@@ -94,7 +94,9 @@ public interface ReviewTaskMapper {
             + "expert_leader_employee_no AS expertLeaderEmployeeNo, expert_leader_name AS expertLeaderName, review_roles AS reviewRoles, reviewer_assignments AS reviewerAssignments, assigned_reviewer_employee_nos AS assignedReviewerEmployeeNos, mutual_check_reviewer_employee_nos AS mutualCheckReviewerEmployeeNos, review_description AS reviewDescription, "
             + "task_status AS status, initial_file_ids AS initialFileIds, version, created_at AS createdAt, "
             + "EXISTS (SELECT 1 FROM review_opinion o WHERE delete_status=0 AND o.task_id=review_task.id AND o.is_no_opinion=FALSE) AS hasReviewOpinions, "
-            + "CASE WHEN task_status='PENDING_FINISH' THEN EXISTS (SELECT 1 FROM task_flow_record flow WHERE delete_status=0 AND flow.task_id=review_task.id AND flow.to_status='PENDING_FINISH') ELSE FALSE END AS finishApprovalInitialized "
+            + "CASE WHEN task_status='PENDING_FINISH' THEN EXISTS (SELECT 1 FROM task_flow_record flow WHERE delete_status=0 AND flow.task_id=review_task.id AND flow.to_status='PENDING_FINISH') ELSE FALSE END AS finishApprovalInitialized, "
+            + "CASE WHEN task_status='MUTUAL_CHECK_REVIEWING' THEN COALESCE((SELECT flow.action_code='RETURN' FROM task_flow_record flow "
+            + "WHERE flow.delete_status=0 AND flow.task_id=review_task.id AND flow.to_status='MUTUAL_CHECK_REVIEWING' ORDER BY flow.id DESC LIMIT 1), FALSE) ELSE FALSE END AS returnedToMutualCheck "
             + "FROM review_task WHERE delete_status=0 AND task_status NOT IN ('FINISHED', 'TERMINATED') ORDER BY id DESC")
     List<ReviewTaskRecord> findAllUnfinished();
 
@@ -109,6 +111,9 @@ public interface ReviewTaskMapper {
     @Update("UPDATE review_task SET pcb_type=#{pcbType}, review_roles=#{reviewRoles}, reviewer_assignments=#{reviewerAssignments}, "
             + "task_status=#{status}, initial_file_ids=#{initialFileIds}, updated_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND id=#{id}")
     int update(ReviewTaskRecord record);
+
+    @Update("UPDATE review_task SET optional_workflow_version=2 WHERE delete_status=0 AND id=#{taskId}")
+    int enablePcbBranches(long taskId);
 
     /** 取消初始文件上传时，同步去掉任务中冗余保存的文件主键。 */
     @Update("UPDATE review_task SET initial_file_ids=TRIM(BOTH ',' FROM REPLACE(CONCAT(',', COALESCE(initial_file_ids, ''), ','), "

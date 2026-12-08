@@ -40,6 +40,8 @@ class WorkflowControllerIntegrationTest {
     private ReviewFileMapper fileMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private com.bms.task.application.TaskApplicationService taskService;
 
     @Test
     void shouldArchiveOnlyAfterBothApproversConfirmAndRejectFurtherTransitions() throws Exception {
@@ -220,9 +222,7 @@ class WorkflowControllerIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/tasks/{taskId}/workflow/return-targets", taskId).header("userId", "BMS003"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.contains("PENDING_INITIATION",
-                        "PCB_EXPERT_REVIEWING", "PCB_PROCESS_STRUCTURE_REVIEWING",
-                        "MUTUAL_CHECK_PENDING_ASSIGNMENT", "MUTUAL_CHECK_REVIEWING")));
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.contains("MUTUAL_CHECK_REVIEWING")));
 
         mockMvc.perform(workflowRequest(taskId, "return", "BMS009", request))
                 .andExpect(status().isForbidden());
@@ -250,23 +250,114 @@ class WorkflowControllerIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"HARDWARE-MANAGER", "SCHEMATIC-LEADER", "PCB-LEADER"})
-    void managerOrLeaderCanReturnAcrossMultipleNodes(String role) throws Exception {
+    void managerOrLeaderCanReturnToMutualReview(String role) throws Exception {
         long taskId = 8301L;
         ReviewTaskRecord task = task(taskId);
         task.setStatus(TaskStatus.PENDING_FINISH.name());
         task.setReviewerAssignments("PCB:BMS003");
+        task.setMutualCheckReviewerEmployeeNos("BMS006");
         taskMapper.insert(task);
         jdbcTemplate.update("UPDATE reviewer_whitelist SET roles=? WHERE employee_no=?", role, "BMS001");
 
         mockMvc.perform(workflowRequest(taskId, "return", "BMS001", """
-                        {"targetStatus":"PCB_EXPERT_REVIEWING","reason":"重新做首轮评审"}
+                        {"targetStatus":"MUTUAL_CHECK_REVIEWING","reason":"重新互检"}
                         """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.fromStatus").value("PENDING_FINISH"))
-                .andExpect(jsonPath("$.data.toStatus").value("PCB_EXPERT_REVIEWING"))
-                .andExpect(jsonPath("$.data.assignedReviewerEmployeeNos[0]").value("BMS003"));
+                .andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_REVIEWING"))
+                .andExpect(jsonPath("$.data.assignedReviewerEmployeeNos[0]").value("BMS006"));
 
-        assertFlow(taskId, "RETURN", "BMS001", "重新做首轮评审");
+        assertFlow(taskId, "RETURN", "BMS001", "重新互检");
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"PCB,PCB_EXPERT_REVIEWING,PENDING_INITIATION",
+            "PCB,PCB_PROCESS_STRUCTURE_REVIEWING,PCB_EXPERT_REVIEWING", "PCB,PENDING_FINISH,MUTUAL_CHECK_REVIEWING",
+            "PCB,MUTUAL_CHECK_REVIEWING,NONE", "PCB,FINISHED,NONE",
+            "SCHEMATIC,MUTUAL_CHECK_REVIEWING,PENDING_INITIATION", "SCHEMATIC,SCHEMATIC_REVIEWING,MUTUAL_CHECK_REVIEWING",
+            "SCHEMATIC,PENDING_FINISH,SCHEMATIC_REVIEWING", "SCHEMATIC,SCHEMATIC_EXPERT_PENDING_ASSIGNMENT,NONE"})
+    void returnsOnlyTheConfiguredTarget(String type, String current, String target) throws Exception {
+        long id = 8301L;
+        var task = task(id);
+        task.setReviewType(type);
+        task.setStatus(current);
+        task.setReviewerAssignments("PCB:BMS003;HARDWARE:BMS003");
+        taskMapper.insert(task);
+        var result = mockMvc.perform(get("/tasks/{taskId}/workflow/return-targets", id).header("userId", "BMS003"))
+                .andExpect(status().isOk());
+        if (target.equals("NONE")) result.andExpect(jsonPath("$.data").isEmpty());
+        else result.andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.contains(target)));
+    }
+
+    @Test
+    void pcbReturnToInitiationResetsEachExpertUntilExplicitCompletion() throws Exception {
+        long id = 8301L;
+        var task = task(id);
+        task.setStatus("PCB_EXPERT_REVIEWING");
+        task.setReviewRoles("HARDWARE,EMC,PCB");
+        task.setReviewerAssignments("HARDWARE:BMS002;EMC:BMS009;PCB:BMS003");
+        taskMapper.insert(task);
+        fileMapper.insert(file(id));
+        jdbcTemplate.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES "
+                + "(?,'PCB_EXPERT_REVIEWING','HARDWARE','BMS002'),(?,'PCB_EXPERT_REVIEWING','EMC','BMS009'),(?,'PCB_EXPERT_REVIEWING','PCB','BMS003')", id, id, id);
+        mockMvc.perform(workflowRequest(id, "return", "BMS003", """
+                {"targetStatus":"PENDING_INITIATION","reason":"重审"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("PENDING_INITIATION"));
+        taskService.submitTask(id, java.util.List.of(), "BMS010");
+        mockMvc.perform(get("/tasks/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statuses[*].status").value(org.hamcrest.Matchers.contains("REVIEWING", "REVIEWING", "REVIEWING")));
+        mockMvc.perform(post("/tasks/{id}/opinions/no-opinion", id).header("userId", "BMS009").header("userName", "EMC")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"EMC\",\"opinionType\":\"REVIEW\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/tasks/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statuses[*].status").value(org.hamcrest.Matchers.contains("REVIEWING", "FINISHED", "REVIEWING")));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"PCB,PENDING_FINISH,PCB", "SCHEMATIC,SCHEMATIC_REVIEWING,HARDWARE"})
+    void returnToMutualClearsCompletionAndRestoresOriginalReviewer(String type, String current, String role) throws Exception {
+        long id = 8301L;
+        var task = task(id);
+        task.setReviewType(type);
+        task.setStatus(current);
+        if (type.equals("PCB")) task.setMutualCheckReviewerEmployeeNos("BMS006");
+        else task.setAssignedReviewerEmployeeNos("BMS006");
+        taskMapper.insert(task);
+        if (type.equals("SCHEMATIC")) {
+            jdbcTemplate.update("INSERT INTO task_flow_record(id,task_id,action_code,action_name,operate_employee_no,to_status,next_operator_employee_nos) "
+                    + "VALUES (8451,?,'START_SCHEMATIC_MATUAL_REVIEW','分配互检','BMS001','MUTUAL_CHECK_REVIEWING','BMS006')", id);
+        }
+        jdbcTemplate.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES "
+                + "(?,'MUTUAL_CHECK_REVIEWING',?,'BMS006')", id, role);
+        jdbcTemplate.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,check_result) VALUES (8450,?,123,'MAIN','PASS')", id);
+        mockMvc.perform(workflowRequest(id, "return", "BMS006", """
+                {"targetStatus":"MUTUAL_CHECK_REVIEWING","reason":"重新互检"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.assignedReviewerEmployeeNos[0]").value("BMS006"));
+        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject(
+                "SELECT delete_status FROM task_check_item WHERE id=8450", Integer.class)).isOne();
+        mockMvc.perform(get("/tasks/my").param("taskId", Long.toString(id)).header("userId", "BMS006"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].actions[0]").value("REVIEW"));
+        mockMvc.perform(get("/tasks/my").param("taskId", Long.toString(id)).header("userId", "BMS010"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        mockMvc.perform(post("/tasks/{id}/opinions/no-opinion", id).header("userId", "BMS006").header("userName", "互检人")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"" + role + "\",\"opinionType\":\"REVIEW\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/tasks/my").param("taskId", Long.toString(id)).header("userId", "BMS010"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].actions[0]").value("SUBMIT_WORKFLOW"));
+    }
+
+    @Test
+    void schematicMutualReturnRestoresDesignerInitiation() throws Exception {
+        long id = 8301L;
+        var task = task(id);
+        task.setReviewType("SCHEMATIC");
+        task.setMutualCheckReviewerEmployeeNos("BMS006");
+        taskMapper.insert(task);
+        mockMvc.perform(workflowRequest(id, "return", "BMS006", """
+                {"targetStatus":"PENDING_INITIATION","reason":"重新发起"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("PENDING_INITIATION"));
+        mockMvc.perform(get("/tasks/my").param("taskId", Long.toString(id)).header("userId", "BMS010"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].actions[0]").value("INITIATE_TASK"));
     }
 
     @Test

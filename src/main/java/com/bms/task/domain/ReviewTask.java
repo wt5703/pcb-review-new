@@ -85,10 +85,14 @@ public final class ReviewTask {
     }
 
     public void submit() {
+        submit(true);
+    }
+
+    public void submit(boolean requireCopyRecipients) {
         if (!status.isPendingSubmission()) {
             throw new IllegalStateException("当前任务不允许提交");
         }
-        reviewOptions.validateSubmission(reviewType, reviewRoles);
+        reviewOptions.validateSubmission(reviewType, requireCopyRecipients ? reviewRoles : List.of());
         if (initialFileIds.isEmpty()) {
             throw new IllegalStateException("提交任务前必须关联初始设计文件");
         }

@@ -277,9 +277,8 @@ public class OpinionApplicationService {
         return toView(opinion);
     }
 
-    private List<OpinionView> opinionsForSummary(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
-        List<ReviewOpinionRecord> records = opinionMapper.findByTaskId(taskId).stream()
-                .filter(item -> !item.isNoOpinion() && !item.isDraft())
+    private List<OpinionView> opinionsForSummary(List<ReviewOpinionRecord> submitted, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
+        List<ReviewOpinionRecord> records = submitted.stream()
                 .filter(item -> reviewRole == null || reviewRole.isEmpty() || reviewRole.contains(item.getReviewRole()))
                 .filter(item -> opinionType == null || opinionType.isEmpty() || opinionType.contains(item.getOpinionType()))
                 .sorted(java.util.Comparator.comparing(ReviewOpinionRecord::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
@@ -313,15 +312,18 @@ public class OpinionApplicationService {
 
     public OpinionSummary summaryFiltered(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
         ReviewTaskRecord task = requireTask(taskId);
-        List<OpinionView> opinions = opinionsForSummary(taskId, reviewRole, opinionType);
+        var submitted = opinionMapper.findByTaskId(taskId).stream().filter(item -> !item.isNoOpinion() && !item.isDraft()).toList();
+        List<OpinionView> opinions = opinionsForSummary(submitted, reviewRole, opinionType);
         return new OpinionSummary(opinions.size(), count(opinions, OpinionStatus.PENDING_REPLY), count(opinions, OpinionStatus.PENDING_CONFIRMATION),
                 count(opinions, OpinionStatus.CONFIRMED_PASS), count(opinions, OpinionStatus.CONFIRMED_REJECTED), count(opinions, OpinionStatus.WITHDRAWN),
                 opinions.stream().filter(item -> item.status() == OpinionStatus.PENDING_CONFIRMATION || item.status() == OpinionStatus.CONFIRMED_REJECTED)
                         .map(item -> new OutstandingOpinionView(item.id(), item.comment(), item.raisedByEmployeeNo(), item.raisedByName(), item.status())).toList(),
-                unsubmittedReviewers(task, reviewRole));
+                unsubmittedReviewers(task, reviewRole, submitted));
     }
 
     private void requireReviewActor(ReviewTaskRecord task, ReviewRole role, String operator, boolean completion) {
+        if (branches.restartingRole(task) != null)
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
         if (role == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色不能为空");
         if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
             branches.requireReviewActor(task, role, operator);
@@ -339,7 +341,8 @@ public class OpinionApplicationService {
     }
 
     /** 完成按阶段和角色记录，类型筛选只影响意见统计，不拆分完成次数。 */
-    private List<OutstandingReviewerView> unsubmittedReviewers(ReviewTaskRecord task, List<ReviewRole> role) {
+    private List<OutstandingReviewerView> unsubmittedReviewers(ReviewTaskRecord task, List<ReviewRole> role, List<ReviewOpinionRecord> submitted) {
+        if (branches.restartingRole(task) != null) return List.of();
         TaskStatus currentStage = TaskStatus.valueOf(task.getStatus());
         java.util.Set<String> reviewers = new java.util.LinkedHashSet<>();
         TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).forEach(a -> reviewers.addAll(a.reviewerEmployeeNos()));
@@ -351,8 +354,12 @@ public class OpinionApplicationService {
         List<AssignedReviewer> assignments = reviewers.stream().flatMap(reviewer -> activeRolesForReviewer(task, reviewer).stream()
                 .filter(r -> role == null || role.isEmpty() || role.contains(r)).map(r -> new AssignedReviewer(r, reviewer))).distinct().toList();
         var submissions = opinionMapper.findSubmissionsByTaskId(task.getId());
-        var profiles = userProfileClient.getByEmployeeNos(assignments.stream().map(AssignedReviewer::reviewerEmployeeNo).toList());
-        return assignments.stream().filter(a -> submissions.stream().noneMatch(s -> s.matches(currentStage, a.role(), a.reviewerEmployeeNo())))
+        var authors = submitted.stream()
+                .map(o -> new AssignedReviewer(o.getReviewRole(), o.getRaisedByEmployeeNo())).collect(java.util.stream.Collectors.toSet());
+        var unsubmitted = assignments.stream().filter(a -> !authors.contains(a)
+                && submissions.stream().noneMatch(s -> s.matches(currentStage, a.role(), a.reviewerEmployeeNo()))).toList();
+        var profiles = userProfileClient.getByEmployeeNos(unsubmitted.stream().map(AssignedReviewer::reviewerEmployeeNo).toList());
+        return unsubmitted.stream()
                 .map(a -> new OutstandingReviewerView(a.reviewerEmployeeNo(), profileName(a.reviewerEmployeeNo(), profiles), a.role().name(), "PENDING")).toList();
     }
 

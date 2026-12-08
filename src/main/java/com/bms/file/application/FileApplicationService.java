@@ -202,7 +202,12 @@ public class FileApplicationService {
     public java.util.Map<FileCategory, Boolean> designerUploadStatus(long taskId) {
         ReviewTaskRecord task = requireTask(taskId);
         var result = new java.util.EnumMap<FileCategory, Boolean>(FileCategory.class);
+        var restarting = task.usesPcbBranches() ? branches.restartingRole(task) : null;
         for (FileCategory category : List.of(FileCategory.STRUCTURE, FileCategory.PROCESS)) {
+            if (restarting != null && restarting.name().equals(category.name())) {
+                result.put(category, branches.hasRestartFile(task, restarting));
+                continue;
+            }
             result.put(category, fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream()
                     .anyMatch(file -> java.util.Objects.equals(task.getDesignerEmployeeNo(), file.getUploadedByEmployeeNo())));
         }
@@ -272,6 +277,13 @@ public class FileApplicationService {
         return fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream().map(FileView::from).toList();
     }
 
+    public List<FileView> listLatestForEmc(long taskId, String operatorEmployeeNo) {
+        var task = requireTask(taskId);
+        if (task.workflowReviewType() == null) return List.of();
+        var category = task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? FileCategory.PCB : FileCategory.HARDWARE;
+        return listLatestByCategory(taskId, category, operatorEmployeeNo);
+    }
+
     /**
      * 取消用户刚上传的文件与任务之间的关联。文件元数据和公司资源均保留，避免误删可恢复的上传内容。
      */
@@ -322,6 +334,12 @@ public class FileApplicationService {
         }
         if (upload && TaskStatus.isClosed(task.getStatus())) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已结束任务不允许上传新文件");
+        }
+        if (upload && task.usesPcbBranches() && (category == FileCategory.PROCESS || category == FileCategory.STRUCTURE)) {
+            var restarting = branches.restartingRole(task);
+            if (restarting != null && !restarting.name().equals(category.name())) {
+                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请上传退回分支对应的评审文件");
+            }
         }
         if (upload && task.usesPcbBranches() && branches.handlesFile(task, category)) {
             branches.requireFileUpload(task, category, operatorEmployeeNo);

@@ -137,8 +137,8 @@ public class TaskController {
                 new TaskApplicationService.UpdateTaskCommand(request.projectNo(), request.projectName(), request.files(), request.reviewRoles(),
                         request.reviewerAssignments() == null ? null : request.reviewerAssignments().stream()
                                 .map(item -> new TaskReviewerAssignment(item.reviewRole(), item.reviewerEmployeeNos())).toList(), request.expertLeaderEmployeeNo(), request.ecnReviewType(), request.changeReason(),
-                         ccRecipients.stream().filter(item -> item.category().equals("PROCESS")).map(TaskReviewOptions.CcRecipient::employeeNo).toList(),
-                         ccRecipients.stream().filter(item -> item.category().equals("STRUCTURE")).map(TaskReviewOptions.CcRecipient::employeeNo).toList()), employeeNo),
+                        request.ccRecipients() == null ? null : ccRecipients.stream().filter(item -> item.category().equals("PROCESS")).map(TaskReviewOptions.CcRecipient::employeeNo).toList(),
+                        request.ccRecipients() == null ? null : ccRecipients.stream().filter(item -> item.category().equals("STRUCTURE")).map(TaskReviewOptions.CcRecipient::employeeNo).toList()), employeeNo),
                 getTraceId(servletRequest));
     }
 

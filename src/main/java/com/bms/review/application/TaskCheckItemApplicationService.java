@@ -19,8 +19,10 @@ import com.bms.review.infrastructure.ReviewOpinionRecord;
 import com.bms.review.infrastructure.TaskCheckItemMapper;
 import com.bms.review.infrastructure.TaskCheckItemRecord;
 import com.bms.task.domain.TaskStatus;
+import com.bms.task.domain.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
+import com.bms.workflow.domain.PcbBranchStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -76,9 +78,42 @@ public class TaskCheckItemApplicationService {
     }
 
     @Transactional
-    public List<CheckItemCategoryView> list(long taskId, CheckScene scene, String owner, Integer round, ReviewRole reviewRole) {
+    public List<CheckItemCategoryView> listCurrent(long taskId, ReviewRole role, String employeeNo) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskExists(taskId);
+        if (task.workflowReviewType() == null) return List.of();
+        if (task.usesPcbBranches() && (role == ReviewRole.PROCESS || role == ReviewRole.STRUCTURE)) {
+            var branch = branches.find(taskId, role.name());
+            if (branch == null || branch.getStatus() == PcbBranchStatus.NOT_STARTED || branch.getStatus() == PcbBranchStatus.PENDING_RESTART) return List.of();
+            if (role == ReviewRole.PROCESS) {
+                var people = branches.assigned(task, role);
+                String owner = employeeNo != null && people.contains(employeeNo) ? employeeNo : people.stream().findFirst().orElse(null);
+                return owner == null ? List.of() : list(task, CheckScene.PROCESS_SELF, owner, null, role);
+            }
+            boolean mutual = branch.getReviewerEmployeeNo() != null;
+            String owner = mutual ? branch.getReviewerEmployeeNo() : branch.getEngineerEmployeeNo();
+            return owner == null ? List.of() : list(task, mutual ? CheckScene.STRUCTURE_MUTUAL : CheckScene.STRUCTURE_SELF, owner, null, role);
+        }
+        boolean ordinaryMutual = TaskStatus.MUTUAL_CHECK_REVIEWING.name().equals(task.getStatus()) && role == mainContext(task).reviewRole();
+        if (role != null && !ordinaryMutual) {
+            String owner = ExpertReviewAssignments.roles(task, employeeNo).contains(role) ? employeeNo
+                    : TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).stream()
+                    .filter(assignment -> assignment.reviewRole() == role).flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
+                    .findFirst().orElse(task.getExpertLeaderEmployeeNo());
+            if (ExpertReviewAssignments.roles(task, owner).contains(role)) return list(task, CheckScene.EXPERT_REVIEW, owner, null, role);
+            if (role != mainContext(task).reviewRole()) return List.of();
+        }
+        return list(task, CheckScene.MAIN, null, null, null);
+    }
+
+    @Transactional
+    public List<CheckItemCategoryView> list(long taskId, CheckScene scene, String owner, Integer round, ReviewRole reviewRole) {
+        taskMapper.lockById(taskId);
+        return list(requireTaskExists(taskId), scene, owner, round, reviewRole);
+    }
+
+    private List<CheckItemCategoryView> list(ReviewTaskRecord task, CheckScene scene, String owner, Integer round, ReviewRole reviewRole) {
+        long taskId = task.getId();
         if (task.workflowReviewType() == null) return List.of(); // 尚未选择具体流程的 ECN 草稿无对应模板。
         CheckContext context = mainContext(task);
         boolean historical = false;
@@ -341,8 +376,18 @@ public class TaskCheckItemApplicationService {
         return CheckItemView.from(record, opinion, itemName, raisedByName);
     }
 
+    /** 新一轮互检使用新快照，旧检查结果仍保留在历史记录中。 */
+    public void resetMutualReview(long taskId) {
+        taskCheckItemMapper.retireMutualCheckItems(taskId);
+    }
+
     private void requireWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
+        if (branches != null && branches.restartingRole(task) != null)
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
         if ("MAIN".equals(item.getCheckScene())) {
+            if (TaskStatus.SCHEMATIC_REVIEWING.name().equals(task.getStatus()) && operator.equals(task.getDesignerEmployeeNo())
+                    && ExpertReviewAssignments.roles(task, operator).isEmpty())
+                throw new BusinessException(ErrorCode.FORBIDDEN, "设计者没有当前阶段的评审检查单");
             if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))
                 throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "工艺结构阶段请使用对应的自检/互检检查单");
             taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);

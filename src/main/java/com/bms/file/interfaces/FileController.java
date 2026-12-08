@@ -110,10 +110,12 @@ public class FileController {
     }
 
     @GetMapping("/files/latest")
-    @Operation(summary = "查询任务当前节点的最新文件", description = "按任务和文件类别查询当前有效文件；类别仅支持FileCategory 枚举中的所有类型。")
+    @Operation(summary = "查询任务当前节点的最新文件", description = "fileCategory 支持文件类别及 EMC。EMC 返回当前评审流程的最新主设计文件。")
     ApiResponse<java.util.List<FileApplicationService.FileView>> latest(@RequestParam long taskId,
-                                                                        @RequestParam FileCategory fileCategory, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
-        return ApiResponse.ok(fileApplicationService.listLatestByCategory(taskId, fileCategory, employeeNo), traceId(servletRequest));
+                                                                        @RequestParam String fileCategory, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
+        String category = fileCategory.trim();
+        if ("EMC".equals(category)) return ApiResponse.ok(fileApplicationService.listLatestForEmc(taskId, employeeNo), traceId(servletRequest));
+        return ApiResponse.ok(fileApplicationService.listLatestByCategory(taskId, FileCategory.valueOf(category), employeeNo), traceId(servletRequest));
     }
 
     private String traceId(HttpServletRequest request) { return request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE).toString(); }

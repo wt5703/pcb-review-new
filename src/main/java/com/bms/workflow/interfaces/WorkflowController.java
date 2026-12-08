@@ -109,11 +109,11 @@ public class WorkflowController {
     }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/return", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "退回评审任务", description = "任务评审专家、硬件部开发经理、原理图组长或 PCB 组长可选择同一评审流程中的任意前序节点，可跨多个节点。退回原因必填，保留文件和意见，退回目标及原因记录到流转日志。")
+    @Operation(summary = "退回评审任务", description = "退回到 return-targets 返回的节点。工艺结构阶段用 structureReturn 指定重走结构或工艺评审。")
     ApiResponse<WorkflowApplicationService.WorkflowView> returnTo(@PathVariable long taskId,
             @Valid @RequestBody ReturnTaskRequest request, @NotBlank @RequestHeader("userId") String employeeNo,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), employeeNo),
+        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), request.structureReturn(), employeeNo),
                 traceId(servletRequest));
     }
 
@@ -127,7 +127,7 @@ public class WorkflowController {
     }
 
     @GetMapping("/tasks/{taskId}/workflow/return-targets")
-    @Operation(summary = "查询任务可退回节点", description = "按流程顺序返回当前节点之前的所有可退回状态。与退回接口使用相同的操作权限；没有可选节点时返回空列表。")
+    @Operation(summary = "查询任务可退回节点", description = "按任务流程类型和当前状态返回允许的一个退回节点；当前阶段不能退回时返回空列表。")
     ApiResponse<List<TaskStatus>> listReturnTargets(@PathVariable long taskId,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         return ApiResponse.ok(workflowApplicationService.listReturnTargets(taskId, employeeNo), traceId(servletRequest));
@@ -165,10 +165,11 @@ public class WorkflowController {
 
     /** 退回任务时指定目标节点和退回原因。 */
     record ReturnTaskRequest(
-            @Schema(description = "退回目标状态，可选择同一评审流程中的任意前序节点", requiredMode = Schema.RequiredMode.REQUIRED)
+            @Schema(description = "退回目标状态", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotNull TaskStatus targetStatus,
             @Schema(description = "退回原因，最多 2000 字符", requiredMode = Schema.RequiredMode.REQUIRED)
-            @NotBlank @Size(max = 2000) String reason) { }
+            @NotBlank @Size(max = 2000) String reason,
+            @Schema(description = "工艺结构阶段的退回分支：true 为结构，false 为工艺，默认 false") boolean structureReturn) { }
 
 }
 

@@ -97,12 +97,13 @@ public class TaskApplicationService {
                                      boolean submit, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
         ReviewTask before = loadTask(taskId);
-        TaskView draft = updateDraftTask(taskId, command, operatorEmployeeNo);
+        TaskView draft = updateDraftTask(taskId, retainCopyRecipients(command, before.reviewOptions()), operatorEmployeeNo);
         List<Long> boundFileIds = bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo);
-        if (submit && before.status() == TaskStatus.PENDING_INITIATION) {
-            return submitTask(taskId, boundFileIds, operatorEmployeeNo, expertsChanged(before, loadTask(taskId)));
+        if (submit) {
+            Boolean reassigned = before.status() == TaskStatus.PENDING_INITIATION ? expertsChanged(before, loadTask(taskId)) : null;
+            return submitTask(taskId, boundFileIds, operatorEmployeeNo, reassigned, false);
         }
-        return finishSavingTask(draft, boundFileIds, submit, operatorEmployeeNo);
+        return finishSavingTask(draft, boundFileIds, false, operatorEmployeeNo);
     }
 
     /**
@@ -110,18 +111,18 @@ public class TaskApplicationService {
      */
     @Transactional
     public TaskView submitTask(long taskId, List<Long> initialFileIds, String operatorEmployeeNo) {
-        return submitTask(taskId, initialFileIds, operatorEmployeeNo, null);
+        return submitTask(taskId, initialFileIds, operatorEmployeeNo, null, true);
     }
 
-    private TaskView submitTask(long taskId, List<Long> initialFileIds, String operatorEmployeeNo, Boolean reassigned) {
+    private TaskView submitTask(long taskId, List<Long> initialFileIds, String operatorEmployeeNo, Boolean reassigned, boolean requireCopyRecipients) {
         taskMapper.lockById(taskId);
         ReviewTask task = loadTask(taskId);
         requireDesignerPermission(task.designerEmployeeNo(), operatorEmployeeNo, "提交");
         TaskStatus fromStatus = task.status();
         addInitialFiles(task, initialFileIds);
-        validateCopyRecipients(task.reviewOptions());
+        if (requireCopyRecipients) validateCopyRecipients(task.reviewOptions());
         try {
-            task.submit();
+            task.submit(requireCopyRecipients);
         } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, exception.getMessage());
         }
@@ -143,7 +144,7 @@ public class TaskApplicationService {
         ReviewTask task = restoreTask(taskRecord);
         List<TaskFlowRecordView> flowRecords = taskFlowRecords(taskRecord);
         return toTaskDetailView(task, taskRecord.getMutualCheckReviewerEmployeeNos(), flowRecords, taskRecord.getCreatedAt(),
-                taskFiles(taskId), taskRecord.getStructureMutualCheckReviewerEmployeeNo());
+                taskFiles(taskId, task.workflowReviewType()), taskRecord.getStructureMutualCheckReviewerEmployeeNo());
     }
 
     public List<TaskFlowRecordView> listTaskFlowRecords(long taskId) {
@@ -194,7 +195,7 @@ public class TaskApplicationService {
         updateDraftTask(taskId, update, operatorEmployeeNo);
         fileApplicationService.replaceInitialFiles(taskId, command.files(), operatorEmployeeNo);
         return submitTask(taskId, List.of(), operatorEmployeeNo,
-                before.status() == TaskStatus.DRAFT ? null : expertsChanged(before, loadTask(taskId)));
+                before.status() == TaskStatus.DRAFT ? null : expertsChanged(before, loadTask(taskId)), false);
     }
 
     /** 管理员修改已完成任务的完整基础信息，流程状态、历史意见和待办快照保持不变。 */
@@ -208,9 +209,10 @@ public class TaskApplicationService {
         if (TaskStatus.valueOf(existing.getStatus()) != TaskStatus.FINISHED) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅已完成任务支持管理员编辑");
         }
+        command = retainCopyRecipients(command, existing.reviewOptions());
         validateReviewerAssignments(command);
         validateSchematicLeader(command);
-        validateCopyRecipients(command.reviewOptions());
+        if (!command.reviewOptions().ccRecipients().equals(existing.reviewOptions().ccRecipients())) validateCopyRecipients(command.reviewOptions());
         ReviewTask updated = ReviewTask.draft(taskId, command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
                 command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
                 command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
@@ -225,6 +227,14 @@ public class TaskApplicationService {
             fileApplicationService.bindPendingInitialFilesForAdmin(taskId, fileIds, operatorEmployeeNo);
         }
         return getTaskDetail(taskId);
+    }
+
+    private CreateTaskCommand retainCopyRecipients(CreateTaskCommand command, TaskReviewOptions previous) {
+        if (!command.reviewOptions().ccRecipients().isEmpty() || previous.ccRecipients().isEmpty()) return command;
+        var options = new TaskReviewOptions(command.reviewOptions().ecnReviewType(), command.reviewOptions().changeReason(), previous.ccRecipients());
+        return new CreateTaskCommand(command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
+                command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
+                command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), options);
     }
 
     private boolean expertsChanged(ReviewTask before, ReviewTask after) {
@@ -290,7 +300,7 @@ public class TaskApplicationService {
         }
         validateReviewerAssignments(command);
         validateSchematicLeader(command);
-        validateCopyRecipients(command.reviewOptions());
+        if (!command.reviewOptions().ccRecipients().equals(existing.reviewOptions().ccRecipients())) validateCopyRecipients(command.reviewOptions());
         ReviewTask updated = ReviewTask.draft(taskId, command.reviewType(), command.taskName(), command.projectNo(), command.projectName(),
                 command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
                 command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
@@ -382,9 +392,11 @@ public class TaskApplicationService {
                 dictionaryClient == null ? null : dictionaryClient.findName(UserCenterDictionaryClient.CHANGE_REASON, task.reviewOptions().changeReason()));
     }
 
-    private List<TaskFileView> taskFiles(long taskId) {
+    private List<TaskFileView> taskFiles(long taskId, ReviewType workflowType) {
         List<ReviewFileRecord> files = reviewFileMapper.findByTaskId(taskId);
-        return files == null ? List.of() : files.stream().map(TaskFileView::from).toList();
+        return files == null ? List.of() : files.stream()
+                .filter(file -> "HARDWARE".equals(file.getFileCategory()) || workflowType == ReviewType.PCB && "PCB".equals(file.getFileCategory()))
+                .map(TaskFileView::from).toList();
     }
 
     private Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> findReviewerProfiles(List<ReviewTaskRecord> records) {
@@ -487,9 +499,11 @@ public class TaskApplicationService {
             }
             Long durationSeconds = from == null || enteredAt == null || record.getCreatedAt() == null ? null
                     : Math.max(0L, java.time.Duration.between(enteredAt, record.getCreatedAt()).getSeconds());
+            var targets = com.bms.workflow.application.WorkflowRecordTargets.forRecord(task, record, to);
             views.add(new TaskFlowRecordView(record.getId(), record.getAction(), record.getActionName(), record.getOperateEmployeeNo(),
                     lookupEmployeeName(record.getOperateEmployeeNo(), record.getOperateEmployeeNo()), record.getComment(),
-                    record.getCreatedAt(), from, from == null ? null : from.displayName(), to, to == null ? null : to.displayName(),
+                    record.getCreatedAt(), from, from == null ? null : from.displayName(), to,
+                    targets.isEmpty() ? null : targets.stream().map(com.bms.workflow.application.WorkflowRecordTargets.Node::name).collect(Collectors.joining("、")), targets,
                     toReviewerViews(record.getNextOperatorEmployeeNos(), profiles), formatStageDuration(durationSeconds), record.getApprovalRole()));
             if (from != to) {
                 enteredAt = record.getCreatedAt();
@@ -785,6 +799,7 @@ public class TaskApplicationService {
     public record TaskFlowRecordView(Long id, String action, String actionName, String operatorEmployeeNo, String operatorName,
                                      String comment, java.time.LocalDateTime operatedAt,
                                      TaskStatus fromStatus, String fromStatusName, TaskStatus toStatus, String toStatusName,
+                                     @Schema(description = "流程记录展示的下一业务节点。并行评审时返回多个节点。") List<com.bms.workflow.application.WorkflowRecordTargets.Node> toStatuses,
                                      List<ReviewerView> nextOperators,
                                      @Schema(description = "阶段用时：不超过60秒显示秒；不超过1小时显示分秒；不超过24小时显示小时分秒；超过一天显示天小时分钟，舍去秒；无法计算时为空", example = "23小时59分4秒") String stageDuration,
                                      String approvalRole) { }

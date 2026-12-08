@@ -17,6 +17,8 @@ public final class ExpertReviewAssignments {
         var assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
         if (!assignments.isEmpty()) return assignments.stream().filter(a -> a.reviewerEmployeeNos().contains(employeeNo))
                 .map(TaskReviewerAssignment::reviewRole).filter(allowed::contains).distinct().toList();
+        if (employeeNo.equals(task.getDesignerEmployeeNo()) && !employeeNo.equals(task.getExpertLeaderEmployeeNo())
+                && "SCHEMATIC_REVIEWING".equals(task.getStatus())) return List.of();
         if (!employeeNo.equals(task.getExpertLeaderEmployeeNo()) && !TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()).contains(employeeNo)) return List.of();
         if (task.getReviewRoles() != null && !task.getReviewRoles().isBlank()) return allowed.stream()
                 .filter(role -> Arrays.stream(task.getReviewRoles().split(",")).anyMatch(value -> role.name().equals(value.trim()))).toList();

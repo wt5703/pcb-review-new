@@ -62,7 +62,11 @@ class PcbHappyPathIntegrationTest {
                         .header("userName", "测试用户"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.flowNodes").isArray())
-                .andExpect(jsonPath("$.data.flowNodes.length()").value(6));
+                .andExpect(jsonPath("$.data.flowNodes.length()").value(8));
+
+        mockMvc.perform(get("/tasks/{taskId}/flow-records", taskId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].toStatuses[0].name").value("归档结束"))
+                .andExpect(jsonPath("$.data[?(@.action == 'CREATE')].toStatuses[0].code", org.hamcrest.Matchers.contains("PCB")));
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/tasks/{taskId}/workflow/transitions", taskId).header("userId", "BMS001").header("userName", "测试用户")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)

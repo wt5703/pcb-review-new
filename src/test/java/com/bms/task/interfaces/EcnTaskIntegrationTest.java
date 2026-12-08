@@ -173,12 +173,10 @@ class EcnTaskIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"修改抄送名单\"}"))
                 .andExpect(status().isOk());
         ObjectNode update = json.createObjectNode().put("projectName", "BMS");
-        update.set("ccRecipients", recipients);
         update.set("files", request.get("files"));
-        process.removeAll().add("BMS003").add("BMS006");
         mvc.perform(put("/tasks/{id}", taskId).header("userId", "BMS010").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(update))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.ccRecipients[0].employeeNos").value(contains("BMS003", "BMS006")));
+                .andExpect(jsonPath("$.data.ccRecipients[0].employeeNos").value(contains("BMS006", "BMS003")));
         // 工艺结构阶段上传后产生的邮件仍使用任务保存的两类名单。
         for (var entry : java.util.Map.of("PCB", "BMS003", "EMC", "BMS009").entrySet()) {
             mvc.perform(post("/tasks/{id}/opinions/no-opinion", taskId).header("userId", entry.getValue()).header("userName", "专家")
@@ -198,6 +196,51 @@ class EcnTaskIntegrationTest {
         assertThat(optionalMail.carbonCopies()).extracting(MailMessage.MailRecipient::email)
                 .contains("li.shaocai@bms.example.com", "li.yang@bms.example.com", "guo.zhe@bms.example.com")
                 .doesNotContain("reviewer20@bms.example.com");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PCB", "SCHEMATIC"})
+    void taskDetailOnlyShowsDesignFilesAndLatestAcceptsEmc(String flow) throws Exception {
+        long taskId = save("submit", request(flow));
+        for (String category : List.of("PCB", "HARDWARE", "PROCESS", "STRUCTURE", "STRUCTURE_EXPERT")) {
+            var file = new ReviewFileRecord();
+            file.setId(files.nextId());
+            file.setTaskId(taskId);
+            file.setFileId(java.util.UUID.randomUUID().toString());
+            file.setFileCategory(category);
+            file.setFileName(category + ".zip");
+            file.setFileFormat("zip");
+            file.setFileSize(1L);
+            file.setResourcePath("resource/" + category);
+            file.setMd5("test");
+            file.setLatest(true);
+            file.setUploadedByEmployeeNo("BMS010");
+            files.insert(file);
+        }
+        var allowed = flow.equals("PCB") ? List.of("PCB", "HARDWARE", "PCB") : List.of("HARDWARE", "HARDWARE");
+        mvc.perform(get("/tasks/{id}", taskId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.files[*].fileCategory", org.hamcrest.Matchers.containsInAnyOrder(allowed.toArray(String[]::new))));
+        String primary = flow.equals("PCB") ? "PCB" : "HARDWARE";
+        mvc.perform(get("/files/latest").param("taskId", Long.toString(taskId)).param("fileCategory", "EMC").header("userId", "BMS010"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].fileCategory", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is(primary))));
+    }
+
+    @Test
+    void editsLegacyTaskWithoutCopyRecipients() throws Exception {
+        ObjectNode request = request("PCB");
+        addRole(request, "PROCESS", "BMS005");
+        request.putArray("ccRecipients").addObject().put("reviewRole", "PROCESS").putArray("employeeNos").add("BMS006");
+        long taskId = save("submit", request);
+        mvc.perform(post("/tasks/{id}/workflow/withdraw", taskId).header("userId", "BMS010")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"重新提交\"}"))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE review_task SET cc_employee_nos='' WHERE id=?", taskId);
+        ObjectNode update = json.createObjectNode().put("projectName", "编辑旧任务");
+        update.set("files", request.get("files"));
+        mvc.perform(put("/tasks/{id}", taskId).header("userId", "BMS010").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(update))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ccRecipients").isEmpty());
     }
 
     @Test

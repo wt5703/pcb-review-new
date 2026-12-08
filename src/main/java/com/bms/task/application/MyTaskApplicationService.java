@@ -13,6 +13,7 @@ import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.review.domain.ReviewRole;
+import com.bms.review.domain.ExpertReviewAssignments;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.stereotype.Service;
@@ -78,9 +79,14 @@ public class MyTaskApplicationService {
                         .toList());
         for (ReviewTaskRecord task : unfinishedTasks) {
             EnumSet<MyTaskAction> taskActions = EnumSet.noneOf(MyTaskAction.class);
+            if (branches != null && branches.restartingRole(task) != null) {
+                if (operatorEmployeeNo.equals(task.getDesignerEmployeeNo())) {
+                    actions.put(task.getId(), EnumSet.of(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
+                }
+                continue;
+            }
             if (isReviewingStatus(task) && assignmentAccessMapper.isCurrentTaskProcessor(task.getId(), operatorEmployeeNo)
-                    && submissionsByTask.getOrDefault(task.getId(), List.of()).stream()
-                    .noneMatch(s -> s.reviewStage() == TaskStatus.valueOf(task.getStatus()) && operatorEmployeeNo.equals(s.reviewerEmployeeNo()))) {
+                    && hasPendingReview(task, operatorEmployeeNo, submissionsByTask.getOrDefault(task.getId(), List.of()))) {
                 taskActions.add(MyTaskAction.REVIEW);
             }
             if (TaskStatus.PENDING_INITIATION.name().equals(task.getStatus())) {
@@ -95,7 +101,7 @@ public class MyTaskApplicationService {
             if (pendingConfirmationTaskIds.contains(task.getId())) {
                 taskActions.add(MyTaskAction.CONFIRM_OPINION);
             }
-            addDesignerWorkflowSubmissionAction(task, operatorEmployeeNo, taskActions);
+            addDesignerWorkflowSubmissionAction(task, operatorEmployeeNo, taskActions, submissionsByTask.getOrDefault(task.getId(), List.of()));
             addManagementAction(task, operatorEmployeeNo, taskActions);
             if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
                 taskActions.remove(MyTaskAction.REVIEW);
@@ -107,6 +113,15 @@ public class MyTaskApplicationService {
         }
         return unfinishedTasks.stream().filter(task -> actions.containsKey(task.getId()))
                 .map(task -> toView(task, actions.get(task.getId()), reviewerProfiles)).toList();
+    }
+
+    private boolean hasPendingReview(ReviewTaskRecord task, String employeeNo, List<ReviewSubmissionRecord> submissions) {
+        TaskStatus stage = TaskStatus.valueOf(task.getStatus());
+        if (stage == TaskStatus.PCB_EXPERT_REVIEWING || stage == TaskStatus.SCHEMATIC_REVIEWING) {
+            return ExpertReviewAssignments.roles(task, employeeNo).stream()
+                    .anyMatch(role -> submissions.stream().noneMatch(s -> s.matches(stage, role, employeeNo)));
+        }
+        return submissions.stream().noneMatch(s -> s.reviewStage() == stage && employeeNo.equals(s.reviewerEmployeeNo()));
     }
 
     /** 一次性加载当前未完成任务的评审完成记录，避免工作台逐任务查询。 */
@@ -206,11 +221,16 @@ public class MyTaskApplicationService {
 
     /** PCB、原理图的指定评审阶段均由设计者继续提交对应的流程动作。 */
     private void addDesignerWorkflowSubmissionAction(ReviewTaskRecord task, String operatorEmployeeNo,
-                                                     EnumSet<MyTaskAction> actions) {
+                                                     EnumSet<MyTaskAction> actions, List<ReviewSubmissionRecord> submissions) {
         if (!operatorEmployeeNo.equals(task.getDesignerEmployeeNo())) {
             return;
         }
         TaskStatus status = TaskStatus.valueOf(task.getStatus());
+        if (task.isReturnedToMutualCheck()) {
+            ReviewRole role = task.workflowReviewType() == ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE;
+            if (TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos()).stream()
+                    .anyMatch(reviewer -> submissions.stream().noneMatch(s -> s.matches(status, role, reviewer)))) return;
+        }
         if ((task.workflowReviewType() == ReviewType.SCHEMATIC
                 && (status == TaskStatus.MUTUAL_CHECK_REVIEWING || status == TaskStatus.SCHEMATIC_REVIEWING))
                 || (task.workflowReviewType() == ReviewType.PCB
