@@ -238,9 +238,9 @@ class TaskApplicationServiceTest {
         TaskApplicationService.TaskPage page = service.listTasks(null);
 
         assertThat(page.items()).singleElement().satisfies(item ->
-                assertThat(item.mutualCheckReviewers()).containsExactly(
-                        new TaskApplicationService.MutualCheckReviewerView("MUTUAL_CHECK", "BMS201", "互检员甲", "电子部"),
-                        new TaskApplicationService.MutualCheckReviewerView("MUTUAL_CHECK", "BMS202", "互检员乙", "电子部")));
+                assertThat(item.mutualCheckReviewers().get("PCB")).containsExactly(
+                        new TaskApplicationService.MutualCheckReviewerView("BMS201", "互检员甲", "电子部"),
+                        new TaskApplicationService.MutualCheckReviewerView("BMS202", "互检员乙", "电子部")));
     }
 
     @Test

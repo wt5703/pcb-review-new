@@ -17,6 +17,12 @@ public class ReviewTaskRecord {
     /** 从 pcb_review_branch 查询得到的结构互检人；不参与任务表新增、更新。 */
     private String structureMutualCheckReviewerEmployeeNo;
     public String getStructureMutualCheckReviewerEmployeeNo() { return structureMutualCheckReviewerEmployeeNo; }
+    private String structureLeaderEmployeeNo;
+    private String pcbLeaderEmployeeNo;
+    public String getStructureLeaderEmployeeNo() { return structureLeaderEmployeeNo; }
+    public void setStructureLeaderEmployeeNo(String value) { structureLeaderEmployeeNo = value; }
+    public String getPcbLeaderEmployeeNo() { return pcbLeaderEmployeeNo; }
+    public void setPcbLeaderEmployeeNo(String value) { pcbLeaderEmployeeNo = value; }
     public void setStructureMutualCheckReviewerEmployeeNo(String value) { structureMutualCheckReviewerEmployeeNo = value; }
 
     private Long id;

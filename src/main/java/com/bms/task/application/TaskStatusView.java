@@ -8,7 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record TaskStatusView(
         @Schema(description="评审专业：HARDWARE、EMC、PCB、PROCESS、STRUCTURE；主流程节点为空") ReviewRole reviewRole,
         @Schema(description="评审专业中文名称；主流程节点为空") String reviewRoleName,
-        @Schema(description="评审角色状态为 REVIEWING 或 FINISHED；主流程节点使用 TaskStatus 编码") String status,
+        @Schema(description="结构评审使用具体分支状态，其他评审角色使用 REVIEWING 或 FINISHED，主流程节点使用 TaskStatus 编码") String status,
         @Schema(description="可直接展示的中文状态名称") String statusName,
         @Schema(description="工艺或结构分支的具体工作节点") String branchStatus) {
     public TaskStatusView(ReviewRole reviewRole, String reviewRoleName, String status, String statusName) {

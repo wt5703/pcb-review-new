@@ -20,7 +20,13 @@ public interface ReviewTaskMapper {
     /** 结构组长实际分配的互检人，只读投影，不向任务表冗余写入。 */
     String STRUCTURE_REVIEWER_COLUMN = "(SELECT b.reviewer_employee_no FROM pcb_review_branch b "
             + "WHERE b.task_id=review_task.id AND b.branch_type='STRUCTURE' AND b.delete_status=0 "
-            + "AND CONCAT(',', review_task.review_roles, ',') LIKE '%,STRUCTURE,%') AS structureMutualCheckReviewerEmployeeNo, ";
+            + "AND CONCAT(',', review_task.review_roles, ',') LIKE '%,STRUCTURE,%') AS structureMutualCheckReviewerEmployeeNo, "
+            + "(SELECT b.leader_employee_no FROM pcb_review_branch b WHERE b.task_id=review_task.id AND b.branch_type='STRUCTURE' "
+            + "AND b.delete_status=0 AND CONCAT(',', review_task.review_roles, ',') LIKE '%,STRUCTURE,%') AS structureLeaderEmployeeNo, "
+            + "COALESCE((SELECT f.operate_employee_no FROM task_flow_record f WHERE f.task_id=review_task.id AND f.delete_status=0 "
+            + "AND f.action_code='START_PCB_MATUAL_REVIEW' ORDER BY f.id DESC LIMIT 1), "
+            + "(SELECT CASE WHEN COUNT(*)=1 THEN MIN(w.employee_no) END FROM reviewer_whitelist w WHERE w.delete_status=0 "
+            + "AND CONCAT(',', REPLACE(w.roles, ' ', ''), ',') LIKE '%,PCB-LEADER,%')) AS pcbLeaderEmployeeNo, ";
 
     @Insert("INSERT INTO review_task (optional_workflow_version, id, review_type, ecn_review_type, change_reason, cc_employee_nos, task_name, project_no, project_name, designer_employee_no, designer_name, design_name, pcb_type, " +
             "expected_completed_date, expert_leader_employee_no, expert_leader_name, review_roles, reviewer_assignments, assigned_reviewer_employee_nos, mutual_check_reviewer_employee_nos, review_description, task_status, initial_file_ids, version) " +

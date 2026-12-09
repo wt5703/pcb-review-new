@@ -75,6 +75,19 @@ public class WorkflowStateViewService {
         return selected.stream().filter(role -> role == ReviewRole.PROCESS || role == ReviewRole.STRUCTURE).map(role -> {
             var status = records.stream().filter(b -> b.getBranchType().equals(role.name()))
                     .map(PcbBranchRecord::getStatus).findFirst().orElse(PcbBranchStatus.NOT_STARTED);
+            if (role == ReviewRole.STRUCTURE) {
+                String name = switch (status) {
+                    case SELF_CHECK, REVIEWING -> "自检中";
+                    case PENDING_ASSIGNMENT -> "待分配互检单";
+                    case MUTUAL_REVIEWING -> "互检中";
+                    case PENDING_DESIGNER_FILE -> "待上传结构文件";
+                    case PENDING_ENGINEER_FILE -> "待装配结构文件";
+                    case FINISHED -> "评审完成";
+                    case NOT_STARTED -> "未开启";
+                    case PENDING_RESTART -> "待重新上传结构文件";
+                };
+                return new TaskStatusView(role, role.displayName(), status.name(), name, status.name());
+            }
             boolean finished = status == PcbBranchStatus.FINISHED;
             return new TaskStatusView(role, role.displayName(), finished ? "FINISHED" : "REVIEWING",
                     finished ? "评审完成" : "评审中", status.name());

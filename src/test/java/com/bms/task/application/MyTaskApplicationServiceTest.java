@@ -97,7 +97,7 @@ class MyTaskApplicationServiceTest {
 
         List<MyTaskApplicationService.MyTaskView> tasks = service.list("BMS201");
 
-        assertThat(tasks).singleElement().satisfies(item -> assertThat(item.mutualCheckReviewers())
+        assertThat(tasks).singleElement().satisfies(item -> assertThat(item.mutualCheckReviewers().get("PCB"))
                 .extracting(TaskApplicationService.MutualCheckReviewerView::employeeNo,
                         TaskApplicationService.MutualCheckReviewerView::reviewerName,
                         TaskApplicationService.MutualCheckReviewerView::deptName)

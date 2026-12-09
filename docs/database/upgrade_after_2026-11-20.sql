@@ -46,7 +46,6 @@ ALTER TABLE review_opinion
     ADD INDEX idx_review_opinion_classification(task_id, review_role, opinion_type);
 
 ALTER TABLE review_submission
-    DROP INDEX uk_review_submission_active,
     DROP COLUMN active_source_type,
     MODIFY COLUMN source_type VARCHAR(64) NULL COMMENT '历史来源，保留旧数据，不再由应用读写',
     ADD COLUMN review_stage VARCHAR(64) COMMENT '完成对应的流程阶段',
