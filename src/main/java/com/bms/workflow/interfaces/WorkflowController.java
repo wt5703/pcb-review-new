@@ -82,9 +82,10 @@ public class WorkflowController {
             + "reviewerEmployeeNos 参数规则：<br/>"
             + "1. 结构工程师自检阶段：传 1 名结构组长工号。<br/>"
             + "2. 结构组长分配互检人员阶段：传 1 名结构互检人员工号。<br/>"
-            + "3. 设计者上传结构最终版阶段：不传参数。<br/>"
-            + "4. 结构工程师提交装配文件阶段：不传参数。<br/><br/>"
-            + "流程顺序：结构自检 → 分配互检人员 → 结构互检 → 设计者上传 STRUCTURE → 结构工程师上传 STRUCTURE_EXPERT。<br/>")
+            + "3. 结构互检阶段：互检人填写完全部检查项、意见闭环后提交，不传参数。<br/>"
+            + "4. 设计者上传结构最终版阶段：不传参数。<br/>"
+            + "5. 结构工程师提交装配文件阶段：不传参数。<br/><br/>"
+            + "流程顺序：结构自检 → 分配互检人员 → 提交结构互检 → 设计者上传 STRUCTURE → 结构工程师上传 STRUCTURE_EXPERT。<br/>")
     ApiResponse<BranchProgressView> transitionStructure(@PathVariable long taskId,
             @Valid @RequestBody StructureTransitionRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
@@ -127,10 +128,13 @@ public class WorkflowController {
     }
 
     @GetMapping("/tasks/{taskId}/workflow/return-targets")
-    @Operation(summary = "查询任务可退回节点", description = "按任务流程类型和当前状态返回允许的一个退回节点；当前阶段不能退回时返回空列表。")
-    ApiResponse<List<TaskStatus>> listReturnTargets(@PathVariable long taskId,
+    @Operation(summary = "查询任务可退回节点", description = "返回可退回节点的状态编码和中文名称。当前阶段不能退回时返回空列表。")
+    ApiResponse<List<ReturnTargetView>> listReturnTargets(@PathVariable long taskId,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.listReturnTargets(taskId, employeeNo), traceId(servletRequest));
+        List<ReturnTargetView> targets = workflowApplicationService.listReturnTargets(taskId, employeeNo).stream()
+                .map(status -> new ReturnTargetView(status, status.displayName()))
+                .toList();
+        return ApiResponse.ok(targets, traceId(servletRequest));
     }
 
     @GetMapping("/workflow/assignable-reviewers")
@@ -157,6 +161,10 @@ public class WorkflowController {
     /** 结构分支返回的当前版本和各分支状态。 */
     record BranchProgressView(@Schema(description="可选分支流程版本，1历史，2新版") int version,
             @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.StructureWorkflowApplicationService.BranchView> branches) { }
+
+    record ReturnTargetView(
+            @Schema(description = "状态编码，执行退回时用作 targetStatus", example = "PENDING_INITIATION") TaskStatus status,
+            @Schema(description = "状态中文名称", example = "待发起") String statusName) { }
 
     /** 撤回或终止任务时提交的原因。 */
     record WorkflowReasonRequest(

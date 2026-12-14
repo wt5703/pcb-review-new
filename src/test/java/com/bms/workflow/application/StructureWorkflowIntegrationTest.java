@@ -495,11 +495,34 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void structureEndpointEnforcesOrderedFinalUploadsAndLeavesMainFlowForDesigner() throws Exception {
-        start(false,true); structureMutual(); result(CheckScene.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
-        mvc.perform(post("/tasks/{id}/opinions/no-opinion",TASK).header("userId",CHECKER).header("userName","互检人")
-                        .contentType("application/json").content("{\"reviewRole\":\"STRUCTURE\",\"opinionType\":\"MUTUAL_CHECK_ITEM\"}"))
-                .andExpect(status().isOk());
+        start(false, true);
+        structureMutual();
+        var mutualSubmission = post("/tasks/{id}/workflow/structure/transitions", TASK)
+                .header("userId", CHECKER).contentType("application/json").content("{}");
+        assertThat(todos.list(CHECKER)).anySatisfy(task -> {
+            assertThat(task.id()).isEqualTo(TASK);
+            assertThat(task.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW);
+        });
+        mvc.perform(mutualSubmission).andExpect(status().isConflict());
+        result(CheckScene.STRUCTURE_MUTUAL, CHECKER, CheckResult.FAIL);
+        mvc.perform(mutualSubmission).andExpect(status().isConflict());
+        assertStatus("STRUCTURE", PcbBranchStatus.MUTUAL_REVIEWING);
+        var opinion = opinionMapper.findByTaskId(TASK).stream().filter(o -> !o.isNoOpinion()).findFirst().orElseThrow();
+        opinions.reply(opinion.getId(), new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT, "已修改"), DESIGNER);
+        opinions.confirm(opinion.getId(), new OpinionApplicationService.ConfirmOpinionCommand(true, "通过"), CHECKER);
+        mvc.perform(post("/tasks/{id}/workflow/structure/transitions", TASK).header("userId", ENGINEER)
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(mutualSubmission).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.branches[0].status").value("PENDING_DESIGNER_FILE"));
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
+        assertThat(opinionMapper.findSubmissionsByTaskId(TASK))
+                .filteredOn(s -> s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.STRUCTURE, CHECKER))
+                .hasSize(1);
+        assertThat(todos.list(DESIGNER)).anySatisfy(task -> {
+            assertThat(task.id()).isEqualTo(TASK);
+            assertThat(task.actions()).contains(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW);
+        });
         mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
                         .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_ENGINEER_FILE\"}"))
                 .andExpect(status().isForbidden());

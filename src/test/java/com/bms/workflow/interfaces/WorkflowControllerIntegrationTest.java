@@ -222,7 +222,9 @@ class WorkflowControllerIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/tasks/{taskId}/workflow/return-targets", taskId).header("userId", "BMS003"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.contains("MUTUAL_CHECK_REVIEWING")));
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].status").value("MUTUAL_CHECK_REVIEWING"))
+                .andExpect(jsonPath("$.data[0].statusName").value("互检单评审"));
 
         mockMvc.perform(workflowRequest(taskId, "return", "BMS009", request))
                 .andExpect(status().isForbidden());
@@ -271,12 +273,12 @@ class WorkflowControllerIntegrationTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"PCB,PCB_EXPERT_REVIEWING,PENDING_INITIATION",
-            "PCB,PCB_PROCESS_STRUCTURE_REVIEWING,PCB_EXPERT_REVIEWING", "PCB,PENDING_FINISH,MUTUAL_CHECK_REVIEWING",
-            "PCB,MUTUAL_CHECK_REVIEWING,NONE", "PCB,FINISHED,NONE",
-            "SCHEMATIC,MUTUAL_CHECK_REVIEWING,PENDING_INITIATION", "SCHEMATIC,SCHEMATIC_REVIEWING,MUTUAL_CHECK_REVIEWING",
-            "SCHEMATIC,PENDING_FINISH,SCHEMATIC_REVIEWING", "SCHEMATIC,SCHEMATIC_EXPERT_PENDING_ASSIGNMENT,NONE"})
-    void returnsOnlyTheConfiguredTarget(String type, String current, String target) throws Exception {
+    @org.junit.jupiter.params.provider.CsvSource({"PCB,PCB_EXPERT_REVIEWING,PENDING_INITIATION,待发起",
+            "PCB,PCB_PROCESS_STRUCTURE_REVIEWING,PCB_EXPERT_REVIEWING,专家评审", "PCB,PENDING_FINISH,MUTUAL_CHECK_REVIEWING,互检单评审",
+            "PCB,MUTUAL_CHECK_REVIEWING,NONE,", "PCB,FINISHED,NONE,",
+            "SCHEMATIC,MUTUAL_CHECK_REVIEWING,PENDING_INITIATION,待发起", "SCHEMATIC,SCHEMATIC_REVIEWING,MUTUAL_CHECK_REVIEWING,互检单评审",
+            "SCHEMATIC,PENDING_FINISH,SCHEMATIC_REVIEWING,原理图评审", "SCHEMATIC,SCHEMATIC_EXPERT_PENDING_ASSIGNMENT,NONE,"})
+    void returnsOnlyTheConfiguredTarget(String type, String current, String target, String targetName) throws Exception {
         long id = 8301L;
         var task = task(id);
         task.setReviewType(type);
@@ -285,8 +287,13 @@ class WorkflowControllerIntegrationTest {
         taskMapper.insert(task);
         var result = mockMvc.perform(get("/tasks/{taskId}/workflow/return-targets", id).header("userId", "BMS003"))
                 .andExpect(status().isOk());
-        if (target.equals("NONE")) result.andExpect(jsonPath("$.data").isEmpty());
-        else result.andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.contains(target)));
+        if (target.equals("NONE")) {
+            result.andExpect(jsonPath("$.data").isEmpty());
+        } else {
+            result.andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].status").value(target))
+                    .andExpect(jsonPath("$.data[0].statusName").value(targetName));
+        }
     }
 
     @Test
