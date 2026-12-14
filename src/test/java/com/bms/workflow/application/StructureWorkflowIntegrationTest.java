@@ -141,7 +141,7 @@ class StructureWorkflowIntegrationTest {
         opinions.confirm(processOpinion.getId(),new OpinionApplicationService.ConfirmOpinionCommand(true,"通过"),PROCESS);
         complete(PROCESS,ReviewRole.PROCESS);
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
-        assertThatThrownBy(this::toMainMutual).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(this::toMainMutual).hasMessage("结构子流程未完成，当前步骤：自检中");
 
         structureMutual();
         // 尚未产生意见时两位答复人即有待办。
@@ -159,6 +159,7 @@ class StructureWorkflowIntegrationTest {
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE,DESIGNER)).isInstanceOf(BusinessException.class);
         complete(CHECKER,ReviewRole.STRUCTURE);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
+        assertThatThrownBy(this::toMainMutual).hasMessage("结构子流程未完成，当前步骤：待上传结构文件");
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE_EXPERT,ENGINEER)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE,ENGINEER)).isInstanceOf(BusinessException.class);
         upload(FileCategory.STRUCTURE,DESIGNER);
@@ -173,6 +174,8 @@ class StructureWorkflowIntegrationTest {
         assertThat(fileMapper.findLatestByTaskIdAndCategory(TASK,"STRUCTURE")).singleElement();
         assertThat(todos.list(ENGINEER)).isEmpty();
         assertWaitingForDesigner();
+        assertThatThrownBy(this::toMainMutual).hasMessageContaining("最新的 PCB 文件");
+        upload(FileCategory.PCB, DESIGNER);
         toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
@@ -229,8 +232,23 @@ class StructureWorkflowIntegrationTest {
         start(true,false);
         assertThatThrownBy(()->workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), "开启", List.of(LEADER)), DESIGNER)).isInstanceOf(BusinessException.class);
         result(CheckScene.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
-        assertWaitingForDesigner(); toMainMutual();
+        assertWaitingForDesigner(); upload(FileCategory.PCB, DESIGNER); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
+    }
+
+    @Test void rejectsPendingProcessOpinionEvenWhenTheProcessBranchIsFinished() {
+        start(true, false);
+        result(CheckScene.PROCESS_SELF, PROCESS, CheckResult.PASS);
+        complete(PROCESS, ReviewRole.PROCESS);
+        upload(FileCategory.PCB, DESIGNER);
+        jdbc.update("""
+                INSERT INTO review_opinion (id,task_id,review_role,opinion_type,severity,
+                    raised_by_employee_no,raised_by_name,opinion_status)
+                VALUES (?,?, 'PROCESS','REVIEW','GENERAL',?,?,'PENDING_REPLY')
+                """, opinionMapper.nextOpinionId(), TASK, PROCESS, "工艺专家");
+
+        assertThatThrownBy(this::toMainMutual).hasMessageContaining("工艺评审仍有未确认通过的意见");
+        assertThat(tasks.findById(TASK).getStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
     }
 
     @Test void noOptionalBranchesCanContinueAfterExpertsExplicitlyComplete() {
@@ -254,7 +272,7 @@ class StructureWorkflowIntegrationTest {
         assertThat(items.findByTaskIdAndId(TASK,second).getCheckResult()).isNull();
         result(CheckScene.PROCESS_SELF,ENGINEER,CheckResult.NC); complete(ENGINEER,ReviewRole.PROCESS);
         assertStatus("PROCESS",PcbBranchStatus.FINISHED);
-        assertWaitingForDesigner(); toMainMutual();
+        assertWaitingForDesigner(); upload(FileCategory.PCB, DESIGNER); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -352,7 +370,7 @@ class StructureWorkflowIntegrationTest {
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         completeStructureFinal(); assertStatus("STRUCTURE",PcbBranchStatus.FINISHED);
         assertThat(tasks.findById(TASK).getReviewType()).isEqualTo("ECN");
-        assertWaitingForDesigner(); toMainMutual();
+        assertWaitingForDesigner(); upload(FileCategory.PCB, DESIGNER); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
@@ -464,6 +482,7 @@ class StructureWorkflowIntegrationTest {
                         .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_ASSIGNMENT\"]}"))
                 .andExpect(status().isForbidden());
         assertWaitingForDesigner();
+        upload(FileCategory.PCB, DESIGNER);
         mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId",DESIGNER)
                         .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_ASSIGNMENT\"]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.toStatus").value("MUTUAL_CHECK_PENDING_ASSIGNMENT"));
@@ -614,6 +633,7 @@ class StructureWorkflowIntegrationTest {
             complete(PROCESS, ReviewRole.PROCESS);
         }
         assertWaitingForDesigner();
+        upload(FileCategory.PCB, DESIGNER);
         toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }

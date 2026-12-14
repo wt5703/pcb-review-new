@@ -3,6 +3,7 @@ package com.bms.notification.application;
 import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
+import com.bms.identity.domain.SystemRole;
 import com.bms.notification.domain.MailMessage;
 import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.bms.notification.infrastructure.OutboxEventRecord;
@@ -166,6 +167,25 @@ public class ReviewMailNotificationApplicationService {
         templateVariables.put("greeting", recipients.size() == 1 ? "您好" : "你们好");
         String content = mailTemplateService.render(type, templateVariables);
         MailMessage message = new MailMessage(type.name(), taskName, content, recipients, carbonCopies(type, taskRoles, options, recipients), attachments);
+        enqueueMessage("REVIEW_TASK", taskId, message);
+    }
+
+    public void enqueuePcbScrap(long taskId, String materialNo, String pendingStep, List<String> employeeNos) {
+        if (!mailEnabled) return;
+        var to = recipientsForEmployeeNos(employeeNos);
+        var cc = new LinkedHashMap<String, MailMessage.MailRecipient>();
+        whitelistMapper.findActiveWithSystemRoles().stream()
+                .filter(person -> java.util.Arrays.stream(person.getRoles().split(",")).map(String::trim)
+                        .anyMatch(SystemRole.PCB_SCRAP_LEADER.code()::equals))
+                .forEach(person -> addRecipient(cc, person));
+        to.keySet().forEach(cc::remove);
+        String subject = "PCB 报废 #" + taskId + " · " + pendingStep;
+        String content = subject + "\nPCB 物料号：" + materialNo + "\n请在 PCB 评审平台查看任务详情。";
+        enqueueMessage("PCB_SCRAP_TASK", taskId, new MailMessage("PCB_SCRAP_TASK", subject, content,
+                List.copyOf(to.values()), List.copyOf(cc.values()), List.of()));
+    }
+
+    private void enqueueMessage(String aggregateType, long taskId, MailMessage message) {
         final String payload;
         try {
             payload = objectMapper.writeValueAsString(message);
@@ -173,8 +193,8 @@ public class ReviewMailNotificationApplicationService {
             throw new IllegalStateException("邮件通知载荷序列化失败：taskId=" + taskId, exception);
         }
         // Outbox 是核心事务的一部分。写入失败必须让外层事务失败，不能让流程成功但邮件意图丢失。
-        if (outboxEventMapper.insert(new OutboxEventRecord(REVIEW_MAIL_EVENT, "REVIEW_TASK", taskId, payload, "PENDING")) != 1) {
-            throw new IllegalStateException("邮件通知 Outbox 写入失败：taskId=" + taskId + ", mailType=" + type);
+        if (outboxEventMapper.insert(new OutboxEventRecord(REVIEW_MAIL_EVENT, aggregateType, taskId, payload, "PENDING")) != 1) {
+            throw new IllegalStateException("邮件通知 Outbox 写入失败：taskId=" + taskId + ", mailType=" + message.notificationType());
         }
     }
 
@@ -264,14 +284,21 @@ public class ReviewMailNotificationApplicationService {
     }
 
     private List<MailMessage.MailRecipient> recipients(List<TaskReviewerAssignment> assignments) {
+        var employeeNos = assignments.stream().flatMap(item -> item.reviewerEmployeeNos().stream()).toList();
+        return List.copyOf(recipientsForEmployeeNos(employeeNos).values());
+    }
+
+    private Map<String, MailMessage.MailRecipient> recipientsForEmployeeNos(List<String> employeeNos) {
         Map<String, MailMessage.MailRecipient> recipients = new LinkedHashMap<>();
-        assignments.stream().flatMap(item -> item.reviewerEmployeeNos().stream()).distinct().forEach(employeeNo -> {
-            ReviewerWhitelistRecord person = whitelistMapper.findActiveByEmployeeNo(employeeNo);
-            if (person != null && person.getEmail() != null && !person.getEmail().isBlank()) {
-                recipients.putIfAbsent(emailKey(person.getEmail()), new MailMessage.MailRecipient(person.getDisplayName(), person.getEmail().trim()));
-            }
-        });
-        return List.copyOf(recipients.values());
+        employeeNos.stream().distinct().forEach(employeeNo ->
+                addRecipient(recipients, whitelistMapper.findActiveByEmployeeNo(employeeNo)));
+        return recipients;
+    }
+
+    private void addRecipient(Map<String, MailMessage.MailRecipient> recipients, ReviewerWhitelistRecord person) {
+        if (person != null && person.getEmail() != null && !person.getEmail().isBlank()) {
+            recipients.putIfAbsent(emailKey(person.getEmail()), new MailMessage.MailRecipient(person.getDisplayName(), person.getEmail().trim()));
+        }
     }
 
     private String recipientNames(List<MailMessage.MailRecipient> recipients) {

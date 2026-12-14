@@ -292,6 +292,7 @@ public class OpinionApplicationService {
     public OpinionPage listPage(long taskId, OpinionSeverity severity, OpinionStatus status, List<ReviewRole> reviewRole,
                                 List<OpinionType> opinionType, String scene, Integer pageNum, Integer pageSize,
                                 String operatorEmployeeNo) {
+        validateOpinionRoles(reviewRole);
         int normalizedPageNum = pageNum == null ? 1 : pageNum;
         int normalizedPageSize = pageSize == null ? 20 : pageSize;
         if (normalizedPageNum < 1 || normalizedPageSize < 1 || normalizedPageSize > 100)
@@ -311,6 +312,7 @@ public class OpinionApplicationService {
     }
 
     public OpinionSummary summaryFiltered(long taskId, List<ReviewRole> reviewRole, List<OpinionType> opinionType) {
+        validateOpinionRoles(reviewRole);
         ReviewTaskRecord task = requireTask(taskId);
         var submitted = opinionMapper.findByTaskId(taskId).stream().filter(item -> !item.isNoOpinion() && !item.isDraft()).toList();
         List<OpinionView> opinions = opinionsForSummary(submitted, reviewRole, opinionType);
@@ -321,10 +323,17 @@ public class OpinionApplicationService {
                 unsubmittedReviewers(task, reviewRole, submitted));
     }
 
+    private void validateOpinionRoles(List<ReviewRole> roles) {
+        if (roles != null && !ReviewRole.DESIGN_REVIEW_ROLES.containsAll(roles)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业仅支持设计评审角色");
+        }
+    }
+
     private void requireReviewActor(ReviewTaskRecord task, ReviewRole role, String operator, boolean completion) {
         if (branches.restartingRole(task) != null)
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
         if (role == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色不能为空");
+        validateOpinionRoles(List.of(role));
         if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
             branches.requireReviewActor(task, role, operator);
             return;

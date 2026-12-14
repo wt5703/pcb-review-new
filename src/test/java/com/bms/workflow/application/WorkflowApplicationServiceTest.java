@@ -439,6 +439,9 @@ class WorkflowApplicationServiceTest {
         when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.PROCESS, "BMS020")));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PROCESS")).thenReturn(List.of(designerFile()));
         when(fileMapper.findLatestByTaskIdAndCategory(1001L, "STRUCTURE")).thenReturn(List.of(designerFile()));
+        ReviewFileRecord pcb = designerFile();
+        pcb.setUploadedStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name());
+        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB")).thenReturn(List.of(pcb));
         when(taskMapper.update(any())).thenReturn(1);
         when(flowMapper.nextId()).thenReturn(4L);
 

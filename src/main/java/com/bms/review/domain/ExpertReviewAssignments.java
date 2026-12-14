@@ -32,6 +32,7 @@ public final class ExpertReviewAssignments {
             case EMC -> "EMC";
             case PROCESS -> "PROCESS";
             case STRUCTURE -> "STRUCTURE";
+            default -> throw new IllegalArgumentException("该角色没有设计评审检查单");
         };
     }
 }

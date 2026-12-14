@@ -32,10 +32,10 @@ class OpinionClassificationIntegrationTest {
     @Autowired TaskCheckItemMapper checks;
 
     @ParameterizedTest
-    @EnumSource(ReviewRole.class)
+    @EnumSource(value = ReviewRole.class, names = {"HARDWARE", "EMC", "PCB", "PROCESS", "STRUCTURE"})
     void shouldFilterEachProfessionAcrossBothTypesAndKeepCountAndSummaryConsistent(ReviewRole role) throws Exception {
         tasks.insert(task());
-        for (ReviewRole r : ReviewRole.values()) {
+        for (ReviewRole r : ReviewRole.DESIGN_REVIEW_ROLES) {
             for (OpinionType type : OpinionType.values()) {
                 var opinion = new ReviewOpinionRecord();
                 opinion.setId(opinions.nextOpinionId()); opinion.setTaskId(TASK);
@@ -164,7 +164,8 @@ class OpinionClassificationIntegrationTest {
         mvc.perform(get("/openapi.json"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.components.schemas.OpinionType.enum", org.hamcrest.Matchers.containsInAnyOrder("REVIEW", "MUTUAL_CHECK_ITEM", "EXTRA")))
-                .andExpect(jsonPath("$.components.schemas.ReviewRole.enum", org.hamcrest.Matchers.containsInAnyOrder("PCB", "HARDWARE", "EMC", "PROCESS", "STRUCTURE")))
+                .andExpect(jsonPath("$.components.schemas.ReviewRole.enum", org.hamcrest.Matchers.containsInAnyOrder(
+                        "PCB", "HARDWARE", "EMC", "PROCESS", "STRUCTURE", "PLANNING", "RND", "SCRAP_PROCESS", "QUALITY", "WAREHOUSE")))
                 .andExpect(jsonPath("$.components.schemas.FileCategory.enum", org.hamcrest.Matchers.containsInAnyOrder("PCB", "HARDWARE", "PROCESS", "STRUCTURE", "STRUCTURE_EXPERT")))
                 .andExpect(jsonPath("$.components.schemas.TransitionRequest.properties.actions").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.StructureTransitionRequest.properties.action").doesNotExist())

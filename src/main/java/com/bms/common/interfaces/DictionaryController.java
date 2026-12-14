@@ -25,12 +25,9 @@ import java.util.List;
 @RequestMapping("/dictionaries")
 @Tag(name = "系统字典", description = "提供前端下拉框和多选框使用的固定业务字典。")
 public class DictionaryController {
-    private static final List<DictionaryItem> REVIEWER_WHITELIST_ROLES = List.of(
-            new DictionaryItem(ReviewRole.HARDWARE.name(), ReviewRole.HARDWARE.displayName()),
-            new DictionaryItem(ReviewRole.EMC.name(), ReviewRole.EMC.displayName()),
-            new DictionaryItem(ReviewRole.STRUCTURE.name(), ReviewRole.STRUCTURE.displayName()),
-            new DictionaryItem(ReviewRole.PROCESS.name(), ReviewRole.PROCESS.displayName()),
-            new DictionaryItem(ReviewRole.PCB.name(), ReviewRole.PCB.displayName()));
+    private static final List<DictionaryItem> REVIEWER_WHITELIST_ROLES =
+            com.bms.review.application.ReviewerWhitelistApplicationService.supportedRoles().stream()
+                    .map(role -> new DictionaryItem(role.name(), role.displayName())).toList();
 
     private static final List<DictionaryItem> TASK_STATUSES = java.util.Arrays.stream(TaskStatus.values())
             .map(status -> new DictionaryItem(status.name(), status.displayName()))
@@ -58,7 +55,7 @@ public class DictionaryController {
     @Operation(summary = "查询意见分类字典", description = "reviewRoles 五个专业与 opinionTypes 三种类型组合为十五种分类。EXTRA 表示额外意见；code 用于接口传参，name 用于展示。")
     public ApiResponse<OpinionOptionsView> opinionOptions(HttpServletRequest request) {
         return ApiResponse.ok(new OpinionOptionsView(
-                java.util.Arrays.stream(ReviewRole.values()).map(r -> new DictionaryItem(r.name(), r.displayName())).toList(),
+                ReviewRole.DESIGN_REVIEW_ROLES.stream().map(r -> new DictionaryItem(r.name(), r.displayName())).toList(),
                 java.util.Arrays.stream(com.bms.review.domain.OpinionType.values()).map(t -> new DictionaryItem(t.name(), t.displayName())).toList()), traceId(request));
     }
     @Schema(description = "意见的两个独立分类维度")

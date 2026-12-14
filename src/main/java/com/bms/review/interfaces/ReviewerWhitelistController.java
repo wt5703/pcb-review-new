@@ -72,13 +72,13 @@ public class ReviewerWhitelistController {
     }
 
     @GetMapping("/people")
-    @Operation(summary = "查询白名单人员", description = "按评审角色 HARDWARE、EMC、PCB、PROCESS、STRUCTURE 分组；同一人可出现在多个分组。")
+    @Operation(summary = "查询白名单人员", description = "按设计评审及 PCB 报废白名单角色分组。同一人可出现在多个分组。")
     ApiResponse<Map<ReviewRole, List<ReviewerWhitelistApplicationService.ReviewerWhitelistView>>> people(HttpServletRequest servletRequest) {
         return ApiResponse.ok(whitelistApplicationService.listPeopleGroupedByRole(), traceId(servletRequest));
     }
 
     @PostMapping
-    @Operation(summary = "批量新增评审人员白名单", description = "按 ReviewRole 批量新增白名单，支持 HARDWARE、EMC、STRUCTURE、PROCESS、PCB。")
+    @Operation(summary = "批量新增评审人员白名单", description = "按 ReviewRole 批量新增设计评审及 PCB 报废白名单。")
     ApiResponse<ReviewerWhitelistApplicationService.SaveResult> add(
             @Valid @RequestBody AddReviewerWhitelistRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {

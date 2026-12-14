@@ -337,20 +337,25 @@ public class StructureWorkflowApplicationService {
     private void requireOpinionsPassed(ReviewTaskRecord task, ReviewRole source) {
         require(opinions.findByTaskId(task.getId()).stream().filter(o->o.getReviewRole()==source && !o.isNoOpinion())
                 .allMatch(o->!o.isDraft() && ("CONFIRMED_PASS".equals(o.getStatus()) || "WITHDRAWN".equals(o.getStatus()))),
-                "该分支仍有未确认通过的意见或未提交的草稿");
+                source.displayName() + "仍有未确认通过的意见或未提交的草稿");
     }
 
     public void requireBranchesFinished(ReviewTaskRecord task) {
-        for (ReviewRole role:List.of(ReviewRole.PROCESS,ReviewRole.STRUCTURE)) {
-            if (!selected(task,role)) continue;
-            var b=find(task.getId(),role==ReviewRole.PROCESS ? "PROCESS" : "STRUCTURE");
-            require(b!=null && b.getStatus()==FINISHED,"所选工艺/结构分支尚未完成，不能开启 PCB 互检分配");
-            requireOpinionsPassed(task,source(b));
-            if (role==ReviewRole.STRUCTURE && b.getRoundNo() > 0) {
-                require(hasCurrentFile(b,FileCategory.STRUCTURE,PENDING_DESIGNER_FILE,task.getDesignerEmployeeNo())
-                        && hasCurrentFile(b,FileCategory.STRUCTURE_EXPERT,PENDING_ENGINEER_FILE,b.getEngineerEmployeeNo()),
+        if (selected(task, ReviewRole.STRUCTURE)) {
+            var branch = find(task.getId(), ReviewRole.STRUCTURE.name());
+            var status = branch == null ? NOT_STARTED : branch.getStatus();
+            require(status == FINISHED, "结构子流程未完成，当前步骤：" + status.structureStatusName());
+            requireOpinionsPassed(task, ReviewRole.STRUCTURE);
+            if (branch.getRoundNo() > 0) {
+                require(hasCurrentFile(branch, FileCategory.STRUCTURE, PENDING_DESIGNER_FILE, task.getDesignerEmployeeNo())
+                        && hasCurrentFile(branch, FileCategory.STRUCTURE_EXPERT, PENDING_ENGINEER_FILE, branch.getEngineerEmployeeNo()),
                         "本轮两位上传者的结构终版文件不完整");
             }
+        }
+        if (selected(task, ReviewRole.PROCESS)) {
+            requireOpinionsPassed(task, ReviewRole.PROCESS);
+            var branch = find(task.getId(), ReviewRole.PROCESS.name());
+            require(branch != null && branch.getStatus() == FINISHED, "工艺评审尚未完成，不能开启 PCB 互检分配");
         }
     }
 

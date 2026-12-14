@@ -79,6 +79,9 @@ public class TaskCheckItemApplicationService {
 
     @Transactional
     public List<CheckItemCategoryView> listCurrent(long taskId, ReviewRole role, String employeeNo) {
+        if (role != null && !ReviewRole.DESIGN_REVIEW_ROLES.contains(role)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "检查单仅支持设计评审专业");
+        }
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskExists(taskId);
         if (task.workflowReviewType() == null) return List.of();

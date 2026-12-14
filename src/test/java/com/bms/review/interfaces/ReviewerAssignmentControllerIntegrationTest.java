@@ -78,9 +78,11 @@ class ReviewerAssignmentControllerIntegrationTest {
     @Test void shouldRejectMissingProfessionAndRemovedWhitelistRoles() throws Exception {
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewType","PCB")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewRole","PCB_MUTUAL_CHECK")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/workflow/mutual-check-reviewers").param("reviewRole","SCRAP_PROCESS")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/dictionaries/task-options")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reviewerWhitelistRoles[*].code",
-                        org.hamcrest.Matchers.containsInAnyOrder("HARDWARE", "EMC", "PCB", "PROCESS", "STRUCTURE")));
+                        org.hamcrest.Matchers.containsInAnyOrder("HARDWARE", "EMC", "PCB", "PROCESS", "STRUCTURE",
+                                "PLANNING", "RND", "SCRAP_PROCESS", "QUALITY", "WAREHOUSE")));
     }
 
     @Test void shouldAssignHardwareExpertForSchematicMutualReview() throws Exception {

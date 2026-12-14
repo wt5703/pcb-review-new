@@ -129,7 +129,9 @@ public class WorkflowApplicationService {
 
     /** 五类互检共用对应专业的专家白名单，与任务类型、ECN 流程无关。 */
     public List<ReviewerWhitelistApplicationService.AssignableReviewerView> listMutualCheckReviewers(ReviewRole reviewRole) {
-        if (reviewRole == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"请选择评审专业");
+        if (reviewRole == null || !ReviewRole.DESIGN_REVIEW_ROLES.contains(reviewRole)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择设计评审专业");
+        }
         return reviewerWhitelistApplicationService.listAssignableUsers(List.of(reviewRole));
     }
 
@@ -852,9 +854,11 @@ public class WorkflowApplicationService {
     private void validateActionPrerequisites(ReviewTaskRecord task, WorkflowAction action) {
         // 先校验专家/互检人员是否明确点击“评审完成”，再校验意见是否全部闭环。
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) {
+            if (TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
+                branches.requireBranchesFinished(task);
+            }
             requireStageCompleted(task, List.of(ReviewRole.PCB, ReviewRole.HARDWARE, ReviewRole.EMC), pcbReviewSubmissionRequirements(task),
                     "专家评审尚未全部完成");
-            branches.requireBranchesFinished(task);
             return;
         }
         switch (action) {
@@ -883,7 +887,15 @@ public class WorkflowApplicationService {
 
     /** 流程推进前确认文件接口已完成当前阶段文件的上传和落库。 */
     private void validateStageFilePresence(ReviewTaskRecord task, WorkflowAction action, ReviewRole restarting) {
-        // 工艺和结构分支只检查已选择角色对应的文件；未选择的分支不增加提交条件。
+        if (action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT
+                && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
+            if (!task.usesPcbBranches()) {
+                requireLatestStageFile(task, FileCategory.PROCESS);
+                requireLatestStageFile(task, FileCategory.STRUCTURE);
+            }
+            requireFinalFile(task);
+            return;
+        }
         if (task.usesPcbBranches() && action == WorkflowAction.START_PCB_MATUAL_ASSIGNMENT) return;
         if (action == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW) {
             if (restarting != null) {
@@ -934,7 +946,7 @@ public class WorkflowApplicationService {
                         && task.getDesignerEmployeeNo().equals(file.getUploadedByEmployeeNo())
                         && (enteredAt==null || file.getUploadedAt()!=null && file.getUploadedAt().isAfter(enteredAt)))
                 .findFirst().orElseThrow(() -> new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,
-                        category == FileCategory.HARDWARE ? "请设计者上传最终版-F原理图" : "请由设计者在当前评审阶段重新上传终版文件"));
+                        category == FileCategory.HARDWARE ? "请设计者上传最终版-F原理图" : "请由设计者在当前评审阶段上传最新的 PCB 文件"));
     }
 
     /**
@@ -1054,8 +1066,8 @@ public class WorkflowApplicationService {
         List<com.bms.review.infrastructure.ReviewOpinionRecord> opinions = opinionMapper.findByTaskId(taskId);
         boolean passed = (opinions == null ? List.<com.bms.review.infrastructure.ReviewOpinionRecord>of() : opinions).stream()
                 .filter(opinion -> roles.isEmpty() || roles.contains(opinion.getReviewRole()))
-                .allMatch(opinion -> OpinionStatus.CONFIRMED_PASS.name().equals(opinion.getStatus())
-                        || OpinionStatus.WITHDRAWN.name().equals(opinion.getStatus()));
+                .allMatch(opinion -> !opinion.isDraft() && (OpinionStatus.CONFIRMED_PASS.name().equals(opinion.getStatus())
+                        || OpinionStatus.WITHDRAWN.name().equals(opinion.getStatus())));
         if (!passed) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, message);
         }

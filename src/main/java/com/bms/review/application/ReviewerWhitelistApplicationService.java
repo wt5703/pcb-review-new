@@ -29,7 +29,12 @@ public class ReviewerWhitelistApplicationService {
             ReviewRole.EMC,
             ReviewRole.STRUCTURE,
             ReviewRole.PROCESS,
-            ReviewRole.PCB);
+            ReviewRole.PCB,
+            ReviewRole.PLANNING,
+            ReviewRole.RND,
+            ReviewRole.SCRAP_PROCESS,
+            ReviewRole.QUALITY,
+            ReviewRole.WAREHOUSE);
     private static final Set<ReviewRole> SUPPORTED_ROLES = Set.copyOf(SUPPORTED_ROLE_ORDER);
 
     private final ReviewerWhitelistMapper whitelistMapper;
@@ -58,7 +63,7 @@ public class ReviewerWhitelistApplicationService {
         int createdCount = 0;
         for (RoleEmployeeNos roleEmployeeNo : roleEmployeeNos) {
             if (!SUPPORTED_ROLES.contains(roleEmployeeNo.reviewRole())) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "白名单仅支持硬件、EMC、结构、工艺、PCB 评审及 PCB/原理图互检职责");
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不支持此白名单角色");
             }
             String reviewRoleCode = roleEmployeeNo.reviewRole().name();
             Set<String> employeeNos = roleEmployeeNo.employeeNos().stream()
@@ -256,6 +261,14 @@ public class ReviewerWhitelistApplicationService {
                 .filter(record -> systemRoles(record.getRoles()).contains(role.code()))
                 .map(ReviewerWhitelistRecord::getEmployeeNo)
                 .toList();
+    }
+
+    public List<ReviewRole> rolesForEmployee(String employeeNo) {
+        return rolesByEmployee(List.of(employeeNo)).getOrDefault(employeeNo, List.of());
+    }
+
+    public static List<ReviewRole> supportedRoles() {
+        return SUPPORTED_ROLE_ORDER;
     }
 
     /** 暂不校验人员和角色是否属于白名单；已有人员资料仍用于返回展示信息。 */
