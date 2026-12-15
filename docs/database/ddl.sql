@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS pcb_scrap_flow (
 ) COMMENT='PCB 报废流转记录';
 
 CREATE TABLE review_task (
-    optional_workflow_version INT NOT NULL DEFAULT 1 COMMENT '1历史流程，2独立工艺结构分支',
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     review_type VARCHAR(32) NOT NULL,
@@ -170,10 +169,7 @@ CREATE TABLE check_item_template (
 ) COMMENT='检查项模板表';
 
 CREATE TABLE task_check_item (
-    review_role VARCHAR(32) COMMENT '检查单所属专业，专家场景按角色隔离',
-    check_scene VARCHAR(32) NOT NULL DEFAULT 'MAIN',
-    checker_employee_no VARCHAR(64) NOT NULL DEFAULT '',
-    branch_round INT NOT NULL DEFAULT 0,
+    check_scene VARCHAR(32) NOT NULL DEFAULT 'MAIN' COMMENT '检查项场景，如 MAIN、EXPERT_REVIEW、STRUCTURE_SELF',
     id BIGINT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     task_id BIGINT NOT NULL,
@@ -187,7 +183,7 @@ CREATE TABLE task_check_item (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     active_item_id BIGINT GENERATED ALWAYS AS (CASE WHEN delete_status=0 THEN item_id ELSE NULL END),
-    UNIQUE KEY uk_task_check_item (task_id, check_scene, checker_employee_no, branch_round, active_item_id),
+    UNIQUE KEY uk_task_check_item_scene (task_id, check_scene, active_item_id),
     INDEX idx_task_check_item_task (task_id, sort_no),
     INDEX idx_task_check_item_parent (task_id, parent_id, sort_no)
 ) COMMENT='任务检查项实例表';

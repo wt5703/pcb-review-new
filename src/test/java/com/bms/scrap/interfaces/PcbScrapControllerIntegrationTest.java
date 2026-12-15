@@ -102,6 +102,9 @@ class PcbScrapControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.statusName").value("已退回"))
                 .andExpect(jsonPath("$.data.flowRecords[2].comment").value("请核对数量"));
         var request = "{\"version\":2,\"material\":" + MATERIAL.replace("\"stockQuantity\":12", "\"stockQuantity\":18") + "}";
+        mvc.perform(post(ROOT + "/{id}/resubmit", id).header("userId", "BMS002")
+                        .contentType(MediaType.APPLICATION_JSON).content(request.replace("\"stockQuantity\":18", "\"stockQuantity\":-1")))
+                .andExpect(status().isBadRequest());
         mvc.perform(post(ROOT + "/{id}/resubmit", id).header("userId", "BMS010")
                         .contentType(MediaType.APPLICATION_JSON).content(request)).andExpect(status().isForbidden());
         mvc.perform(post(ROOT + "/{id}/resubmit", id).header("userId", "BMS002")
@@ -110,6 +113,13 @@ class PcbScrapControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.material.stockQuantity").value(18));
         review(id, "BMS002", 0, "APPROVE", "").andExpect(status().isConflict());
         assertThat(outbox.findByAggregate("PCB_SCRAP_TASK", id)).hasSize(4);
+    }
+
+    @Test
+    void rejectsNegativeStockQuantityWhenCreatingATask() throws Exception {
+        mvc.perform(post(ROOT).header("userId", "BMS002").contentType(MediaType.APPLICATION_JSON)
+                        .content(MATERIAL.replace("\"stockQuantity\":12", "\"stockQuantity\":-1")))
+                .andExpect(status().isBadRequest());
     }
 
     private ResultActions create(String actor) throws Exception {

@@ -1,6 +1,6 @@
 package com.bms.review.interfaces;
 
-import com.bms.review.domain.CheckTemplateType;
+import com.bms.review.domain.CheckScene;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
 import com.bms.review.infrastructure.CheckItemTemplateRecord;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -32,8 +32,8 @@ class CheckItemTemplateImportIntegrationTest {
     @Autowired CheckItemTemplateMapper templates;
 
     @ParameterizedTest
-    @EnumSource(value = CheckTemplateType.class, names = {"EMC", "PROCESS", "STRUCTURE"})
-    void importsAndReplacesOnlySelectedTemplateType(CheckTemplateType type) throws Exception {
+    @EnumSource(value = CheckScene.class, names = {"EMC", "PROCESS", "STRUCTURE"})
+    void importsAndReplacesOnlySelectedTemplateType(CheckScene type) throws Exception {
         // 其他四种类型已有模板时，目标类型仍可首次导入。
         List<String> otherTypes = List.of("PCB", "SCHEMATIC", "EMC", "PROCESS", "STRUCTURE").stream()
                 .filter(value -> !value.equals(type.name())).toList();

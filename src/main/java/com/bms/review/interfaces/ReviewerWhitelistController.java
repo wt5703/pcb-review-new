@@ -2,8 +2,9 @@ package com.bms.review.interfaces;
 
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
-import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
+import com.bms.review.application.ReviewerWhitelistApplicationService.ReviewerWhitelistListPage;
+import com.bms.review.application.ReviewerWhitelistApplicationService.ReviewerWhitelistQuery;
 import com.bms.review.domain.ReviewRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -25,8 +26,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RequestHeader;
 
-import java.time.LocalDateTime;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -41,12 +40,8 @@ import java.util.Map;
 @Tag(name = "评审人员白名单", description = "维护硬件、EMC、结构、工艺、PCB 评审及 PCB/原理图互检职责的可选员工工号。")
 public class ReviewerWhitelistController {
     private final ReviewerWhitelistApplicationService whitelistApplicationService;
-    private final UserCenterDictionaryClient dictionaryClient;
-
-    public ReviewerWhitelistController(ReviewerWhitelistApplicationService whitelistApplicationService,
-                                       UserCenterDictionaryClient dictionaryClient) {
+    public ReviewerWhitelistController(ReviewerWhitelistApplicationService whitelistApplicationService) {
         this.whitelistApplicationService = whitelistApplicationService;
-        this.dictionaryClient = dictionaryClient;
     }
 
     @PostMapping("/query")
@@ -54,21 +49,8 @@ public class ReviewerWhitelistController {
     ApiResponse<ReviewerWhitelistListPage> list(
             @RequestBody(required = false) ReviewerWhitelistQueryRequest request,
             HttpServletRequest servletRequest) {
-        ReviewerWhitelistQueryRequest query = request == null ? new ReviewerWhitelistQueryRequest(null, null, null) : request;
-        var page = whitelistApplicationService.listPage(
-                new ReviewerWhitelistApplicationService.ReviewerWhitelistQuery(query.keyword(), query.pageNum(), query.pageSize()));
-        var roles = new EnumMap<ReviewRole, ReviewRoleView>(ReviewRole.class);
-        List<ReviewerWhitelistListItem> items = page.items().stream()
-                .map(person -> new ReviewerWhitelistListItem(person.id(), person.reviewRoles().stream()
-                        .map(role -> roles.computeIfAbsent(role, this::reviewRoleView)).toList(), person.employeeNo(),
-                        person.displayName(), person.email(), person.mobile(), person.deptName(), person.roles(), person.createdAt()))
-                .toList();
-        return ApiResponse.ok(new ReviewerWhitelistListPage(page.total(), page.pageNum(), page.pageSize(), items), traceId(servletRequest));
-    }
-
-    private ReviewRoleView reviewRoleView(ReviewRole role) {
-        String name = dictionaryClient.findName(UserCenterDictionaryClient.REVIEW_ROLE, role.name());
-        return new ReviewRoleView(role.name(), name == null ? role.displayName() : name);
+        var query = request == null ? null : new ReviewerWhitelistQuery(request.keyword(), request.pageNum(), request.pageSize());
+        return ApiResponse.ok(whitelistApplicationService.listPage(query), traceId(servletRequest));
     }
 
     @GetMapping("/people")
@@ -118,13 +100,6 @@ public class ReviewerWhitelistController {
             @Schema(description = "查询关键词，按工号或姓名模糊匹配") String keyword,
             @Schema(description = "页码，从 1 开始，默认 1") Integer pageNum,
             @Schema(description = "每页条数，默认 20，最大 1000") Integer pageSize) { }
-
-    record ReviewerWhitelistListPage(long total, int pageNum, int pageSize, List<ReviewerWhitelistListItem> items) { }
-
-    record ReviewerWhitelistListItem(Long id, List<ReviewRoleView> reviewRoles, String employeeNo, String displayName,
-                                     String email, String mobile, String deptName, List<String> roles, LocalDateTime createdAt) { }
-
-    record ReviewRoleView(String code, String name) { }
 
     @Schema(description = "单个评审角色与多个员工工号")
     record RoleEmployeeNosRequest(

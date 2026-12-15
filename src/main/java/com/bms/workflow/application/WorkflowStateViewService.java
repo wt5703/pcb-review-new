@@ -2,9 +2,8 @@ package com.bms.workflow.application;
 
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
-import com.bms.task.application.TaskStatusView;
 import com.bms.task.domain.ReviewType;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;

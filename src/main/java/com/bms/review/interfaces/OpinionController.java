@@ -3,6 +3,7 @@ package com.bms.review.interfaces;
 import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
 import com.bms.review.application.OpinionApplicationService;
+import com.bms.review.domain.CheckScene;
 import com.bms.review.domain.OpinionType;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.domain.OpinionSeverity;
@@ -59,13 +60,13 @@ public class OpinionController {
             + "- STRUCTURE：结构评审<br/><br/>"
             + "二、opinionType（意见类型）：<br/>"
             + "- REVIEW：评审意见<br/>"
-            + "- MUTUAL_CHECK_ITEM：互检单意见，必须同时传 sourceItemId，且只能关联具体检查项<br/>"
+            + "- MUTUAL_CHECK_ITEM：互检单意见，必须同时传 checkScene（检查单类型）和 sourceItemId，且只能关联具体检查项<br/>"
             + "- EXTRA：额外意见，不关联检查项<br/><br/>")
     ApiResponse<OpinionApplicationService.OpinionView> raise(@PathVariable long taskId, @Valid @RequestBody RaiseOpinionRequest request,
                                                                @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
         return ApiResponse.ok(opinionApplicationService.raise(new OpinionApplicationService.RaiseOpinionCommand(taskId, request.reviewRole(), request.opinionType(),
-                request.sourceItemId(), request.comment(), request.richText(), request.severity()), employeeNo, userName), traceId(servletRequest));
+                request.sourceItemId(), request.comment(), request.richText(), request.severity(), request.checkScene()), employeeNo, userName), traceId(servletRequest));
     }
 
     @PostMapping("/tasks/{taskId}/opinions/no-opinion")
@@ -163,6 +164,7 @@ public class OpinionController {
             @Schema(description = "意见专业，必须是当前人员在当前阶段获分配的评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
             @Schema(description = "REVIEW 评审意见；MUTUAL_CHECK_ITEM 互检单意见；EXTRA 额外意见", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionType opinionType,
             @Schema(description = "MUTUAL_CHECK_ITEM 必填：任务检查项实例 ID，不能传模板 ID；REVIEW、EXTRA 不允许传此字段") Long sourceItemId,
+            @Schema(description = "MUTUAL_CHECK_ITEM 必填，值为关联检查单的类型", allowableValues = {"PCB", "SCHEMATIC", "EMC", "PROCESS", "STRUCTURE"}) CheckScene checkScene,
             @Schema(description = "问题描述", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,
             @Schema(description = "富文本 HTML，可内嵌 data URI 图片；为空时使用 comment") String richText,
             @Schema(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微；不传默认 GENERAL") OpinionSeverity severity) { }

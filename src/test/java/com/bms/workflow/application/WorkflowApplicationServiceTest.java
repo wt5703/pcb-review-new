@@ -54,9 +54,10 @@ class WorkflowApplicationServiceTest {
     private final TaskArchiveApplicationService taskArchiveApplicationService = mock(TaskArchiveApplicationService.class);
     private final ReviewerWhitelistApplicationService reviewerWhitelistApplicationService = mock(ReviewerWhitelistApplicationService.class);
     private final ReviewMailNotificationApplicationService reviewMailNotificationApplicationService = mock(ReviewMailNotificationApplicationService.class);
+    private final StructureWorkflowApplicationService branches = mock(StructureWorkflowApplicationService.class);
     private final WorkflowApplicationService service = new WorkflowApplicationService(taskMapper, opinionMapper,
             fileMapper, checkItemApplicationService, flowMapper, outboxEventMapper, taskArchiveApplicationService,
-            reviewerWhitelistApplicationService, reviewMailNotificationApplicationService);
+            reviewerWhitelistApplicationService, reviewMailNotificationApplicationService, branches);
 
     @BeforeEach
     void allowActiveReviewerPersistence() {
@@ -141,9 +142,11 @@ class WorkflowApplicationServiceTest {
         when(taskMapper.update(any())).thenReturn(1);
 
         service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010");
+        org.mockito.Mockito.doThrow(new BusinessException(com.bms.common.ErrorCode.TASK_STATUS_CONFLICT, "结构子流程未完成，当前步骤：自检中"))
+                .when(branches).requireBranchesFinished(task);
         assertThatThrownBy(() -> service.transition(1001L,
                 new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), "BMS010"))
-                .hasMessageContaining("工艺或结构评审意见尚未全部确认通过");
+                .hasMessageContaining("结构子流程未完成");
         assertThat(task.getAssignedReviewerEmployeeNos()).isEqualTo("A,B");
         assertThat(task.getStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
     }
@@ -397,57 +400,17 @@ class WorkflowApplicationServiceTest {
     }
 
     @Test
-    void shouldRejectPcbMutualAssignmentWhenAProcessOpinionIsNotConfirmed() {
-        when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING));
-        ReviewOpinionRecord opinion = new ReviewOpinionRecord();
-        opinion.setReviewRole(ReviewRole.PROCESS); opinion.setOpinionType(OpinionType.REVIEW);
-        opinion.setStatus("PENDING_CONFIRMATION");
-        when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(opinion));
-
-        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), null, List.of()), "BMS010"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("工艺或结构评审意见尚未全部确认通过，不能开启互检单分配");
-    }
-
-    @Test
-    void shouldRejectPcbMutualAssignmentWhenOptionalReviewerHasNotSubmitted() {
+    void shouldRejectOpenPcbExpertOpinionEvenAfterOptionalBranchesAreFinished() {
         ReviewTaskRecord task = task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
-        task.setReviewerAssignments("PROCESS:BMS020");
-        when(taskMapper.findById(1001L)).thenReturn(task);
-        when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of());
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PROCESS")).thenReturn(List.of(designerFile()));
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "STRUCTURE")).thenReturn(List.of(designerFile()));
-        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), null, List.of()), "BMS010"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("工艺或结构评审意见尚未全部确认通过，不能开启互检单分配；以下评审人尚未确认提交：姓名未维护");
-    }
-
-    @Test
-    void shouldIgnorePcbReviewOpinionWhenStartingPcbMutualAssignment() {
-        ReviewTaskRecord task = task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
-        task.setReviewerAssignments("PROCESS:BMS020");
-        ReviewOpinionRecord noOpinion = new ReviewOpinionRecord();
-        noOpinion.setReviewRole(ReviewRole.PROCESS); noOpinion.setOpinionType(OpinionType.REVIEW);
-        noOpinion.setRaisedByEmployeeNo("BMS020");
-        noOpinion.setNoOpinion(true);
-        noOpinion.setStatus("CONFIRMED_PASS");
         ReviewOpinionRecord pendingPcbOpinion = new ReviewOpinionRecord();
         pendingPcbOpinion.setReviewRole(ReviewRole.PCB); pendingPcbOpinion.setOpinionType(OpinionType.REVIEW);
         pendingPcbOpinion.setStatus("PENDING_CONFIRMATION");
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(noOpinion, pendingPcbOpinion));
-        when(opinionMapper.findSubmissionsByTaskId(1001L)).thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.PROCESS, "BMS020")));
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PROCESS")).thenReturn(List.of(designerFile()));
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "STRUCTURE")).thenReturn(List.of(designerFile()));
-        ReviewFileRecord pcb = designerFile();
-        pcb.setUploadedStage(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name());
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PCB")).thenReturn(List.of(pcb));
-        when(taskMapper.update(any())).thenReturn(1);
-        when(flowMapper.nextId()).thenReturn(4L);
+        when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(pendingPcbOpinion));
 
-        WorkflowApplicationService.WorkflowView view = service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), null, List.of()), "BMS010");
-
-        assertThat(view.toStatus()).isEqualTo(TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT);
+        assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), "BMS010"))
+                .isInstanceOf(BusinessException.class).hasMessage("专家评审尚未全部完成");
+        verify(branches).requireBranchesFinished(task);
     }
 
     @Test
@@ -477,15 +440,18 @@ class WorkflowApplicationServiceTest {
     }
 
     @Test
-    void shouldRequireLatestProcessAndStructureFilesBeforePcbMutualAssignment() {
-        when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING));
+    void shouldRequireLatestPcbFileBeforePcbMutualAssignment() {
+        var task = task(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
+        task.setReviewRoles("PCB,PROCESS");
+        task.setReviewerAssignments("PCB:BMS020;PROCESS:BMS021");
+        when(taskMapper.findById(1001L)).thenReturn(task);
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of());
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "PROCESS")).thenReturn(List.of(designerFile()));
-        when(fileMapper.findLatestByTaskIdAndCategory(1001L, "STRUCTURE")).thenReturn(List.of());
+        when(opinionMapper.findSubmissionsByTaskId(1001L))
+                .thenReturn(List.of(new ReviewSubmissionRecord(TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB, "BMS020")));
 
         assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), null, List.of()), "BMS010"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("请先上传结构图文件");
+                .hasMessage("请由设计者在当前评审阶段上传最新的 PCB 文件");
     }
 
     @Test

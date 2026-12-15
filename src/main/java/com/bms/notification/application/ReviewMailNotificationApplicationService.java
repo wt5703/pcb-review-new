@@ -14,7 +14,7 @@ import com.bms.task.domain.ReviewTask;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewOptions;
 import com.bms.task.domain.TaskReviewerAssignment;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;

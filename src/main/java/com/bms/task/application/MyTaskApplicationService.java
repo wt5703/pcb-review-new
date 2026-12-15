@@ -8,12 +8,13 @@ import com.bms.review.infrastructure.TaskSubmissionRecord;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.task.domain.MyTaskAction;
 import com.bms.task.domain.ReviewType;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
+import com.bms.workflow.application.TaskStatusView;
+import com.bms.workflow.application.WorkflowStateViewService;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ExpertReviewAssignments;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.stereotype.Service;
@@ -34,7 +35,7 @@ import java.time.LocalDateTime;
  */
 @Service
 public class MyTaskApplicationService {
-    private final TaskStatusViewService statusViews;
+    private final WorkflowStateViewService statusViews;
     private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
     private final ReviewTaskMapper taskMapper;
@@ -52,7 +53,7 @@ public class MyTaskApplicationService {
     public MyTaskApplicationService(ReviewTaskMapper taskMapper, TaskAssignmentAccessMapper assignmentAccessMapper,
                                     ReviewOpinionMapper opinionMapper,
                                     ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
-                                    TaskStatusViewService statusViews,
+                                    WorkflowStateViewService statusViews,
                                     com.bms.workflow.application.StructureWorkflowApplicationService branches) {
         this.taskMapper = taskMapper;
         this.assignmentAccessMapper = assignmentAccessMapper;
@@ -118,7 +119,7 @@ public class MyTaskApplicationService {
     private boolean hasPendingReview(ReviewTaskRecord task, String employeeNo, List<ReviewSubmissionRecord> submissions) {
         TaskStatus stage = TaskStatus.valueOf(task.getStatus());
         if (stage == TaskStatus.PCB_EXPERT_REVIEWING || stage == TaskStatus.SCHEMATIC_REVIEWING) {
-            return ExpertReviewAssignments.roles(task, employeeNo).stream()
+            return task.expertReviewAssignments().roles(employeeNo).stream()
                     .anyMatch(role -> submissions.stream().noneMatch(s -> s.matches(stage, role, employeeNo)));
         }
         return submissions.stream().noneMatch(s -> s.reviewStage() == stage && employeeNo.equals(s.reviewerEmployeeNo()));
@@ -215,8 +216,7 @@ public class MyTaskApplicationService {
         if ((task.workflowReviewType() == ReviewType.SCHEMATIC
                 && (status == TaskStatus.MUTUAL_CHECK_REVIEWING || status == TaskStatus.SCHEMATIC_REVIEWING))
                 || (task.workflowReviewType() == ReviewType.PCB
-                && (status == TaskStatus.PCB_EXPERT_REVIEWING || status == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING && !task.usesPcbBranches()
-                || status==TaskStatus.MUTUAL_CHECK_REVIEWING))) {
+                && (status == TaskStatus.PCB_EXPERT_REVIEWING || status == TaskStatus.MUTUAL_CHECK_REVIEWING))) {
             actions.add(MyTaskAction.SUBMIT_WORKFLOW);
         }
     }

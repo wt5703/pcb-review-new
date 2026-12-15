@@ -49,9 +49,9 @@ public class PcbScrapController {
 
     @PostMapping
     @Operation(summary = "创建 PCB 报废任务", description = "计划或研发人员提交后进入研发审核。")
-    ApiResponse<TaskView> create(@Valid @RequestBody PcbScrapMaterial request,
+    ApiResponse<TaskView> create(@Valid @RequestBody MaterialRequest request,
                                  @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servlet) {
-        return ApiResponse.ok(service.create(request, employeeNo), traceId(servlet));
+        return ApiResponse.ok(service.create(request.toMaterial(), employeeNo), traceId(servlet));
     }
 
     @GetMapping
@@ -81,7 +81,7 @@ public class PcbScrapController {
     @Operation(summary = "发起人修改后重新提交被退回的任务")
     ApiResponse<TaskView> resubmit(@PathVariable long id, @Valid @RequestBody ResubmitRequest request,
                                    @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servlet) {
-        return ApiResponse.ok(service.resubmit(id, request.version(), request.material(), employeeNo), traceId(servlet));
+        return ApiResponse.ok(service.resubmit(id, request.version(), request.material().toMaterial(), employeeNo), traceId(servlet));
     }
 
     @PostMapping(value = "/{id}/return-slip", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -115,7 +115,26 @@ public class PcbScrapController {
     record ReviewRequest(@NotNull @PositiveOrZero Long version, @NotNull Decision decision,
                          @Size(max = 2000) String comment) { }
 
-    record ResubmitRequest(@NotNull @PositiveOrZero Long version, @NotNull @Valid PcbScrapMaterial material) { }
+    record ResubmitRequest(@NotNull @PositiveOrZero Long version, @NotNull @Valid MaterialRequest material) { }
+
+    record MaterialRequest(
+            @NotBlank @Size(max = 100) String materialNo,
+            @NotBlank @Size(max = 100) String boardPositionNo,
+            @NotBlank @Size(max = 2000) String scrapReason,
+            @NotNull @PositiveOrZero Long stockQuantity,
+            @NotBlank @Size(max = 200) String storageLocation,
+            @NotBlank @Size(max = 200) String projectName,
+            @NotBlank @Size(max = 100) String boardVersion,
+            @NotBlank @Size(max = 100) String materialStatus,
+            @NotBlank @Size(max = 200) String boardSupplier,
+            @NotBlank @Size(max = 200) String handlingMethod,
+            @NotBlank @Size(max = 100) String scrapType) {
+
+        PcbScrapMaterial toMaterial() {
+            return new PcbScrapMaterial(materialNo, boardPositionNo, scrapReason, stockQuantity, storageLocation,
+                    projectName, boardVersion, materialStatus, boardSupplier, handlingMethod, scrapType);
+        }
+    }
 
     record FinishRequest(@NotNull @PositiveOrZero Long version) { }
 }

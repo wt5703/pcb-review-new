@@ -6,7 +6,6 @@ import com.bms.file.domain.FileCategory;
 import com.bms.review.application.OpinionApplicationService;
 import com.bms.review.domain.*;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
-import com.bms.task.application.*;
 import com.bms.task.domain.*;
 import com.bms.task.infrastructure.*;
 import com.bms.workflow.domain.WorkflowAction;
@@ -34,12 +33,12 @@ class ParallelWorkflowIntegrationTest {
     @Autowired WorkflowApplicationService workflow;
     @Autowired OpinionApplicationService opinions;
     @Autowired FileApplicationService files;
-    @Autowired TaskStatusViewService statuses;
+    @Autowired WorkflowStateViewService statuses;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
 
     private void task(ReviewType type,TaskStatus status,String roles,String assignments,String active) {
-        var task=new ReviewTaskRecord(); task.setId(ID); task.setOptionalWorkflowVersion(2); task.setReviewType(type.name());
+        var task=new ReviewTaskRecord(); task.setId(ID); task.setReviewType(type.name());
         task.setTaskName("并行评审验证"); task.setProjectName("测试项目"); task.setDesignerEmployeeNo(DESIGNER); task.setDesignerName("设计者");
         task.setDesignName("设计图"); task.setPcbType("BMU"); task.setExpectedCompletedDate(LocalDate.now().plusDays(2));
         task.setExpertLeaderEmployeeNo(LEADER); task.setExpertLeaderName("组长"); task.setStatus(status.name()); task.setVersion(0L);
@@ -86,17 +85,19 @@ class ParallelWorkflowIntegrationTest {
         complete(ReviewRole.HARDWARE,"BMS006");
         assertThatThrownBy(()->step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER)).hasMessageContaining("请设计者上传最终版-F原理图");
         upload(FileCategory.HARDWARE); step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER);
-        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER);
+        assertThatThrownBy(() -> workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER))
+                .hasMessageContaining("原理图硬件专家检查单只允许分配一名专家");
+        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003")))), MANAGER);
         assertThat(tasks.findById(ID).getReviewerAssignments()).contains("EMC:BMS009");
         assertBranches("HARDWARE:REVIEWING","EMC:REVIEWING");
         // EXTRA 同样阻塞评审完成；撤回后不再阻塞。
         var extra=opinions.raise(new OpinionApplicationService.RaiseOpinionCommand(ID,ReviewRole.EMC,OpinionType.EXTRA,null,
-                "EMC额外意见","EMC额外意见",OpinionSeverity.GENERAL),"BMS009","EMC专家");
+                "EMC额外意见","EMC额外意见",OpinionSeverity.GENERAL, null),"BMS009","EMC专家");
         assertThatThrownBy(()->complete(ReviewRole.EMC,"BMS009")).isInstanceOf(BusinessException.class);
         opinions.withdraw(extra.id(),new OpinionApplicationService.WithdrawOpinionCommand("撤回重复问题"),"BMS009");
-        complete(ReviewRole.EMC,"BMS009"); complete(ReviewRole.HARDWARE,"BMS003");
+        complete(ReviewRole.EMC,"BMS009");
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).isInstanceOf(BusinessException.class);
-        complete(ReviewRole.HARDWARE,"BMS007"); assertBranches("HARDWARE:FINISHED","EMC:FINISHED");
+        complete(ReviewRole.HARDWARE,"BMS003"); assertBranches("HARDWARE:FINISHED","EMC:FINISHED");
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).hasMessageContaining("请设计者上传最终版-F原理图");
         upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
         assertThat(statuses.forTask(ID)).singleElement().satisfies(s->assertThat(s.statusName()).isEqualTo("待审核"));

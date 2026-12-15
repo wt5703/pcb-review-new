@@ -1,6 +1,8 @@
-package com.bms.task.domain;
+package com.bms.task.infrastructure;
 
 import com.bms.review.domain.ReviewRole;
+import com.bms.task.domain.TaskReviewOptions;
+import com.bms.task.domain.TaskReviewerAssignment;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -121,19 +123,4 @@ public final class TaskReviewerAssignmentCodec {
         return result.stream().distinct().toList();
     }
 
-    /** 兼容升级前分开的工艺/结构抄送字段。 */
-    public static List<TaskReviewOptions.CcRecipient> decodeCcRecipients(String process, String structure) {
-        List<TaskReviewOptions.CcRecipient> result = new ArrayList<>();
-        if (process != null) {
-            for (String employeeNo : process.split(",")) {
-                if (!employeeNo.isBlank()) result.add(new TaskReviewOptions.CcRecipient("PROCESS", employeeNo));
-            }
-        }
-        if (structure != null) {
-            for (String employeeNo : structure.split(",")) {
-                if (!employeeNo.isBlank()) result.add(new TaskReviewOptions.CcRecipient("STRUCTURE", employeeNo));
-            }
-        }
-        return result.stream().distinct().toList();
-    }
 }

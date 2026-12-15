@@ -7,7 +7,7 @@ import com.bms.review.infrastructure.ReviewOpinionMapper;
 import com.bms.task.domain.MyTaskAction;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskReviewerAssignment;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.domain.TaskStatus;
 import com.bms.review.domain.ReviewRole;
 import com.bms.task.infrastructure.ReviewTaskMapper;
@@ -32,8 +32,10 @@ class MyTaskApplicationServiceTest {
     private final TaskAssignmentAccessMapper assignmentAccessMapper = mock(TaskAssignmentAccessMapper.class);
     private final ReviewOpinionMapper opinionMapper = mock(ReviewOpinionMapper.class);
     private final ReviewerWhitelistApplicationService reviewerWhitelistApplicationService = mock(ReviewerWhitelistApplicationService.class);
+    private final com.bms.workflow.application.StructureWorkflowApplicationService branches =
+            mock(com.bms.workflow.application.StructureWorkflowApplicationService.class);
     private final MyTaskApplicationService service = new MyTaskApplicationService(taskMapper, assignmentAccessMapper, opinionMapper,
-            reviewerWhitelistApplicationService);
+            reviewerWhitelistApplicationService, null, branches);
 
     @Test
     void shouldFilterAndPageMyTasksAndExposeDesignerActions() {
@@ -194,6 +196,7 @@ class MyTaskApplicationServiceTest {
         ReviewTaskRecord expertReviewTask = task(1L, "BMS010", TaskStatus.PCB_EXPERT_REVIEWING);
         ReviewTaskRecord processStructureReviewTask = task(2L, "BMS010", TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING);
         when(taskMapper.findAllUnfinished()).thenReturn(List.of(expertReviewTask, processStructureReviewTask));
+        when(branches.actions(processStructureReviewTask, "BMS010")).thenReturn(java.util.Set.of(MyTaskAction.SUBMIT_WORKFLOW));
 
         List<MyTaskApplicationService.MyTaskView> tasks = service.list("BMS010");
 

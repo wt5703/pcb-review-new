@@ -9,7 +9,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import com.bms.review.domain.OpinionSeverity;
 import com.bms.review.domain.OpinionStatus;
 import com.bms.review.domain.ReplyType;
+import com.bms.review.domain.ReviewCompletedEvent;
 import com.bms.review.domain.ReviewRole;
+import com.bms.review.domain.CheckScene;
 import com.bms.review.infrastructure.OpinionConfirmationRecord;
 import com.bms.review.infrastructure.OpinionReplyRecord;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
@@ -18,7 +20,7 @@ import com.bms.review.infrastructure.TaskCheckItemMapper;
 import com.bms.task.domain.ReviewType;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.domain.TaskReviewerAssignment;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.springframework.stereotype.Service;
@@ -80,11 +82,14 @@ public class OpinionApplicationService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见必须关联具体检查项，不能关联类别");
             if (item.getReviewRole() != null && item.getReviewRole() != command.reviewRole())
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与关联检查单不一致");
+            TaskCheckItemApplicationService.validateCheckType(task, item, command.checkScene());
+            if (command.checkScene().reviewRole() != command.reviewRole())
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与互检单类型不一致");
             if ("EXPERT_REVIEW".equals(item.getCheckScene())) {
                 TaskStatus expectedStage = task.workflowReviewType() == ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.SCHEMATIC_REVIEWING;
                 if (!expectedStage.name().equals(task.getStatus()))
                     throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不能关联专家检查单");
-                if (!operatorEmployeeNo.equals(item.getCheckerEmployeeNo()) || command.reviewRole() != item.getReviewRole())
+                if (!task.expertReviewAssignments().isChecklistOwner(item.getReviewRole(), operatorEmployeeNo))
                     throw new BusinessException(ErrorCode.FORBIDDEN, "只能关联本人当前评审角色的检查项");
             } else if (!"MAIN".equals(item.getCheckScene())) {
                 branches.requireCheckWriter(task, item, operatorEmployeeNo);
@@ -94,7 +99,7 @@ public class OpinionApplicationService {
             } else if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "工艺结构阶段须关联对应分支的检查项");
             }
-        } else if (command.sourceItemId() != null) {
+        } else if (command.sourceItemId() != null || command.checkScene() != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审意见不关联检查项，请使用互检单意见类型");
         }
         ReviewOpinionRecord record = new ReviewOpinionRecord();
@@ -253,7 +258,8 @@ public class OpinionApplicationService {
         opinionMapper.insertConfirmation(confirmation);
         updateStatus(opinion, command.passed() ? OpinionStatus.CONFIRMED_PASS : OpinionStatus.CONFIRMED_REJECTED);
         if (command.passed() && opinion.getOpinionType() == OpinionType.MUTUAL_CHECK_ITEM) {
-            if (opinion.getSourceItemId() == null || taskCheckItemMapper.markConfirmedPass(opinion.getTaskId(), opinion.getSourceItemId()) != 1) {
+            if (opinion.getSourceItemId() == null || taskCheckItemMapper.markConfirmedPass(opinion.getTaskId(), opinion.getSourceItemId()) != 1
+                    && taskCheckItemMapper.findSnapshot(opinion.getTaskId(), opinion.getSourceItemId()) == null) {
                 throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "意见对应的互检项不存在");
             }
         }
@@ -442,7 +448,7 @@ public class OpinionApplicationService {
     private List<ReviewRole> activeRolesForReviewer(ReviewTaskRecord task, String reviewer) {
         TaskStatus stage = TaskStatus.valueOf(task.getStatus());
         if (stage == TaskStatus.PCB_EXPERT_REVIEWING || stage == TaskStatus.SCHEMATIC_REVIEWING)
-            return com.bms.review.domain.ExpertReviewAssignments.roles(task, reviewer);
+            return task.expertReviewAssignments().roles(reviewer);
         if (stage == TaskStatus.MUTUAL_CHECK_REVIEWING) {
             var reviewers = TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getMutualCheckReviewerEmployeeNos());
             if (reviewers.isEmpty()) reviewers = TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos());
@@ -452,20 +458,7 @@ public class OpinionApplicationService {
             return List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE).stream()
                     .filter(r -> branches.requiredReviewers(task, r).contains(reviewer)).toList();
         }
-        List<ReviewRole> stageRoles = switch (stage) {
-            case PCB_PROCESS_STRUCTURE_REVIEWING -> List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE).stream()
-                    .filter(r -> branches.find(task.getId(), r == ReviewRole.PROCESS ? "PROCESS" : "STRUCTURE") != null).toList();
-            default -> List.of();
-        };
-        var assignments = TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments());
-        if (!assignments.isEmpty()) return assignments.stream().filter(a -> a.reviewerEmployeeNos().contains(reviewer))
-                .map(TaskReviewerAssignment::reviewRole).filter(stageRoles::contains).distinct().toList();
-        if (!reviewer.equals(task.getExpertLeaderEmployeeNo())
-                && !TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(task.getAssignedReviewerEmployeeNos()).contains(reviewer)) return List.of();
-        String configured = task.getReviewRoles();
-        if (configured != null && !configured.isBlank()) return stageRoles.stream()
-                .filter(r -> java.util.Arrays.stream(configured.split(",")).anyMatch(v -> v.trim().equals(r.name()))).toList();
-        return stageRoles;
+        return List.of();
     }
 
     private boolean isClosedPassedOpinion(ReviewOpinionRecord opinion) {
@@ -512,7 +505,8 @@ public class OpinionApplicationService {
     }
 
     public record RaiseOpinionCommand(long taskId, ReviewRole reviewRole, OpinionType opinionType, Long sourceItemId,
-                                      String comment, String richText, OpinionSeverity severity) { }
+                                      String comment, String richText, OpinionSeverity severity,
+                                      CheckScene checkScene) { }
     public record UpdateOpinionCommand(String comment, String richText, OpinionSeverity severity) { }
     public record ReplyOpinionCommand(ReplyType replyType, String reason) {
     }

@@ -13,6 +13,8 @@ import com.bms.task.domain.TaskReviewOptions;
 import com.bms.task.domain.TaskStatus;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
+import com.bms.workflow.application.TaskStatusView;
+import com.bms.workflow.application.WorkflowStateViewService;
 import com.bms.workflow.domain.WorkflowAction;
 import com.bms.workflow.infrastructure.TaskFlowMapper;
 import com.bms.workflow.infrastructure.TaskFlowRecord;
@@ -20,7 +22,7 @@ import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
 import com.bms.task.domain.TaskReviewerAssignment;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,7 +46,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class TaskApplicationService {
-    private final TaskStatusViewService statusViews;
+    private final WorkflowStateViewService statusViews;
     private final UserCenterDictionaryClient dictionaryClient;
     private final ReviewTaskMapper taskMapper;
     private final TaskFlowMapper flowMapper;
@@ -67,7 +69,7 @@ public class TaskApplicationService {
                                   ReviewerWhitelistApplicationService reviewerWhitelistApplicationService,
                                   ReviewMailNotificationApplicationService reviewMailNotificationApplicationService,
                                   FileApplicationService fileApplicationService, ReviewFileMapper reviewFileMapper,
-                                  TaskStatusViewService statusViews, UserCenterDictionaryClient dictionaryClient) {
+                                  WorkflowStateViewService statusViews, UserCenterDictionaryClient dictionaryClient) {
         this.taskMapper = taskMapper;
         this.flowMapper = flowMapper;
         this.reviewerWhitelistApplicationService = reviewerWhitelistApplicationService;
@@ -279,7 +281,6 @@ public class TaskApplicationService {
                 command.designerEmployeeNo(), command.designerName(), command.designName(), command.pcbType(), command.expectedCompletedDate(),
                 command.expertLeaderEmployeeNo(), command.expertLeaderName(), command.reviewRoles(), command.reviewerAssignments(), command.reviewDescription(), command.reviewOptions());
         ReviewTaskRecord record = toTaskRecord(task);
-        record.setOptionalWorkflowVersion(2);
         if (taskMapper.insert(record) != 1 || record.getId() == null) {
             throw new BusinessException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "保存评审任务失败");
         }
@@ -597,12 +598,8 @@ public class TaskApplicationService {
                 .filter(role -> !rolesAssignedByHardwareManager.contains(role))
                 .collect(Collectors.toSet());
         if (!reviewersByRole.keySet().equals(rolesRequiringCreationAssignment)
-                || reviewersByRole.values().stream().anyMatch(List::isEmpty)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每个已勾选的评审角色都必须选择至少一名专家");
-        }
-        if (reviewersByRole.containsKey(ReviewRole.STRUCTURE)
-                && reviewersByRole.get(ReviewRole.STRUCTURE).size() != 1) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构评审只允许选择一名结构工程师");
+                || reviewersByRole.values().stream().anyMatch(people -> people.size() != 1)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每种检查单只允许分配一名对应评审人员");
         }
         for (ReviewRole role : rolesRequiringCreationAssignment) {
             Set<String> whitelistEmployeeNos = reviewerWhitelistApplicationService.listAssignableUsers(

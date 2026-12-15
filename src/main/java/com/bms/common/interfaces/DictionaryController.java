@@ -63,12 +63,12 @@ public class DictionaryController {
                                       @Schema(description = "三种意见类型") List<DictionaryItem> opinionTypes) { }
 
     @GetMapping("/pcb-branch-options")
-    @Operation(summary="查询工艺结构分支字典", description="模板类型独立于任务类型；结构自检和互检共用 STRUCTURE 模板，检查结果按 checkScene、人员和轮次隔离。")
+    @Operation(summary="查询工艺结构分支字典", description="结构自检使用 STRUCTURE_SELF，结构互检使用 STRUCTURE。检查结果按场景、人员和轮次隔离。")
     public ApiResponse<BranchOptionsView> pcbBranchOptions(HttpServletRequest request) {
         return ApiResponse.ok(new BranchOptionsView(
                 List.of(new DictionaryItem("PCB","PCB互检"), new DictionaryItem("SCHEMATIC","原理图互检"),
-                        new DictionaryItem("PROCESS","工艺自检"), new DictionaryItem("STRUCTURE","结构检查单"),
-                        new DictionaryItem("EMC","EMC评审")),
+                        new DictionaryItem("PROCESS","工艺自检"), new DictionaryItem("STRUCTURE","结构互检"),
+                        new DictionaryItem("EMC","EMC评审"), new DictionaryItem("STRUCTURE_SELF","结构自检")),
                 List.of(new DictionaryItem("MAIN","PCB/原理图互检"), new DictionaryItem("EXPERT_REVIEW","专家按角色填写检查单"), new DictionaryItem("PROCESS_SELF","工艺自检"),
                         new DictionaryItem("STRUCTURE_SELF","结构自检"), new DictionaryItem("STRUCTURE_MUTUAL","结构互检")),
                 List.of(new DictionaryItem("NOT_STARTED","未开启"), new DictionaryItem("PENDING_RESTART","待设计者上传文件"), new DictionaryItem("SELF_CHECK","评审中"),

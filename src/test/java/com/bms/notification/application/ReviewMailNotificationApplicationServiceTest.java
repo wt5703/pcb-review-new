@@ -262,8 +262,7 @@ class ReviewMailNotificationApplicationServiceTest {
                 "PCB:P1;PROCESS:P1;HARDWARE:P1");
         // 人工选择的普通白名单人员参与全部邮件；未选中的 STRUCTURE-LEADER 不自动加入。
         task.setReviewRoles("PCB,PROCESS,STRUCTURE");
-        task.setProcessCcEmployeeNos("CC1");
-        task.setStructureCcEmployeeNos("CC2");
+        task.setCcEmployeeNos("PROCESS:CC1;STRUCTURE:CC2");
         when(whitelistMapper.findActiveByEmployeeNos(List.of("CC1", "CC2"))).thenReturn(List.of(
                 user(205L, "CC1", "工艺抄送人", "process-copy@example.com"),
                 user(206L, "CC2", "结构抄送人", "structure-copy@example.com")));
@@ -298,7 +297,7 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("C")).thenReturn(structure);
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(emc, structure, remaining));
         var task = task(1L, "PCB", "BMS", "PCB:A;EMC:B,C;STRUCTURE:D");
-        task.setStructureCcEmployeeNos("C,D");
+        task.setCcEmployeeNos("STRUCTURE:C;STRUCTURE:D");
         when(whitelistMapper.findActiveByEmployeeNos(List.of("C", "D"))).thenReturn(List.of(structure, remaining));
         service.enqueueTaskCreated(task);
 

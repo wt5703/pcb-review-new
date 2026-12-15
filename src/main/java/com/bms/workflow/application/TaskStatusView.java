@@ -1,4 +1,4 @@
-package com.bms.task.application;
+package com.bms.workflow.application;
 
 import com.bms.review.domain.ReviewRole;
 import io.swagger.v3.oas.annotations.media.Schema;

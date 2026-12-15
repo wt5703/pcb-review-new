@@ -90,7 +90,7 @@ public class WorkflowController {
             @Valid @RequestBody StructureTransitionRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         branches.transitionStructure(taskId, request.reviewerEmployeeNos(), employeeNo);
-        return ApiResponse.ok(new BranchProgressView(branches.version(taskId), branches.views(taskId)), traceId(servletRequest));
+        return ApiResponse.ok(new BranchProgressView(branches.views(taskId)), traceId(servletRequest));
     }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/withdraw", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -159,8 +159,14 @@ public class WorkflowController {
     }
 
     /** 结构分支返回的当前版本和各分支状态。 */
-    record BranchProgressView(@Schema(description="可选分支流程版本，1历史，2新版") int version,
-            @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.StructureWorkflowApplicationService.BranchView> branches) { }
+    record BranchProgressView(@Schema(description="API 兼容字段，固定返回 2") int version,
+            @Schema(description="当前已开启的工艺和结构分支") List<com.bms.workflow.application.StructureWorkflowApplicationService.BranchView> branches) {
+        private static final int RESPONSE_VERSION = 2;
+
+        BranchProgressView(List<com.bms.workflow.application.StructureWorkflowApplicationService.BranchView> branches) {
+            this(RESPONSE_VERSION, branches);
+        }
+    }
 
     record ReturnTargetView(
             @Schema(description = "状态编码，执行退回时用作 targetStatus", example = "PENDING_INITIATION") TaskStatus status,

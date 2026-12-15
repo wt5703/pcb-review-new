@@ -1,5 +1,7 @@
 package com.bms.review.application;
 
+import com.bms.identity.infrastructure.UserCenterDictionaryClient;
+
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.ReviewerWhitelistMapper;
@@ -28,7 +30,8 @@ import static org.mockito.Mockito.when;
 class ReviewerWhitelistApplicationServiceTest {
     private final ReviewerWhitelistMapper whitelistMapper = mock(ReviewerWhitelistMapper.class);
     private final UserCenterUserProfileClient userProfileClient = mock(UserCenterUserProfileClient.class);
-    private final ReviewerWhitelistApplicationService service = new ReviewerWhitelistApplicationService(whitelistMapper, userProfileClient);
+    private final UserCenterDictionaryClient dictionaryClient = mock(UserCenterDictionaryClient.class);
+    private final ReviewerWhitelistApplicationService service = new ReviewerWhitelistApplicationService(whitelistMapper, userProfileClient, dictionaryClient);
 
     @BeforeEach
     void mockUserCenter() {
@@ -122,10 +125,13 @@ class ReviewerWhitelistApplicationServiceTest {
         when(whitelistMapper.countByKeyword("")).thenReturn(2L);
         when(whitelistMapper.findPageByKeyword("", 0, 1)).thenReturn(List.of(hardware));
         when(whitelistMapper.findRolesByEmployeeNos(List.of("BMS002"))).thenReturn(List.of(hardware, emc));
+        when(dictionaryClient.findName(UserCenterDictionaryClient.REVIEW_ROLE, "EMC")).thenReturn("电磁兼容评审");
         var page = service.listPage(new ReviewerWhitelistApplicationService.ReviewerWhitelistQuery(null, 1, 1));
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).hasSize(1);
-        assertThat(page.items().get(0).reviewRoles()).containsExactlyInAnyOrder(ReviewRole.HARDWARE, ReviewRole.EMC);
+        assertThat(page.items().get(0).reviewRoles()).containsExactlyInAnyOrder(
+                new ReviewerWhitelistApplicationService.ReviewRoleView("HARDWARE", ReviewRole.HARDWARE.displayName()),
+                new ReviewerWhitelistApplicationService.ReviewRoleView("EMC", "电磁兼容评审"));
         assertThat(page.items().get(0).roles()).containsExactly("PCB-LEADER", "PLAIN-USER");
     }
 

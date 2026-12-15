@@ -53,7 +53,7 @@ class TaskCheckItemApplicationServiceTest {
         when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(), List.of(materialized));
         when(taskCheckItemMapper.nextId()).thenReturn(51L);
 
-        List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null);
+        List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
 
         assertThat(items).extracting(item -> item.category().itemName()).containsExactly("线距检查");
         verify(taskCheckItemMapper).insert(any(TaskCheckItemRecord.class));
@@ -252,7 +252,7 @@ class TaskCheckItemApplicationServiceTest {
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L))).thenReturn(List.of(template(30L, "结束时的类别"),
                 template(31L, "结束时的线距检查")));
 
-        List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null);
+        List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
 
         assertThat(items).extracting(item -> item.category().itemName()).containsExactly("结束时的类别");
         assertThat(items.get(0).items()).extracting(TaskCheckItemApplicationService.CheckItemListItemView::itemName).containsExactly("结束时的线距检查");
@@ -270,7 +270,7 @@ class TaskCheckItemApplicationServiceTest {
         CheckItemTemplateRecord root = template(100L, "通用");
         root.setParentId(null);
         when(templateMapper.findAll(null)).thenReturn(List.of(root));
-        var result = service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null);
+        var result = service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
         assertThat(result.get(0).category().id()).isEqualTo(100L);
         assertThat(result.get(0).items().get(0).id()).isEqualTo(41L);
         assertThat(result.get(0).items().get(0).items().get(0).id()).isEqualTo(51L);
@@ -288,14 +288,14 @@ class TaskCheckItemApplicationServiceTest {
         CheckItemTemplateRecord root = template(100L, "通用");
         root.setParentId(null);
         when(templateMapper.findEnabledByReviewType("PCB")).thenReturn(List.of(root));
-        assertThat(service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null).get(0).category().id()).isEqualTo(100L);
+        assertThat(service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null).get(0).category().id()).isEqualTo(100L);
         verify(templateMapper, never()).findAll(null);
 
         TaskCheckItemRecord leaf = item(61L, 32L);
         leaf.setParentId(51L);
         when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, child, leaf));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L, 32L))).thenReturn(List.of(template(30L, "Sheet"), template(31L, "大类"), template(32L, "小类")));
-        var result = service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null);
+        var result = service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
         assertThat(result.get(0).category().id()).isEqualTo(41L);
         assertThat(result.get(0).items().get(0).items().get(0).id()).isEqualTo(61L);
         verify(taskCheckItemMapper, never()).insert(any());
@@ -321,7 +321,7 @@ class TaskCheckItemApplicationServiceTest {
         newItem.setParentId(100L);
         when(templateMapper.findEnabledByReviewType("PCB")).thenReturn(List.of(newItem, newRoot));
         when(taskCheckItemMapper.nextId()).thenReturn(200L, 201L);
-        service.list(1001L, com.bms.review.domain.CheckScene.MAIN, null, null, null);
+        service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
         verify(taskCheckItemMapper).deleteUnfilledSnapshot(1001L, 52L);
         verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 51L);
         verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 41L);

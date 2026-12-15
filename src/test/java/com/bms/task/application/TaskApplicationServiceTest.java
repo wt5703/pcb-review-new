@@ -125,7 +125,7 @@ class TaskApplicationServiceTest {
     void shouldOnlyActivatePcbAndEmcReviewersWhenPcbTaskIsSubmitted() {
         ReviewTaskRecord task = record(101L, "BMS PCB评审", TaskStatus.DRAFT, 0L);
         task.setReviewRoles("PCB,EMC,PROCESS,STRUCTURE");
-        task.setProcessCcEmployeeNos("CC1"); task.setStructureCcEmployeeNos("CC1");
+        task.setCcEmployeeNos("PROCESS:CC1;STRUCTURE:CC1");
         when(reviewerWhitelistApplicationService.findByEmployeeNo("CC1")).thenReturn(
                 new ReviewerWhitelistApplicationService.WhitelistPersonView("CC1", "抄送人", "cc@example.com", null, null));
         task.setReviewerAssignments("PCB:BMS011;EMC:BMS012;PROCESS:BMS013;STRUCTURE:BMS014");

@@ -30,7 +30,8 @@ class FileApplicationServiceTest {
     private final ReviewFileMapper fileMapper = mock(ReviewFileMapper.class);
     private final ReviewTaskMapper taskMapper = mock(ReviewTaskMapper.class);
     private final ResourceServiceClient resourceServiceClient = mock(ResourceServiceClient.class);
-    private final FileApplicationService service = new FileApplicationService(fileMapper, taskMapper, resourceServiceClient);
+    private final FileApplicationService service = new FileApplicationService(fileMapper, taskMapper, resourceServiceClient,
+            mock(com.bms.workflow.application.StructureWorkflowApplicationService.class));
 
     @Test
     void shouldReportFailureWhenALaterGroupFailsToUpload() {

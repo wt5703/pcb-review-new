@@ -91,14 +91,16 @@ class OpinionClassificationIntegrationTest {
         tasks.insert(task()); template(role, 19600L);
         long itemId = expertItem(role);
         mvc.perform(put("/tasks/{id}/check-items/batch/save", TASK).header("userId", reviewer(role)).header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"" + ExpertReviewAssignments.templateType(role)
+                                + "\",\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
                 .andExpect(status().isOk());
         mvc.perform(get("/tasks/{id}/opinions", TASK).header("userId", "BMS010").param("reviewRole", role.name()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(post("/tasks/{id}/opinions/no-opinion", TASK).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"" + role.name() + "\",\"opinionType\":\"REVIEW\"}").header("userId", reviewer(role)).header("userName", "专家"))
                 .andExpect(status().isConflict());
         String response = mvc.perform(put("/tasks/{id}/check-items/batch", TASK).header("userId", reviewer(role)).header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\",\"comment\":\"不合格\"}]}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"" + ExpertReviewAssignments.templateType(role)
+                                + "\",\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\",\"comment\":\"不合格\"}]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].opinion.reviewRole").value(role.name()))
                 .andExpect(jsonPath("$.data[0].opinion.opinionType").value("MUTUAL_CHECK_ITEM"))
                 .andReturn().getResponse().getContentAsString();
@@ -112,7 +114,7 @@ class OpinionClassificationIntegrationTest {
         assertThat(checks.findByTaskIdAndId(TASK, itemId).getCheckResult()).isEqualTo("PASS");
         assertThat(opinions.findByTaskId(TASK)).hasSize(1);
         mvc.perform(put("/tasks/{id}/check-items/{itemId}", TASK, itemId).header("userId", "BMS006").header("userName", "其他专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"PASS\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"" + ExpertReviewAssignments.templateType(role) + "\",\"result\":\"PASS\"}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -122,10 +124,10 @@ class OpinionClassificationIntegrationTest {
         long emcItem = expertItem(ReviewRole.EMC), hardwareItem = expertItem(ReviewRole.HARDWARE);
         assertThat(emcItem).isNotEqualTo(hardwareItem);
         mvc.perform(post("/tasks/{id}/opinions", TASK).header("userId", "BMS003").header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"EMC\",\"opinionType\":\"MUTUAL_CHECK_ITEM\",\"sourceItemId\":" + hardwareItem + ",\"comment\":\"不能关联其他专业\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"EMC\",\"opinionType\":\"MUTUAL_CHECK_ITEM\",\"checkScene\":\"EMC\",\"sourceItemId\":" + hardwareItem + ",\"comment\":\"不能关联其他专业\"}"))
                 .andExpect(status().isBadRequest());
         mvc.perform(put("/tasks/{id}/check-items/{itemId}", TASK, emcItem).header("userId", "BMS003").header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"FAIL\",\"comment\":\"EMC检查项问题\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"EMC\",\"result\":\"FAIL\",\"comment\":\"EMC检查项问题\"}"))
                 .andExpect(status().isOk());
         mvc.perform(post("/tasks/{id}/opinions", TASK).header("userId", "BMS003").header("userName", "专家")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"EMC\",\"opinionType\":\"REVIEW\",\"comment\":\"额外意见\"}"))
@@ -145,7 +147,7 @@ class OpinionClassificationIntegrationTest {
         mvc.perform(get("/tasks/{id}/opinions/summary", TASK).param("reviewRole", "HARDWARE"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.unsubmittedReviewers.length()").value(1));
         mvc.perform(put("/tasks/{id}/check-items/{itemId}", TASK, emcItem).header("userId", "BMS003").header("userName", "专家")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"PASS\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"EMC\",\"result\":\"PASS\"}"))
                 .andExpect(status().isConflict());
         complete(ReviewRole.HARDWARE); complete(ReviewRole.PCB);
         assertThat(tasks.findById(TASK).getAssignedReviewerEmployeeNos()).contains("BMS003", "BMS004", "BMS005");
@@ -281,10 +283,29 @@ class OpinionClassificationIntegrationTest {
 
     private long expertItem(ReviewRole role) throws Exception {
         String response = mvc.perform(get("/tasks/{id}/check-items", TASK)
-                        .param("reviewRole", role.name()).header("userId", reviewer(role)))
+                        .param("checkScene", ExpertReviewAssignments.templateType(role))
+                        .header("userId", reviewer(role)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].category.itemName").value(role.name()))
                 .andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(response, "$.data[0].items[0].items[0].id")).longValue();
+    }
+
+    @Test
+    void requiresSpecificChecklistTypeWhenRaisingAnItemOpinion() throws Exception {
+        tasks.insert(task());
+        template(ReviewRole.HARDWARE, 19700L);
+        long itemId = expertItem(ReviewRole.HARDWARE);
+        String payload = "{\"reviewRole\":\"HARDWARE\",\"opinionType\":\"MUTUAL_CHECK_ITEM\",\"sourceItemId\":"
+                + itemId + ",\"comment\":\"检查连接器\"";
+        var request = post("/tasks/{id}/opinions", TASK).header("userId", reviewer(ReviewRole.HARDWARE))
+                .header("userName", "专家").contentType(MediaType.APPLICATION_JSON);
+        mvc.perform(request.content(payload + "}")).andExpect(status().isBadRequest());
+        mvc.perform(request.content(payload + ",\"checkScene\":\"EXPERT_REVIEW\"}")).andExpect(status().isBadRequest());
+        mvc.perform(request.content(payload + ",\"checkScene\":\"PCB\"}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("互检单类型与关联检查项不一致，应为 SCHEMATIC"));
+        mvc.perform(request.content(payload + ",\"checkScene\":\"SCHEMATIC\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewRole").value("HARDWARE"))
+                .andExpect(jsonPath("$.data.sourceItemId").value(itemId));
     }
 
     private void template(ReviewRole role, long root) {
@@ -307,7 +328,6 @@ class OpinionClassificationIntegrationTest {
 
     private ReviewTaskRecord task() {
         var task = new ReviewTaskRecord(); task.setId(TASK); task.setReviewType("PCB"); task.setTaskName("意见分类测试");
-        task.setOptionalWorkflowVersion(2);
         task.setProjectName("BMS"); task.setDesignerEmployeeNo("BMS010"); task.setDesignName("PCB"); task.setPcbType("BMU");
         task.setStatus("PCB_EXPERT_REVIEWING"); task.setInitialFileIds(""); task.setVersion(0L);
         task.setReviewRoles("EMC,HARDWARE,PCB");

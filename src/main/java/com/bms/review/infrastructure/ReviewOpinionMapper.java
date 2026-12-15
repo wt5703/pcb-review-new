@@ -18,6 +18,12 @@ import java.util.List;
  */
 @Mapper
 public interface ReviewOpinionMapper {
+    @Update("""
+            UPDATE review_opinion SET delete_status=1 WHERE task_id=#{taskId} AND delete_status=0 AND is_draft=TRUE
+                AND source_item_id IN (SELECT id FROM task_check_item WHERE task_id=#{taskId} AND delete_status=1)
+            """)
+    int retireDraftsForArchivedCheckItems(long taskId);
+
     @Select("SELECT review_stage AS reviewStage, review_role AS reviewRole, reviewer_employee_no AS reviewerEmployeeNo FROM review_submission WHERE delete_status=0 AND task_id=#{taskId}")
     List<ReviewSubmissionRecord> findSubmissionsByTaskId(long taskId);
 

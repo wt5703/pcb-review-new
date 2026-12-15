@@ -3,6 +3,7 @@ package com.bms.review.application;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.identity.domain.SystemRole;
+import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.identity.infrastructure.UserCenterUserProfileClient;
 import com.bms.review.domain.ReviewRole;
 import com.bms.review.infrastructure.AssignableReviewerRecord;
@@ -11,6 +12,8 @@ import com.bms.review.infrastructure.ReviewerWhitelistRecord;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,11 +42,14 @@ public class ReviewerWhitelistApplicationService {
 
     private final ReviewerWhitelistMapper whitelistMapper;
     private final UserCenterUserProfileClient userProfileClient;
+    private final UserCenterDictionaryClient dictionaryClient;
 
     public ReviewerWhitelistApplicationService(ReviewerWhitelistMapper whitelistMapper,
-                                               UserCenterUserProfileClient userProfileClient) {
+                                               UserCenterUserProfileClient userProfileClient,
+                                               UserCenterDictionaryClient dictionaryClient) {
         this.whitelistMapper = whitelistMapper;
         this.userProfileClient = userProfileClient;
+        this.dictionaryClient = dictionaryClient;
     }
 
     /**
@@ -142,9 +148,9 @@ public class ReviewerWhitelistApplicationService {
 
     /**
      * 按人员分页，再批量加载该页人员的全部角色，确保分页总数和页大小均按人员计算。
-     * 人员资料已在新增白名单时固化，因此筛选、计数和展示不调用用户中心。
+     * 人员资料读取白名单快照，角色名称按当前页的不同角色查询字典。
      */
-    public ReviewerWhitelistPage listPage(ReviewerWhitelistQuery query) {
+    public ReviewerWhitelistListPage listPage(ReviewerWhitelistQuery query) {
         ReviewerWhitelistQuery validQuery = query == null ? new ReviewerWhitelistQuery(null, null, null) : query;
         String keyword = validQuery.keyword() == null ? "" : validQuery.keyword().trim();
         int pageNum = normalizePageNum(validQuery.pageNum());
@@ -153,8 +159,19 @@ public class ReviewerWhitelistApplicationService {
         long offset = (long) (pageNum - 1) * pageSize;
         List<ReviewerWhitelistRecord> people = total == 0 ? List.of() : whitelistMapper.findPageByKeyword(keyword, offset, pageSize);
         Map<String, List<ReviewRole>> rolesByEmployee = rolesByEmployee(people.stream().map(ReviewerWhitelistRecord::getEmployeeNo).toList());
-        List<ReviewerWhitelistView> items = people.stream().map(person -> toView(person, rolesByEmployee.getOrDefault(person.getEmployeeNo(), List.of()))).toList();
-        return new ReviewerWhitelistPage(total, pageNum, pageSize, items);
+        var roleViews = new EnumMap<ReviewRole, ReviewRoleView>(ReviewRole.class);
+        List<ReviewerWhitelistListItem> items = people.stream()
+                .map(person -> toView(person, rolesByEmployee.getOrDefault(person.getEmployeeNo(), List.of())))
+                .map(person -> new ReviewerWhitelistListItem(person.id(), person.reviewRoles().stream()
+                        .map(role -> roleViews.computeIfAbsent(role, this::reviewRoleView)).toList(), person.employeeNo(),
+                        person.displayName(), person.email(), person.mobile(), person.deptName(), person.roles(), person.createdAt()))
+                .toList();
+        return new ReviewerWhitelistListPage(total, pageNum, pageSize, items);
+    }
+
+    private ReviewRoleView reviewRoleView(ReviewRole role) {
+        String name = dictionaryClient.findName(UserCenterDictionaryClient.REVIEW_ROLE, role.name());
+        return new ReviewRoleView(role.name(), name == null ? role.displayName() : name);
     }
 
     /**
@@ -342,7 +359,10 @@ public class ReviewerWhitelistApplicationService {
     }
     public record ReviewerWhitelistQuery(String keyword, Integer pageNum, Integer pageSize) { }
     /** 分页响应字段与前端约定为 pageNum、pageSize、total。 */
-    public record ReviewerWhitelistPage(long total, int pageNum, int pageSize, List<ReviewerWhitelistView> items) { }
+    public record ReviewerWhitelistListPage(long total, int pageNum, int pageSize, List<ReviewerWhitelistListItem> items) { }
+    public record ReviewerWhitelistListItem(Long id, List<ReviewRoleView> reviewRoles, String employeeNo, String displayName,
+                                            String email, String mobile, String deptName, List<String> roles, LocalDateTime createdAt) { }
+    public record ReviewRoleView(String code, String name) { }
     public record AssignableReviewerView(String employeeNo, String displayName, String email, String mobile,
                                          String deptName, List<ReviewRole> whitelistRoles,
                                          java.time.LocalDateTime createdAt) {

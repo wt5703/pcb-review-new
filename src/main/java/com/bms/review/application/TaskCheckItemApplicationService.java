@@ -10,8 +10,9 @@ import com.bms.review.domain.OpinionStatus;
 import com.bms.review.domain.OpinionSeverity;
 import com.bms.review.domain.OpinionType;
 import com.bms.review.domain.ReviewRole;
-import com.bms.review.domain.ExpertReviewAssignments;
 import com.bms.review.domain.CheckScene;
+import com.bms.review.domain.ExpertReviewAssignments;
+import com.bms.review.domain.CheckItemScenario;
 import com.bms.review.infrastructure.CheckItemTemplateMapper;
 import com.bms.review.infrastructure.CheckItemTemplateRecord;
 import com.bms.review.infrastructure.ReviewOpinionMapper;
@@ -19,7 +20,7 @@ import com.bms.review.infrastructure.ReviewOpinionRecord;
 import com.bms.review.infrastructure.TaskCheckItemMapper;
 import com.bms.review.infrastructure.TaskCheckItemRecord;
 import com.bms.task.domain.TaskStatus;
-import com.bms.task.domain.TaskReviewerAssignmentCodec;
+import com.bms.task.infrastructure.TaskReviewerAssignmentCodec;
 import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.workflow.domain.PcbBranchStatus;
@@ -39,15 +40,12 @@ import java.util.LinkedHashSet;
 @Service
 public class TaskCheckItemApplicationService {
     private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
-    private record CheckContext(String scene, String owner, int round, String templateType, ReviewRole reviewRole) { }
-    private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", "", 0, task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE); }
+    private record CheckContext(String scene, String templateType, ReviewRole reviewRole) { }
+    private CheckContext mainContext(ReviewTaskRecord task) { return new CheckContext("MAIN", task.workflowReviewType().name(), task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? ReviewRole.PCB : ReviewRole.HARDWARE); }
     private List<TaskCheckItemRecord> records(long taskId, CheckContext context) {
-        if ("EXPERT_REVIEW".equals(context.scene())) return taskCheckItemMapper.findExpertItems(taskId, context.owner(), context.reviewRole());
+        if ("EXPERT_REVIEW".equals(context.scene())) return taskCheckItemMapper.findExpertItems(taskId, context.templateType());
         return "MAIN".equals(context.scene()) ? taskCheckItemMapper.findByTaskId(taskId)
-                : taskCheckItemMapper.findByScene(taskId, context.scene(), context.owner(), context.round());
-    }
-    private void setContext(TaskCheckItemRecord item, CheckContext context) {
-        item.setReviewRole(context.reviewRole()); item.setCheckScene(context.scene()); item.setCheckerEmployeeNo(context.owner()); item.setBranchRound(context.round());
+                : taskCheckItemMapper.findByScene(taskId, context.scene());
     }
 
     private final ReviewTaskMapper taskMapper;
@@ -78,77 +76,69 @@ public class TaskCheckItemApplicationService {
     }
 
     @Transactional
-    public List<CheckItemCategoryView> listCurrent(long taskId, ReviewRole role, String employeeNo) {
-        if (role != null && !ReviewRole.DESIGN_REVIEW_ROLES.contains(role)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "检查单仅支持设计评审专业");
-        }
+    public List<CheckItemCategoryView> listCurrent(long taskId, CheckScene checkScene, String employeeNo) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskExists(taskId);
         if (task.workflowReviewType() == null) return List.of();
+        ReviewRole role = checkScene == null ? null : checkScene.reviewRole();
         if (task.usesPcbBranches() && (role == ReviewRole.PROCESS || role == ReviewRole.STRUCTURE)) {
             var branch = branches.find(taskId, role.name());
             if (branch == null || branch.getStatus() == PcbBranchStatus.NOT_STARTED || branch.getStatus() == PcbBranchStatus.PENDING_RESTART) return List.of();
             if (role == ReviewRole.PROCESS) {
                 var people = branches.assigned(task, role);
                 String owner = employeeNo != null && people.contains(employeeNo) ? employeeNo : people.stream().findFirst().orElse(null);
-                return owner == null ? List.of() : list(task, CheckScene.PROCESS_SELF, owner, null, role);
+                return owner == null ? List.of() : list(task, CheckItemScenario.PROCESS_SELF, owner, role);
             }
-            boolean mutual = branch.getReviewerEmployeeNo() != null;
-            String owner = mutual ? branch.getReviewerEmployeeNo() : branch.getEngineerEmployeeNo();
-            return owner == null ? List.of() : list(task, mutual ? CheckScene.STRUCTURE_MUTUAL : CheckScene.STRUCTURE_SELF, owner, null, role);
+            boolean selfCheck = checkScene == CheckScene.STRUCTURE_SELF;
+            String owner = selfCheck ? branch.getEngineerEmployeeNo() : branch.getReviewerEmployeeNo();
+            return owner == null ? List.of() : list(task, selfCheck ? CheckItemScenario.STRUCTURE_SELF : CheckItemScenario.STRUCTURE_MUTUAL, owner, role);
         }
-        boolean ordinaryMutual = TaskStatus.MUTUAL_CHECK_REVIEWING.name().equals(task.getStatus()) && role == mainContext(task).reviewRole();
+        boolean ordinaryMutual = TaskStatus.MUTUAL_CHECK_REVIEWING.name().equals(task.getStatus())
+                && role == mainContext(task).reviewRole();
         if (role != null && !ordinaryMutual) {
-            String owner = ExpertReviewAssignments.roles(task, employeeNo).contains(role) ? employeeNo
+            var expertAssignments = task.expertReviewAssignments();
+            String owner = expertAssignments.roles(employeeNo).contains(role) ? employeeNo
                     : TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).stream()
                     .filter(assignment -> assignment.reviewRole() == role).flatMap(assignment -> assignment.reviewerEmployeeNos().stream())
                     .findFirst().orElse(task.getExpertLeaderEmployeeNo());
-            if (ExpertReviewAssignments.roles(task, owner).contains(role)) return list(task, CheckScene.EXPERT_REVIEW, owner, null, role);
+            if (expertAssignments.roles(owner).contains(role)) return list(task, CheckItemScenario.EXPERT_REVIEW, owner, role);
             if (role != mainContext(task).reviewRole()) return List.of();
         }
-        return list(task, CheckScene.MAIN, null, null, null);
+        return list(task, CheckItemScenario.MAIN, null, null);
     }
 
     @Transactional
-    public List<CheckItemCategoryView> list(long taskId, CheckScene scene, String owner, Integer round, ReviewRole reviewRole) {
+    public List<CheckItemCategoryView> list(long taskId, CheckItemScenario scene, String owner, ReviewRole reviewRole) {
         taskMapper.lockById(taskId);
-        return list(requireTaskExists(taskId), scene, owner, round, reviewRole);
+        return list(requireTaskExists(taskId), scene, owner, reviewRole);
     }
 
-    private List<CheckItemCategoryView> list(ReviewTaskRecord task, CheckScene scene, String owner, Integer round, ReviewRole reviewRole) {
+    private List<CheckItemCategoryView> list(ReviewTaskRecord task, CheckItemScenario scene, String owner, ReviewRole reviewRole) {
         long taskId = task.getId();
         if (task.workflowReviewType() == null) return List.of(); // 尚未选择具体流程的 ECN 草稿无对应模板。
         CheckContext context = mainContext(task);
-        boolean historical = false;
-        if (scene == CheckScene.EXPERT_REVIEW) {
-            if (reviewRole == null || !ExpertReviewAssignments.roles(task, owner).contains(reviewRole))
+        if (scene == CheckItemScenario.EXPERT_REVIEW) {
+            if (reviewRole == null || !task.expertReviewAssignments().roles(owner).contains(reviewRole))
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "专家检查单须指定已分配的人员及评审角色");
-            if (round != null && round != 0) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "专家检查单不使用分支轮次");
-            context = new CheckContext(scene.name(), owner, 0, ExpertReviewAssignments.templateType(reviewRole), reviewRole);
-        } else if (scene != null && scene != CheckScene.MAIN) {
-            var branch = branches.find(taskId, scene == CheckScene.PROCESS_SELF ? "PROCESS" : "STRUCTURE");
-            if (branch == null) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "对应评审分支尚未开启");
-            historical = round != null && round < branch.getRoundNo();
-            if (historical) {
-                if (round < 1 || taskCheckItemMapper.findByScene(taskId, scene.name(), owner, round).isEmpty())
-                    throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "该人员对应轮次的历史检查单不存在");
-            } else {
-                branches.requireScene(task, scene, owner, false);
-                if (round != null && round != branch.getRoundNo()) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "检查单轮次不正确");
-            }
-            context = new CheckContext(scene.name(), owner, historical ? round : branch.getRoundNo(),
-                    scene == CheckScene.PROCESS_SELF ? "PROCESS" : "STRUCTURE",
-                    scene == CheckScene.PROCESS_SELF ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
+            context = new CheckContext(scene.name(), ExpertReviewAssignments.templateType(reviewRole), reviewRole);
+        } else if (scene != null && scene != CheckItemScenario.MAIN) {
+            branches.requireScene(task, scene, owner, false);
+            context = new CheckContext(scene.name(),
+                    branches.branchTemplateType(scene),
+                    scene == CheckItemScenario.PROCESS_SELF ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
         }
         if (reviewRole != null && reviewRole != context.reviewRole())
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色与检查单场景不一致，专家检查单请使用 EXPERT_REVIEW 场景");
         List<TaskCheckItemRecord> records = records(taskId, context);
-        if (!records.isEmpty() && !isFinished(task) && !historical) {
+        if (records.isEmpty() && isFinished(task)) {
+            records = taskCheckItemMapper.findArchivedItems(taskId, context.scene(), context.templateType());
+        }
+        if (!records.isEmpty() && !isFinished(task)) {
             synchronizeLatestTemplate(task, records, context);
             records = records(taskId, context);
         }
         List<CheckItemTemplateRecord> templates;
-        if (records.isEmpty() && !isFinished(task) && !historical) {
+        if (records.isEmpty() && !isFinished(task)) {
             templates = materializeTemplate(task, context);
             records = records(taskId, context);
         } else {
@@ -205,7 +195,7 @@ public class TaskCheckItemApplicationService {
         if (record == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务");
         }
-        requireWriter(task, record, operatorEmployeeNo);
+        requireWriter(task, record, command.checkScene(), operatorEmployeeNo);
         requireLeafCheckItem(record);
 
         // 3. 不合格创建/更新同源意见；专家改判为合格即确认该意见通过。
@@ -233,7 +223,16 @@ public class TaskCheckItemApplicationService {
      */
     @Transactional
     public List<CheckItemView> submitBatch(long taskId, List<SubmitBatchItemCommand> commands, String operatorEmployeeNo, String operatorName) {
-        return writeBatch(taskId, commands, operatorEmployeeNo, operatorName, false);
+        return writeBatch(taskId, null, commands, operatorEmployeeNo, operatorName, false);
+    }
+
+    @Transactional
+    public List<CheckItemView> submitBatch(long taskId, CheckScene checkScene, List<SubmitBatchItemCommand> commands,
+                                         String operatorEmployeeNo, String operatorName) {
+        if (!commands.isEmpty() && checkScene == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择互检单类型");
+        }
+        return writeBatch(taskId, checkScene, commands, operatorEmployeeNo, operatorName, false);
     }
 
     /**
@@ -243,10 +242,16 @@ public class TaskCheckItemApplicationService {
      */
     @Transactional
     public List<CheckItemView> saveBatch(long taskId, List<SubmitBatchItemCommand> commands, String operatorEmployeeNo, String operatorName) {
-        return writeBatch(taskId, commands, operatorEmployeeNo, operatorName, true);
+        return writeBatch(taskId, null, commands, operatorEmployeeNo, operatorName, true);
     }
 
-    private List<CheckItemView> writeBatch(long taskId, List<SubmitBatchItemCommand> commands,
+    @Transactional
+    public List<CheckItemView> saveBatch(long taskId, CheckScene checkScene,
+                                         List<SubmitBatchItemCommand> commands, String operatorEmployeeNo, String operatorName) {
+        return writeBatch(taskId, checkScene, commands, operatorEmployeeNo, operatorName, true);
+    }
+
+    private List<CheckItemView> writeBatch(long taskId, CheckScene checkScene, List<SubmitBatchItemCommand> commands,
                                            String operatorEmployeeNo, String operatorName, boolean draft) {
         // 1. 批量提交同样只处理既有任务快照，不在保存过程中读取或同步模板。
         taskMapper.lockById(taskId);
@@ -265,7 +270,7 @@ public class TaskCheckItemApplicationService {
             if (!duplicateGuard.add(command.itemId())) { throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检单中存在重复检查项：" + command.itemId()); }
             TaskCheckItemRecord record = taskCheckItemMapper.findByTaskIdAndId(taskId, command.itemId());
             if (record == null) { throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务"); }
-            requireWriter(task, record, operatorEmployeeNo);
+            requireWriter(task, record, checkScene, operatorEmployeeNo);
             requireLeafCheckItem(record);
 
             // 3. 结论与同源意见保持一致：保存时 FAIL 仅写草稿，提交时才发布为设计者可答复的意见。
@@ -312,7 +317,7 @@ public class TaskCheckItemApplicationService {
             TaskCheckItemRecord item = byTemplate.get(template.getId());
             if (item == null) {
                 item = new TaskCheckItemRecord();
-                setContext(item, context);
+                item.setCheckScene(context.scene());
                 item.setId(taskCheckItemMapper.nextId());
                 item.setTaskId(task.getId());
                 item.setItemId(template.getId());
@@ -339,17 +344,18 @@ public class TaskCheckItemApplicationService {
 
     private List<CheckItemTemplateRecord> materializeTemplate(ReviewTaskRecord task, CheckContext context) {
         List<CheckItemTemplateRecord> templates = templateMapper.findEnabledByReviewType(context.templateType());
+        if (templates.isEmpty()) return templates;
         Map<Long, List<CheckItemTemplateRecord>> childrenByParentId = templates.stream().filter(item -> item.getParentId() != null)
                 .collect(java.util.stream.Collectors.groupingBy(CheckItemTemplateRecord::getParentId));
         templates.stream().filter(item -> item.getParentId() == null)
-                .forEach(root -> materializeSnapshot(task.getId(), root, null, childrenByParentId, context));
+                .forEach(root -> materializeSnapshot(task.getId(), root, null, childrenByParentId, context.scene()));
         return templates;
     }
 
     private void materializeSnapshot(long taskId, CheckItemTemplateRecord template, Long parentId,
-                                     Map<Long, List<CheckItemTemplateRecord>> childrenByParentId, CheckContext context) {
+                                     Map<Long, List<CheckItemTemplateRecord>> childrenByParentId, String scene) {
         TaskCheckItemRecord item = new TaskCheckItemRecord();
-        setContext(item, context);
+        item.setCheckScene(scene);
         item.setId(taskCheckItemMapper.nextId());
         item.setTaskId(taskId);
         item.setItemId(template.getId());
@@ -358,7 +364,7 @@ public class TaskCheckItemApplicationService {
         item.setStatus(CheckItemStatus.PENDING.name());
         taskCheckItemMapper.insert(item);
         childrenByParentId.getOrDefault(template.getId(), List.of())
-                .forEach(child -> materializeSnapshot(taskId, child, item.getId(), childrenByParentId, context));
+                .forEach(child -> materializeSnapshot(taskId, child, item.getId(), childrenByParentId, scene));
     }
 
     private ReviewTaskRecord requireTaskExists(long taskId) {
@@ -382,24 +388,35 @@ public class TaskCheckItemApplicationService {
     /** 新一轮互检使用新快照，旧检查结果仍保留在历史记录中。 */
     public void resetMutualReview(long taskId) {
         taskCheckItemMapper.retireMutualCheckItems(taskId);
+        opinionMapper.retireDraftsForArchivedCheckItems(taskId);
     }
 
-    private void requireWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
+    public void resetExpertReview(long taskId) {
+        taskCheckItemMapper.retireCheckItems(taskId, List.of(CheckItemScenario.EXPERT_REVIEW.name()));
+        opinionMapper.retireDraftsForArchivedCheckItems(taskId);
+    }
+
+    private void requireWriter(ReviewTaskRecord task, TaskCheckItemRecord item, CheckScene requestedType, String operator) {
+        if (requestedType != null) {
+            validateCheckType(task, item, requestedType);
+        }
+        CheckItemScenario storedScene = CheckItemScenario.valueOf(item.getCheckScene());
         if (branches != null && branches.restartingRole(task) != null)
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
-        if ("MAIN".equals(item.getCheckScene())) {
+        if (storedScene == CheckItemScenario.MAIN) {
             if (TaskStatus.SCHEMATIC_REVIEWING.name().equals(task.getStatus()) && operator.equals(task.getDesignerEmployeeNo())
-                    && ExpertReviewAssignments.roles(task, operator).isEmpty())
+                    && task.expertReviewAssignments().roles(operator).isEmpty())
                 throw new BusinessException(ErrorCode.FORBIDDEN, "设计者没有当前阶段的评审检查单");
             if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus()))
-                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "工艺结构阶段请使用对应的自检/互检检查单");
+                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前处于工艺/结构评审阶段，不能修改 PCB 主互检单，请打开当前分支的检查单");
             taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);
             if (opinionMapper.findSubmissionsByTaskId(task.getId()).stream().anyMatch(s->s.matches(TaskStatus.valueOf(task.getStatus()),mainContext(task).reviewRole(),operator)))
                 throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,"当前评审阶段已确认提交，不能修改互检单");
-        } else if ("EXPERT_REVIEW".equals(item.getCheckScene())) {
+        } else if (storedScene == CheckItemScenario.EXPERT_REVIEW) {
             TaskStatus expected = task.workflowReviewType() == com.bms.task.domain.ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.SCHEMATIC_REVIEWING;
             if (!expected.name().equals(task.getStatus())) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不允许修改专家检查单");
-            if (!operator.equals(item.getCheckerEmployeeNo()) || !ExpertReviewAssignments.roles(task, operator).contains(item.getReviewRole()))
+            ReviewRole role = item.getReviewRole();
+            if (!task.expertReviewAssignments().isChecklistOwner(role, operator))
                 throw new BusinessException(ErrorCode.FORBIDDEN, "只能填写本人获分配角色的检查单");
             taskProcessorAuthorizationService.requireCurrentTaskProcessor(task.getId(), operator);
             if (opinionMapper.findSubmissionsByTaskId(task.getId()).stream().anyMatch(s -> s.matches(expected, item.getReviewRole(), operator)))
@@ -413,11 +430,28 @@ public class TaskCheckItemApplicationService {
 
     private ReviewRole opinionRole(TaskCheckItemRecord item) {
         if (item.getReviewRole() != null) return item.getReviewRole();
-        return switch (CheckScene.valueOf(item.getCheckScene())) {
+        return switch (CheckItemScenario.valueOf(item.getCheckScene())) {
             case PROCESS_SELF -> ReviewRole.PROCESS;
             case STRUCTURE_SELF, STRUCTURE_MUTUAL -> ReviewRole.STRUCTURE;
             default -> mainContext(requireTaskExists(item.getTaskId())).reviewRole();
         };
+    }
+
+    static void validateCheckType(ReviewTaskRecord task, TaskCheckItemRecord item, CheckScene checkType) {
+        if (checkType == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择互检单类型");
+        }
+        CheckScene expected = switch (CheckItemScenario.valueOf(item.getCheckScene())) {
+            case MAIN -> CheckScene.valueOf(task.workflowReviewType().name());
+            case EXPERT_REVIEW -> item.getReviewRole() == null ? null : CheckScene.forReviewRole(item.getReviewRole());
+            default -> CheckItemScenario.valueOf(item.getCheckScene()).branchCheckType();
+        };
+        if (expected == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "关联检查项缺少有效模板类型");
+        }
+        if (checkType != expected) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "互检单类型与关联检查项不一致，应为 " + expected.name());
+        }
     }
 
     private void requireLeafCheckItem(TaskCheckItemRecord record) {
@@ -518,7 +552,11 @@ public class TaskCheckItemApplicationService {
         return template;
     }
 
-    public record SubmitCheckItemCommand(CheckResult result, String comment, String richText) { }
+    public record SubmitCheckItemCommand(CheckResult result, String comment, String richText, CheckScene checkScene) {
+        public SubmitCheckItemCommand(CheckResult result, String comment, String richText) {
+            this(result, comment, richText, null);
+        }
+    }
     public record SubmitBatchItemCommand(long itemId, CheckResult result, String comment, String richText) { }
 
     public record CheckItemCategoryView(CheckItemCategoryInfo category, List<CheckItemListItemView> items) { }

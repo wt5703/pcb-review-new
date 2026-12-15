@@ -97,7 +97,6 @@ class WorkflowControllerIntegrationTest {
         long taskId = 8303L;
         ReviewTaskRecord task = task(taskId);
         task.setStatus(TaskStatus.PCB_EXPERT_REVIEWING.name());
-        task.setOptionalWorkflowVersion(2);
         task.setReviewRoles("PROCESS,STRUCTURE");
         task.setReviewerAssignments("PROCESS:BMS005;STRUCTURE:BMS004");
         taskMapper.insert(task);
@@ -403,7 +402,6 @@ class WorkflowControllerIntegrationTest {
         var task = task(taskId);
         task.setReviewType(reviewType);
         task.setStatus(pcb ? "PCB_EXPERT_REVIEWING" : "SCHEMATIC_REVIEWING");
-        if (pcb) task.setOptionalWorkflowVersion(2);
         task.setReviewRoles("PCB,EMC,HARDWARE,PROCESS,STRUCTURE");
         task.setReviewerAssignments("PCB:BMS001;EMC:BMS002;HARDWARE:BMS003;PROCESS:BMS004;STRUCTURE:BMS005");
         task.setAssignedReviewerEmployeeNos("BMS001,BMS002,BMS003");
@@ -477,7 +475,7 @@ class WorkflowControllerIntegrationTest {
             case "STRUCTURE_EXPERT" -> com.bms.review.domain.ReviewRole.STRUCTURE;
             default -> task.getStatus().equals("MUTUAL_CHECK_REVIEWING")
                     ? com.bms.review.domain.ReviewRole.HARDWARE
-                    : com.bms.review.domain.ExpertReviewAssignments.roles(task, employeeNo).get(0);
+                    : task.expertReviewAssignments().roles(employeeNo).get(0);
         };
         mockMvc.perform(post("/tasks/{taskId}/opinions/no-opinion", taskId).contentType(MediaType.APPLICATION_JSON).content("{\"reviewRole\":\"" + role.name() + "\",\"opinionType\":\"REVIEW\"}")
                         .header("userId", employeeNo).header("userName", "专家"))

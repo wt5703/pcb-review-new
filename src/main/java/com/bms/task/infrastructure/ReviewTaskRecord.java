@@ -1,7 +1,14 @@
 package com.bms.task.infrastructure;
 
+import com.bms.review.domain.ExpertReviewAssignments;
+import com.bms.task.domain.ReviewType;
+import com.bms.task.domain.TaskReviewOptions;
+import com.bms.task.domain.TaskStatus;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * @author 王涛
@@ -9,10 +16,7 @@ import java.time.LocalDateTime;
  * @description 任务表字段及查询关联字段的数据记录对象，仅负责数据库读写映射，不包含领域状态流转行为。
  */
 public class ReviewTaskRecord {
-    private int optionalWorkflowVersion = 1;
-    public int getOptionalWorkflowVersion() { return optionalWorkflowVersion; }
-    public void setOptionalWorkflowVersion(int value) { optionalWorkflowVersion = value; }
-    public boolean usesPcbBranches() { return optionalWorkflowVersion >= 2 && workflowReviewType() == com.bms.task.domain.ReviewType.PCB; }
+    public boolean usesPcbBranches() { return workflowReviewType() == com.bms.task.domain.ReviewType.PCB; }
 
     /** 从 pcb_review_branch 查询得到的结构互检人；不参与任务表新增、更新。 */
     private String structureMutualCheckReviewerEmployeeNo;
@@ -29,12 +33,6 @@ public class ReviewTaskRecord {
     private String reviewType;
     private String ecnReviewType;
     private String changeReason;
-    /** @deprecated 仅用于读取历史数据；新任务只使用 ccEmployeeNos。 */
-    @Deprecated
-    private String processCcEmployeeNos;
-    /** @deprecated 仅用于读取历史数据；新任务只使用 ccEmployeeNos。 */
-    @Deprecated
-    private String structureCcEmployeeNos;
     /** 任务统一邮件抄送人员，按 CATEGORY:employeeNo 编码；不再按评审角色拆分字段存储。 */
     private String ccEmployeeNos;
     private String taskName;
@@ -69,24 +67,27 @@ public class ReviewTaskRecord {
     public void setEcnReviewType(String value) { this.ecnReviewType = value; }
     public String getChangeReason() { return changeReason; }
     public void setChangeReason(String value) { this.changeReason = value; }
-    public String getProcessCcEmployeeNos() { return processCcEmployeeNos; }
-    public void setProcessCcEmployeeNos(String value) { this.processCcEmployeeNos = value; }
-    public String getStructureCcEmployeeNos() { return structureCcEmployeeNos; }
-    public void setStructureCcEmployeeNos(String value) { this.structureCcEmployeeNos = value; }
     public String getCcEmployeeNos() { return ccEmployeeNos; }
     public void setCcEmployeeNos(String value) { this.ccEmployeeNos = value; }
-    public com.bms.task.domain.TaskReviewOptions reviewOptions() {
-        String persisted = ccEmployeeNos;
-        if (persisted == null || persisted.isBlank()) {
-            // 仅兼容升级前的两列数据；新写入数据不会再回填这两个字段。
-            return new com.bms.task.domain.TaskReviewOptions(ecnReviewType == null ? null : com.bms.task.domain.ReviewType.valueOf(ecnReviewType), changeReason,
-                    com.bms.task.domain.TaskReviewerAssignmentCodec.decodeCcRecipients(processCcEmployeeNos, structureCcEmployeeNos));
-        }
-        return new com.bms.task.domain.TaskReviewOptions(ecnReviewType == null ? null : com.bms.task.domain.ReviewType.valueOf(ecnReviewType), changeReason,
-                com.bms.task.domain.TaskReviewerAssignmentCodec.decodeCcRecipients(persisted));
+    public TaskReviewOptions reviewOptions() {
+        return new TaskReviewOptions(ecnReviewType(), changeReason,
+                TaskReviewerAssignmentCodec.decodeCcRecipients(ccEmployeeNos));
     }
-    public com.bms.task.domain.ReviewType workflowReviewType() {
-        return com.bms.task.domain.ReviewType.valueOf(reviewType).workflowType(reviewOptions().ecnReviewType());
+    public ReviewType workflowReviewType() {
+        return ReviewType.valueOf(reviewType).workflowType(ecnReviewType());
+    }
+    private ReviewType ecnReviewType() {
+        return ecnReviewType == null ? null : ReviewType.valueOf(ecnReviewType);
+    }
+    public ExpertReviewAssignments expertReviewAssignments() {
+        List<String> roleCodes = reviewRoles == null || reviewRoles.isBlank()
+                ? List.of() : Arrays.stream(reviewRoles.split(",", -1)).map(String::trim).toList();
+        return new ExpertReviewAssignments(
+                TaskReviewerAssignmentCodec.decode(reviewerAssignments),
+                TaskReviewerAssignmentCodec.decodeReviewerEmployeeNos(assignedReviewerEmployeeNos),
+                roleCodes, designerEmployeeNo, expertLeaderEmployeeNo,
+                TaskStatus.SCHEMATIC_REVIEWING.name().equals(status),
+                reviewType == null ? null : workflowReviewType());
     }
     public String getTaskName() { return taskName; }
     public void setTaskName(String taskName) { this.taskName = taskName; }

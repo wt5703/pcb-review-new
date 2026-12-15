@@ -152,7 +152,7 @@ class OpinionApplicationServiceTest {
         when(opinionMapper.nextOpinionId()).thenReturn(31L);
 
         OpinionApplicationService.OpinionView view = service.raise(new OpinionApplicationService.RaiseOpinionCommand(1001L,
-                ReviewRole.PCB, OpinionType.REVIEW, null, "补充检查发现的问题", "<p>补充检查发现的问题</p>", OpinionSeverity.GENERAL), "BMS020", "BMS020");
+                ReviewRole.PCB, OpinionType.REVIEW, null, "补充检查发现的问题", "<p>补充检查发现的问题</p>", OpinionSeverity.GENERAL, null), "BMS020", "BMS020");
 
         assertThat(view.id()).isEqualTo(31L);
         assertThat(view.status()).isEqualTo(OpinionStatus.PENDING_REPLY);
@@ -171,7 +171,7 @@ class OpinionApplicationServiceTest {
         when(opinionMapper.nextOpinionId()).thenReturn(31L);
 
         var opinion = service.raise(new OpinionApplicationService.RaiseOpinionCommand(1001L,
-                ReviewRole.PCB, OpinionType.REVIEW, null, "检查说明", richText, OpinionSeverity.GENERAL), "BMS020", "BMS020");
+                ReviewRole.PCB, OpinionType.REVIEW, null, "检查说明", richText, OpinionSeverity.GENERAL, null), "BMS020", "BMS020");
 
         assertThat(opinion.richText()).isEqualTo("检查说明");
     }
