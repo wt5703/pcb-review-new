@@ -8,6 +8,8 @@ import com.bms.notification.infrastructure.OutboxEventEntity;
 import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,19 +24,24 @@ import java.util.stream.Collectors;
  */
 @Service
 public class NotificationApplicationService {
+    private static final Logger log = LoggerFactory.getLogger(NotificationApplicationService.class);
+
     private final OutboxEventMapper outboxEventMapper;
     private final NotificationSendRecordMapper sendRecordMapper;
     private final MailGateway mailGateway;
     private final ObjectMapper objectMapper;
+    private final MailTemplateService mailTemplates;
     private final boolean mailEnabled;
 
     public NotificationApplicationService(OutboxEventMapper outboxEventMapper, NotificationSendRecordMapper sendRecordMapper,
                                           MailGateway mailGateway, ObjectMapper objectMapper,
+                                          MailTemplateService mailTemplates,
                                           @Value("${review-mail.enabled:true}") boolean mailEnabled) {
         this.outboxEventMapper = outboxEventMapper;
         this.sendRecordMapper = sendRecordMapper;
         this.mailGateway = mailGateway;
         this.objectMapper = objectMapper;
+        this.mailTemplates = mailTemplates;
         this.mailEnabled = mailEnabled;
     }
 
@@ -52,7 +59,7 @@ public class NotificationApplicationService {
     }
 
     private boolean dispatchOne(OutboxEventEntity event) {
-        if (outboxEventMapper.claimForDispatch(event.getId()) != 1) {
+        if (outboxEventMapper.claimForDispatch(event.getId(), event.getRetryCount()) != 1) {
             return true;
         }
         // 只有明确组装完成的 REVIEW_MAIL 事件才调用邮件网关。任务状态、意见等普通领域事件
@@ -72,14 +79,32 @@ public class NotificationApplicationService {
             // 发送失败、载荷解析失败和失败日志写入失败均不能中断后续事件消费；Outbox 状态必须尽力回到可重试状态。
             recordFailure(event, message, exception);
             try {
-                outboxEventMapper.markFailed(event.getId());
+                reschedule(event, message, exception);
             } catch (RuntimeException stateException) {
                 // 状态更新失败时保留完整日志，下一次调度会通过监控发现 PROCESSING 状态的异常事件。
-                org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
-                        .error("更新邮件 Outbox 失败状态失败：eventId={}", event.getId(), stateException);
+                log.error("更新邮件 Outbox 失败状态失败：eventId={}", event.getId(), stateException);
             }
             return false;
         }
+    }
+
+    private void reschedule(OutboxEventEntity event, MailMessage message, RuntimeException failure) {
+        if (failure instanceof MailGateway.MessageTooLargeException && message != null
+                && !message.attachments().isEmpty() && event.getAggregateId() != null) {
+            try {
+                String content = message.content() + "\n\n"
+                        + mailTemplates.renderAttachmentDownloads(event.getAggregateId(), message.attachments());
+                var downloadMail = new MailMessage(message.notificationType(), message.subject(), content,
+                        message.recipients(), message.carbonCopies(), List.of());
+                if (outboxEventMapper.queueDownloadRetry(event.getId(), objectMapper.writeValueAsString(downloadMail)) == 1) {
+                    log.info("邮件附件超限，下次从任务详情下载：eventId={}", event.getId());
+                    return;
+                }
+            } catch (JsonProcessingException exception) {
+                log.error("生成邮件附件下载载荷失败：eventId={}", event.getId(), exception);
+            }
+        }
+        outboxEventMapper.markFailed(event.getId());
     }
 
     /** 本地环境每五秒消费一次已提交的邮件 Outbox；生产可通过配置调整频率或替换为消息队列消费者。 */
@@ -93,12 +118,10 @@ public class NotificationApplicationService {
         try {
             appendSendRecord(event, message, NotificationDeliveryStatus.FAILED.name(), exception.getMessage());
         } catch (RuntimeException recordException) {
-            org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
-                    .error("记录邮件失败尝试失败：eventId={}, 原始错误={}", event.getId(), exception.getMessage(), recordException);
+            log.error("记录邮件失败尝试失败：eventId={}, 原始错误={}", event.getId(), exception.getMessage(), recordException);
         }
-        org.slf4j.LoggerFactory.getLogger(NotificationApplicationService.class)
-                .error("邮件投递失败，将按 Outbox 重试：eventId={}, retryCount={}, eventType={}",
-                        event.getId(), event.getRetryCount(), event.getEventType(), exception);
+        log.error("邮件投递失败：eventId={}, retryCount={}, eventType={}",
+                event.getId(), event.getRetryCount(), event.getEventType(), exception);
     }
 
     private MailMessage parseMail(String payload) {

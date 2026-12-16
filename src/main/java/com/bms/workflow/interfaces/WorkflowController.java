@@ -89,7 +89,7 @@ public class WorkflowController {
     ApiResponse<BranchProgressView> transitionStructure(@PathVariable long taskId,
             @Valid @RequestBody StructureTransitionRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
-        branches.transitionStructure(taskId, request.reviewerEmployeeNos(), employeeNo);
+        branches.transitionStructure(taskId, request.reviewerEmployeeNos(), employeeNo, request.comment());
         return ApiResponse.ok(new BranchProgressView(branches.views(taskId)), traceId(servletRequest));
     }
 
@@ -114,7 +114,7 @@ public class WorkflowController {
     ApiResponse<WorkflowApplicationService.WorkflowView> returnTo(@PathVariable long taskId,
             @Valid @RequestBody ReturnTaskRequest request, @NotBlank @RequestHeader("userId") String employeeNo,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), request.structureReturn(), employeeNo),
+        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), request.structureReturn(), employeeNo, request.reviewRole()),
                 traceId(servletRequest));
     }
 
@@ -183,7 +183,8 @@ public class WorkflowController {
             @NotNull TaskStatus targetStatus,
             @Schema(description = "退回原因，最多 2000 字符", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotBlank @Size(max = 2000) String reason,
-            @Schema(description = "工艺结构阶段的退回分支：true 为结构，false 为工艺，默认 false") boolean structureReturn) { }
+            @Schema(description = "工艺结构阶段的退回分支：true 为结构，false 为工艺，默认 false") boolean structureReturn,
+            @Schema(description = "同一操作者兼任多个首轮评审专业时，传本次驳回的专业") com.bms.review.domain.ReviewRole reviewRole) { }
 
 }
 

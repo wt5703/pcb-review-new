@@ -17,6 +17,12 @@ public class TaskFlowRecord {
     private String fromStatus;
     private String toStatus;
     private String nextOperatorEmployeeNos;
+    private String fromStatusName;
+    private String targetNodes;
+    public String getFromStatusName() { return fromStatusName; }
+    public void setFromStatusName(String name) { fromStatusName = name; }
+    public String getTargetNodes() { return targetNodes; }
+    public void setTargetNodes(String nodes) { targetNodes = nodes; }
     private String approvalRole;
     private LocalDateTime createdAt;
 

@@ -85,7 +85,7 @@ public class OpinionController {
                                                                          @Valid @RequestBody SubmitNoOpinionRequest request,
                                                                          @NotBlank @RequestHeader("userId") String employeeNo, @NotBlank @RequestHeader("userName") String userName, HttpServletRequest servletRequest) {
         userName = decode(userName, StandardCharsets.UTF_8);
-        return ApiResponse.ok(opinionApplicationService.submitNoOpinion(taskId, request.reviewRole(), request.opinionType(), employeeNo, userName), traceId(servletRequest));
+        return ApiResponse.ok(opinionApplicationService.submitNoOpinion(taskId, request.reviewRole(), request.opinionType(), employeeNo, userName, request.comment()), traceId(servletRequest));
     }
 
     @PutMapping("/opinions/{opinionId}")
@@ -164,7 +164,7 @@ public class OpinionController {
             @Schema(description = "意见专业，必须是当前人员在当前阶段获分配的评审角色", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
             @Schema(description = "REVIEW 评审意见；MUTUAL_CHECK_ITEM 互检单意见；EXTRA 额外意见", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionType opinionType,
             @Schema(description = "MUTUAL_CHECK_ITEM 必填：任务检查项实例 ID，不能传模板 ID；REVIEW、EXTRA 不允许传此字段") Long sourceItemId,
-            @Schema(description = "MUTUAL_CHECK_ITEM 必填，值为关联检查单的类型", allowableValues = {"PCB", "SCHEMATIC", "EMC", "PROCESS", "STRUCTURE"}) CheckScene checkScene,
+            @Schema(description = "MUTUAL_CHECK_ITEM 必填，值为关联检查单的类型。结构自检传 STRUCTURE_SELF，结构互检传 STRUCTURE。") CheckScene checkScene,
             @Schema(description = "问题描述", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,
             @Schema(description = "富文本 HTML，可内嵌 data URI 图片；为空时使用 comment") String richText,
             @Schema(description = "问题等级：SERIOUS 严重、GENERAL 一般、MINOR 轻微；不传默认 GENERAL") OpinionSeverity severity) { }
@@ -172,7 +172,8 @@ public class OpinionController {
     @Schema(description = "评审完成请求：两个维度均为单值；完成时检查本人当前专业在当前阶段的全部三类意见，无需按意见类型重复确认")
     record SubmitNoOpinionRequest(
             @Schema(description = "评审专业：EMC、HARDWARE、STRUCTURE、PROCESS、PCB", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull ReviewRole reviewRole,
-            @Schema(description = "无意见记录类型：REVIEW、MUTUAL_CHECK_ITEM、EXTRA；此字段不缩小完成校验范围", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionType opinionType) { }
+            @Schema(description = "无意见记录类型：REVIEW、MUTUAL_CHECK_ITEM、EXTRA；此字段不缩小完成校验范围", requiredMode = Schema.RequiredMode.REQUIRED) @NotNull OpinionType opinionType,
+            @Schema(description = "评审通过意见，选填") @jakarta.validation.constraints.Size(max = 2000) String comment) { }
 
     @Schema(description = "编辑评审意见请求")
     record UpdateOpinionRequest(@Schema(description = "具体、可执行的评审意见内容", requiredMode = Schema.RequiredMode.REQUIRED) @NotBlank String comment,

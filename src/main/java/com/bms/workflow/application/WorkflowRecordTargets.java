@@ -18,6 +18,13 @@ public final class WorkflowRecordTargets {
     private WorkflowRecordTargets() { }
 
     public static List<Node> forRecord(ReviewTaskRecord task, TaskFlowRecord record, TaskStatus to) {
+        if (record.getTargetNodes() != null) {
+            try {
+                return JSON.readValue(record.getTargetNodes(), new com.fasterxml.jackson.core.type.TypeReference<List<Node>>() {});
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("流程日志下一节点格式错误", e);
+            }
+        }
         boolean pcb = task.workflowReviewType() == ReviewType.PCB;
         var targets = switch (record.getAction()) {
             case "CREATE" -> pcb ? selectedRoles(task, ReviewRole.HARDWARE, ReviewRole.PCB, ReviewRole.EMC)
@@ -34,7 +41,7 @@ public final class WorkflowRecordTargets {
             case "START_SCHEMATIC_MATUAL_REVIEW", "START_SCHEMATIC_EXPERT_ASSIGNMENT" -> List.of(HARDWARE_ASSIGNMENT);
             case "MUTUAL_REVIEW_COMPLETED" -> List.of(pcb ? APPROVAL : HARDWARE_ASSIGNMENT);
             case "START_SCHEMATIC_EXPERT_REVIEW" -> selectedRoles(task, ReviewRole.EMC, ReviewRole.HARDWARE);
-            case "FINISH" -> List.of(to == TaskStatus.FINISHED ? new Node("FINISHED", "归档结束") : APPROVAL);
+            case "FINISH" -> List.of(to == TaskStatus.FINISHED ? new Node("FINISHED", "结束") : APPROVAL);
             default -> List.<Node>of();
         };
         return targets.isEmpty() && to != null ? List.of(new Node(to.name(), to.displayName())) : targets;
@@ -52,5 +59,21 @@ public final class WorkflowRecordTargets {
                 .map(role -> new Node(role.name(), role.displayName())).toList();
     }
 
-    public record Node(String code, String name) { }
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    public record Node(String code, String name, List<String> employeeNos) {
+        public Node(String code, String name) { this(code, name, List.of()); }
+    }
+
+    public static void snapshot(TaskFlowRecord record, String current, String result, List<Node> nodes) {
+        record.setFromStatusName(current);
+        record.setActionName(result);
+        record.setNextOperatorEmployeeNos(com.bms.task.infrastructure.TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(
+                nodes.stream().flatMap(node -> node.employeeNos().stream()).distinct().toList()));
+        try {
+            record.setTargetNodes(JSON.writeValueAsString(nodes));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("流程日志下一节点无法保存", e);
+        }
+    }
 }

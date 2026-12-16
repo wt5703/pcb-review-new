@@ -106,7 +106,7 @@ class LogicalDeletionIntegrationTest {
         assertThat(opinions.updateStatus(originalOpinion)).isZero();
         assertThat(files.markAsLatest(99100L, 99106L)).isZero();
         assertThat(checks.markConfirmedPass(99100L, 99104L)).isZero();
-        assertThat(outbox.claimForDispatch(99108L)).isZero();
+        assertThat(outbox.claimForDispatch(99108L, 0)).isZero();
         assertThat(jdbc.queryForObject("SELECT delete_status FROM review_task WHERE id=99100", Integer.class)).isEqualTo(1);
     }
 

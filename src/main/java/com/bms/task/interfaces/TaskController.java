@@ -151,7 +151,7 @@ public class TaskController {
     }
 
     @GetMapping("/my")
-    @Operation(summary = "分页查询我的待办任务", description = "筛选参数与任务列表相同，返回 total、pageNum、pageSize、items。仅返回当前用户需要评审、提交流程、答复、确认、分配或结束的任务，items 包含与任务列表规则一致的 designerAction。原理图互检闭环并上传最新原理图文件后，设计者提交 START_SCHEMATIC_EXPERT_ASSIGNMENT 进入硬件专家分配。")
+    @Operation(summary = "分页查询我的待办任务", description = "筛选参数与任务列表相同，返回 total、pageNum、pageSize、items。仅返回当前用户需要评审、提交流程、答复、确认、分配或结束的任务，items 包含与任务列表规则一致的 designerAction。原理图互检闭环并上传最新原理图文件后，设计者提交后进入硬件专家分配。只选 EMC 时直接开启 EMC 评审。")
     ApiResponse<MyTaskApplicationService.MyTaskPage> myTasks(
             @RequestParam(required = false) @Parameter(description = "任务名称，模糊查询") String taskName,
             @RequestParam(required = false) @Parameter(description = "项目编号，模糊查询") String projectNo,

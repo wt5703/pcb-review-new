@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
@@ -45,18 +46,26 @@ class TaskCheckItemApplicationServiceTest {
     @Test
     void shouldMaterializeCurrentTemplateForActiveTask() {
         ReviewTaskRecord task = task(TaskStatus.MUTUAL_CHECK_REVIEWING);
+        CheckItemTemplateRecord sheet = template(29L, "工作表");
+        CheckItemTemplateRecord category = template(30L, "分类");
+        category.setParentId(29L);
+        CheckItemTemplateRecord emptyCategory = template(32L, "空分类");
+        emptyCategory.setParentId(29L);
         CheckItemTemplateRecord template = template(31L, "线距检查");
+        template.setParentId(30L);
         TaskCheckItemRecord materialized = item(51L, 31L);
         materialized.setParentId(null);
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(templateMapper.findEnabledByReviewType(ReviewType.PCB.name())).thenReturn(List.of(template));
+        when(templateMapper.findEnabledByReviewType(ReviewType.PCB.name())).thenReturn(List.of(sheet, category, template, emptyCategory));
         when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(), List.of(materialized));
         when(taskCheckItemMapper.nextId()).thenReturn(51L);
 
         List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
 
-        assertThat(items).extracting(item -> item.category().itemName()).containsExactly("线距检查");
-        verify(taskCheckItemMapper).insert(any(TaskCheckItemRecord.class));
+        assertThat(items).extracting(item -> item.category().itemName()).containsExactly("工作表");
+        assertThat(items.get(0).items().get(0).items().get(0).id()).isEqualTo(51L);
+        verify(taskCheckItemMapper).insert(argThat(item -> Long.valueOf(31L).equals(item.getItemId()) && item.getParentId() == null));
+        verify(taskCheckItemMapper, times(1)).insert(any(TaskCheckItemRecord.class));
     }
 
     @Test
@@ -202,7 +211,7 @@ class TaskCheckItemApplicationServiceTest {
 
         List<TaskCheckItemApplicationService.CheckItemView> result = service.saveBatch(1001L,
                 List.of(new TaskCheckItemApplicationService.SubmitBatchItemCommand(51L, CheckResult.FAIL, null, null)),
-                "BMS001", "王工");
+                "BMS001", "王工", true);
 
         ArgumentCaptor<ReviewOpinionRecord> captor = ArgumentCaptor.forClass(ReviewOpinionRecord.class);
         verify(opinionMapper).insert(captor.capture());
@@ -317,16 +326,19 @@ class TaskCheckItemApplicationServiceTest {
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L, 32L))).thenReturn(List.of(template(30L, "旧类"), template(31L, "同名检查"), template(32L, "过期项")));
         CheckItemTemplateRecord newRoot = template(100L, "新模板");
         newRoot.setParentId(null);
+        CheckItemTemplateRecord newCategory = template(102L, "分类");
+        newCategory.setParentId(100L);
         CheckItemTemplateRecord newItem = template(101L, "同名检查");
-        newItem.setParentId(100L);
-        when(templateMapper.findEnabledByReviewType("PCB")).thenReturn(List.of(newItem, newRoot));
+        newItem.setParentId(102L);
+        when(templateMapper.findEnabledByReviewType("PCB")).thenReturn(List.of(newItem, newCategory, newRoot));
         when(taskCheckItemMapper.nextId()).thenReturn(200L, 201L);
         service.list(1001L, com.bms.review.domain.CheckItemScenario.MAIN, null, null);
         verify(taskCheckItemMapper).deleteUnfilledSnapshot(1001L, 52L);
         verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 51L);
         verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 41L);
-        verify(taskCheckItemMapper).refreshTemplateSnapshot(argThat(record -> Long.valueOf(200L).equals(record.getId())
-                && Long.valueOf(201L).equals(record.getParentId()) && record.getCheckResult() == null));
+        verify(taskCheckItemMapper).insert(argThat(record -> Long.valueOf(200L).equals(record.getId())
+                && Long.valueOf(101L).equals(record.getItemId()) && record.getParentId() == null && record.getCheckResult() == null));
+        verify(taskCheckItemMapper, times(1)).insert(any(TaskCheckItemRecord.class));
         assertThat(saved.getComment()).isEqualTo("原有意见");
         assertThat(saved.getCheckResult()).isEqualTo("FAIL");
     }

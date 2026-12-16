@@ -64,8 +64,18 @@ public interface TaskCheckItemMapper {
             + "AND (#{scene}<>'EXPERT_REVIEW' OR t.review_type=#{checkType}) ORDER BY i.sort_no, i.id")
     List<TaskCheckItemRecord> findArchivedItems(long taskId, String scene, String checkType);
 
-    @Select("SELECT EXISTS (SELECT 1 FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND parent_id=#{parentId})")
+    @Select("""
+            SELECT EXISTS (SELECT 1 FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND parent_id=#{parentId})
+                OR EXISTS (SELECT 1 FROM task_check_item parent JOIN check_item_template child ON child.parent_id=parent.item_id
+                           WHERE parent.task_id=#{taskId} AND parent.id=#{parentId})
+            """)
     boolean hasChildren(Long taskId, long parentId);
+
+    @Select("""
+            SELECT EXISTS (SELECT 1 FROM check_item_template leaf JOIN check_item_template category ON category.id=leaf.parent_id
+                           WHERE leaf.id=#{itemId} AND category.parent_id IS NOT NULL)
+            """)
+    boolean hasParentTemplate(long itemId);
 
     @Update("UPDATE task_check_item SET check_result=#{checkResult}, check_comment=#{comment}, rich_text=#{richText}, check_status=#{status}, "
             + "updated_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND id=#{id} AND task_id=#{taskId}")

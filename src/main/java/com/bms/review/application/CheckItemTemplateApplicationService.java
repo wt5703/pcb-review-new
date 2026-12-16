@@ -316,6 +316,19 @@ public class CheckItemTemplateApplicationService {
         return parent != null && parent.getParentId() == null;
     }
 
+    /** 任务的新检查结果只对应工作表和分类下的具体检查项。 */
+    public static java.util.Set<Long> leafTemplateIds(List<CheckItemTemplateRecord> templates) {
+        var parentById = new java.util.HashMap<Long, Long>();
+        var groupIds = new java.util.HashSet<Long>();
+        for (CheckItemTemplateRecord template : templates) {
+            parentById.put(template.getId(), template.getParentId());
+            if (template.getParentId() != null) groupIds.add(template.getParentId());
+        }
+        return templates.stream()
+                .filter(item -> !groupIds.contains(item.getId()) && parentById.get(item.getParentId()) != null)
+                .map(CheckItemTemplateRecord::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
     private List<ImportSheet> readSheets(byte[] workbookBytes, CheckScene reviewType) {
         if (workbookBytes == null || workbookBytes.length == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "导入文件不能为空");

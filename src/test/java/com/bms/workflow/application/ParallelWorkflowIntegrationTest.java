@@ -70,6 +70,12 @@ class ParallelWorkflowIntegrationTest {
                     .andExpect(jsonPath(root+".statuses[1].statusName").value("评审中"));
         }
         complete(ReviewRole.PCB,"BMS007");
+        mvc.perform(get("/tasks/{id}/flow-records",ID)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].toStatuses[0].name").value("开启PCB互检单分配"))
+                .andExpect(jsonPath("$.data[0].toStatuses[0].employeeNos[0]").value(DESIGNER))
+                .andExpect(jsonPath("$.data[1].toStatuses[0].employeeNos", org.hamcrest.Matchers.contains("BMS007")))
+                .andExpect(jsonPath("$.data[3].fromStatusName").value("EMC评审"))
+                .andExpect(jsonPath("$.data[3].toStatuses[*].name", org.hamcrest.Matchers.containsInAnyOrder("硬件评审","PCB评审")));
         assertBranches("EMC:FINISHED","PCB:FINISHED","HARDWARE:FINISHED");
         step(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW,DESIGNER);
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
@@ -107,6 +113,18 @@ class ParallelWorkflowIntegrationTest {
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("FINISHED");
     }
 
+    @Test void schematicEmcOnlySkipsHardwareAssignmentAfterMutualReview() {
+        task(ReviewType.SCHEMATIC,TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT,"EMC","EMC:BMS009","");
+        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of("BMS006")), LEADER);
+        complete(ReviewRole.HARDWARE,"BMS006");
+        upload(FileCategory.HARDWARE);
+        var review = workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), DESIGNER);
+        assertThat(review.toStatus()).isEqualTo(TaskStatus.SCHEMATIC_REVIEWING);
+        assertThat(review.assignedReviewerEmployeeNos()).containsExactly("BMS009");
+        assertThat(jdbc.queryForObject("SELECT target_nodes FROM task_flow_record WHERE task_id=? AND action_code='START_SCHEMATIC_EMC_REVIEW'",String.class,ID))
+                .contains("EMC评审","BMS009").doesNotContain("硬件");
+    }
+
     @Test void schematicOnlyEmcDoesNotForceHardwareAssignments() {
         task(ReviewType.SCHEMATIC,TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT,"EMC","EMC:BMS009","");
         upload(FileCategory.HARDWARE);
@@ -115,6 +133,23 @@ class ParallelWorkflowIntegrationTest {
         complete(ReviewRole.EMC,"BMS009"); assertBranches("EMC:FINISHED");
         upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("PENDING_FINISH");
+    }
+
+    @Test void pcbRejectionCancelsOtherApproverAndStartsFreshApprovalRound() {
+        task(ReviewType.PCB,TaskStatus.PENDING_FINISH,"PCB","PCB:BMS003",LEADER + "," + MANAGER);
+        jdbc.update("UPDATE review_task SET mutual_check_reviewer_employee_nos=? WHERE id=?", "BMS006", ID);
+        step(WorkflowAction.FINISH,LEADER);
+        var returned = workflow.returnTo(ID,TaskStatus.MUTUAL_CHECK_REVIEWING,"重新互检",MANAGER);
+        assertThat(returned.assignedReviewerEmployeeNos()).containsExactly("BMS006");
+        opinions.submitNoOpinion(ID,ReviewRole.PCB,OpinionType.MUTUAL_CHECK_ITEM,"BMS006","互检人","重新核对通过");
+        upload(FileCategory.PCB);
+        step(WorkflowAction.PENDING_FINISH,DESIGNER);
+        step(WorkflowAction.FINISH,MANAGER);
+        assertThat(tasks.findById(ID).getAssignedReviewerEmployeeNos()).isEqualTo(LEADER);
+        step(WorkflowAction.FINISH,LEADER);
+        assertThat(tasks.findById(ID).getStatus()).isEqualTo("FINISHED");
+        assertThat(jdbc.queryForList("SELECT flow_comment FROM task_flow_record WHERE task_id=? ORDER BY id",String.class,ID))
+                .containsSubsequence("重新互检","重新核对通过");
     }
 
     @Test void returningForReReviewInvalidatesCompletionsAndPreviousRoundFinalFilesAndApprovals() {

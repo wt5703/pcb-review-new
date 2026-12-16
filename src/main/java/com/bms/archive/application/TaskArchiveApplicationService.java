@@ -81,7 +81,8 @@ public class TaskArchiveApplicationService {
     }
 
     private FlowNodeView toFlowNode(TaskFlowRecord flow) {
-        return new FlowNodeView(flow.getCreatedAt(), flow.getActionName(), displayName(flow.getOperateEmployeeNo()), flow.getComment());
+        return new FlowNodeView(flow.getCreatedAt(), flow.getFromStatusName() == null ? flow.getActionName() : flow.getFromStatusName(),
+                displayName(flow.getOperateEmployeeNo()), flow.getComment(), flow.getActionName());
     }
 
     private String stageNameForFileCategory(String category) {
@@ -143,7 +144,7 @@ public class TaskArchiveApplicationService {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record FlowNodeView(LocalDateTime occurredAt, String stageName, String operatorName,
-                               @JsonAlias("comment") String content) {
+                               @JsonAlias("comment") String content, String actionName) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

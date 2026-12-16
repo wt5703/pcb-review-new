@@ -15,7 +15,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -55,27 +54,23 @@ class CheckItemOpinionIntegrationTest {
     }
 
     @Test
-    void documentsTheActualCheckSceneEnumInOpenApi() throws Exception {
-        String[] values = {"PCB", "SCHEMATIC", "EMC", "PROCESS", "STRUCTURE", "STRUCTURE_SELF"};
+    void documentsReviewRoleForQueriesAndOmitsCheckSceneFromWrites() throws Exception {
         String parameters = "$.paths['/tasks/{taskId}/check-items'].get.parameters";
         var response = mockMvc.perform(get("/openapi.json"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(parameters + "[*].name", not(hasItem("checkType"))))
-                .andExpect(jsonPath(parameters + "[?(@.name == 'checkScene')].description", hasItem(containsString("原理图互检单"))))
-                .andExpect(jsonPath(parameters + "[?(@.name == 'checkScene')].schema.enum", hasItem(contains(values))));
+                .andExpect(jsonPath(parameters + "[*].name", not(hasItem("checkScene"))))
+                .andExpect(jsonPath(parameters + "[?(@.name == 'reviewRole')].description", hasItem(containsString("结构自检单"))))
+                .andExpect(jsonPath(parameters + "[?(@.name == 'reviewRole')].schema.type", hasItem("string")));
         for (String request : new String[]{"SubmitCheckItemRequest", "SubmitCheckItemsRequest", "SaveCheckItemsRequest"}) {
-            String field = "$.components.schemas." + request + ".properties.checkScene";
-            response.andExpect(jsonPath(field + ".description").value(containsString("STRUCTURE_SELF")))
-                    .andExpect(jsonPath(field + ".enum").value(contains(values)));
+            response.andExpect(jsonPath("$.components.schemas." + request + ".properties.checkScene").doesNotExist());
         }
-        response.andExpect(jsonPath("$.components.schemas.SubmitCheckItemRequest.required").value(hasItem("checkScene")))
-                .andExpect(jsonPath("$.components.schemas.SaveCheckItemsRequest.required").value(hasItem("checkScene")));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"MAIN", "ECN"})
-    void rejectsValuesOutsideCheckSceneWhenQueryingCheckItems(String checkScene) throws Exception {
-        mockMvc.perform(get("/tasks/8501/check-items").param("checkScene", checkScene))
+    @ValueSource(strings = {"STRUCTURE_SELF", "SCHEMATIC", "PLANNING"})
+    void rejectsUnsupportedReviewRolesWhenQueryingCheckItems(String reviewRole) throws Exception {
+        mockMvc.perform(get("/tasks/8501/check-items").param("reviewRole", reviewRole))
                 .andExpect(status().isBadRequest());
     }
 
@@ -104,7 +99,7 @@ class CheckItemOpinionIntegrationTest {
                         .header("userId", "BMS020")
                         .header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"checkScene\":\"PCB\",\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\",\"comment\":\"线距不足\",\"richText\":\"线距不满足要求\"}]}"))
+                        .content("{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\",\"comment\":\"线距不足\",\"richText\":\"线距不满足要求\"}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].result").value("FAIL"))
                 .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
@@ -214,7 +209,7 @@ class CheckItemOpinionIntegrationTest {
         long oldItemId = ((Number) JsonPath.read(oldSnapshot, "$.data[0].items[0].items[0].id")).longValue();
         mockMvc.perform(put("/tasks/8501/check-items/batch/save").header("userId", "BMS020")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"checkScene\":\"PCB\",\"items\":[{\"itemId\":" + oldItemId + ",\"result\":\"PASS\",\"comment\":\"保留结果\"}]}"))
+                .content("{\"items\":[{\"itemId\":" + oldItemId + ",\"result\":\"PASS\",\"comment\":\"保留结果\"}]}"))
                 .andExpect(status().isOk());
 
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
@@ -254,7 +249,7 @@ class CheckItemOpinionIntegrationTest {
         mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
                         .header("userId", "BMS020").header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"checkScene\":\"PCB\"" + (fields.isEmpty() ? "" : "," + fields) + "}"))
+                        .content(content))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.result").doesNotExist())
                 .andExpect(jsonPath("$.data.status").value("COMPLETED"))
@@ -268,7 +263,7 @@ class CheckItemOpinionIntegrationTest {
         mockMvc.perform(put("/tasks/8502/check-items/batch")
                         .header("userId", "BMS020").header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"checkScene\":\"PCB\",\"items\":[{\"itemId\":" + batchItemId + (fields.isEmpty() ? "" : "," + fields) + "}]}"))
+                        .content("{\"items\":[{\"itemId\":" + batchItemId + (fields.isEmpty() ? "" : "," + fields) + "}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].result").doesNotExist())
                 .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
@@ -284,7 +279,7 @@ class CheckItemOpinionIntegrationTest {
         long itemId = createCheckItem(8501L);
         mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
                         .header("userId", "BMS020").header("userName", "测试用户")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"PCB\",\"result\":\"PASS\",\"comment\":\"保留结果\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"PASS\",\"comment\":\"保留结果\"}"))
                 .andExpect(status().isOk());
         mockMvc.perform(put("/tasks/8501/check-items/batch")
                         .header("userId", "BMS020").header("userName", "测试用户")
@@ -301,7 +296,7 @@ class CheckItemOpinionIntegrationTest {
         mockMvc.perform(put("/tasks/8501/check-items/batch")
                         .header("userId", "BMS020").header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"checkScene\":\"PCB\",\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
+                        .content("{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].opinion.id").isNumber())
                 .andExpect(jsonPath("$.data[0].opinion.comment").value(""));
@@ -317,7 +312,7 @@ class CheckItemOpinionIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
                         .header("userId", "BMS999").header("userName", "无关人员")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"checkScene\":\"PCB\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
         for (String content : new String[]{"{\"items\":[{}]}", "{\"items\":[null]}",
                 "{\"items\":[{\"itemId\":" + itemId + ",\"result\":\"UNKNOWN\"}]}"}) {
@@ -330,31 +325,22 @@ class CheckItemOpinionIntegrationTest {
     }
 
     @Test
-    void rejectsMissingAndMismatchedCheckTypesWithoutUpdatingTheItem() throws Exception {
+    void rejectsAnItemThatBelongsToAnotherTask() throws Exception {
         long itemId = createCheckItem(8501L);
-        mockMvc.perform(put("/tasks/8501/check-items/{itemId}", itemId)
-                        .header("userId", "BMS020").header("userName", "测试用户")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"PASS\"}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/tasks/8501/check-items/batch")
-                        .header("userId", "BMS020").header("userName", "测试用户")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"checkScene\":\"SCHEMATIC\",\"items\":[{\"itemId\":" + itemId + ",\"result\":\"FAIL\"}]}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.msg").value("互检单类型与关联检查项不一致，应为 PCB"));
-        mockMvc.perform(put("/tasks/8501/check-items/batch")
+        taskMapper.insert(task(8502L));
+        mockMvc.perform(put("/tasks/8502/check-items/batch")
                         .header("userId", "BMS020").header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"checkScene":"EXPERT_REVIEW","items":[{"itemId":%d,"result":"PASS"}]}
+                                {"items":[{"itemId":%d,"result":"PASS"}]}
                                 """.formatted(itemId)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isNotFound());
         assertThat(checkItemMapper.findByTaskIdAndId(8501L, itemId).getStatus()).isEqualTo("PENDING");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"/batch", "/batch/save"})
-    void checksItemTypeBeforeRejectingMainChecklistDuringBranchReview(String path) throws Exception {
+    void rejectsMainChecklistDuringBranchReviewBasedOnItemId(String path) throws Exception {
         long taskId = 8501L;
         long itemId = createCheckItem(taskId);
         var task = task(taskId);
@@ -363,19 +349,13 @@ class CheckItemOpinionIntegrationTest {
         task.setReviewerAssignments("PROCESS:BMS020;STRUCTURE:BMS030");
         taskMapper.update(task);
         String body = """
-                {"checkScene":"%s","items":[{"itemId":%d,"result":"PASS"}]}
-                """;
+                {"items":[{"itemId":%d,"result":"PASS"}]}
+                """.formatted(itemId);
 
         mockMvc.perform(put("/tasks/8501/check-items" + path)
                         .header("userId", "BMS020").header("userName", "测试用户")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body.formatted("PROCESS", itemId)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.msg").value("互检单类型与关联检查项不一致，应为 PCB"));
-        mockMvc.perform(put("/tasks/8501/check-items" + path)
-                        .header("userId", "BMS020").header("userName", "测试用户")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body.formatted("PCB", itemId)))
+                        .content(body))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.msg").value("当前处于工艺/结构评审阶段，不能修改 PCB 主互检单，请打开当前分支的检查单"));
         assertThat(checkItemMapper.findByTaskIdAndId(taskId, itemId).getStatus()).isEqualTo("PENDING");

@@ -78,7 +78,7 @@ public class OpinionApplicationService {
             var item = command.sourceItemId() == null ? null
                     : taskCheckItemMapper.findByTaskIdAndId(task.getId(), command.sourceItemId());
             if (item == null) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "检查项不存在或不属于当前任务");
-            if (item.getParentId() == null || taskCheckItemMapper.hasChildren(task.getId(), item.getId()))
+            if (TaskCheckItemApplicationService.isGroup(item, taskCheckItemMapper))
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见必须关联具体检查项，不能关联类别");
             if (item.getReviewRole() != null && item.getReviewRole() != command.reviewRole())
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与关联检查单不一致");
@@ -94,7 +94,7 @@ public class OpinionApplicationService {
             } else if (!"MAIN".equals(item.getCheckScene())) {
                 branches.requireCheckWriter(task, item, operatorEmployeeNo);
                 ReviewRole expected = "PROCESS_SELF".equals(item.getCheckScene()) ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
-                if ("STRUCTURE_SELF".equals(item.getCheckScene()) || command.reviewRole() != expected)
+                if (command.reviewRole() != expected)
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与检查单场景不一致");
             } else if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "工艺结构阶段须关联对应分支的检查项");
@@ -130,6 +130,12 @@ public class OpinionApplicationService {
     @Transactional
     public OpinionView submitNoOpinion(long taskId, ReviewRole reviewRole, OpinionType opinionType,
                                       String operatorEmployeeNo, String operatorName) {
+        return submitNoOpinion(taskId, reviewRole, opinionType, operatorEmployeeNo, operatorName, null);
+    }
+
+    @Transactional
+    public OpinionView submitNoOpinion(long taskId, ReviewRole reviewRole, OpinionType opinionType,
+                                       String operatorEmployeeNo, String operatorName, String comment) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireOpenTask(taskId);
         taskProcessorAuthorizationService.requireCurrentTaskProcessor(taskId, operatorEmployeeNo);
@@ -153,12 +159,12 @@ public class OpinionApplicationService {
                         "仍存在未答复、未确认或未确认通过的评审意见，不能确认提交");
             }
             // 评审意见全部确认通过后，本次操作仅保存该专家的完成结果。
-            recordSubmission(taskId, operatorEmployeeNo, reviewRole);
+            recordSubmission(taskId, operatorEmployeeNo, reviewRole, comment);
             return toView(actualOpinions.get(actualOpinions.size() - 1));
         }
 
         if (previousNoOpinion != null) {
-            recordSubmission(taskId, operatorEmployeeNo, reviewRole);
+            recordSubmission(taskId, operatorEmployeeNo, reviewRole, comment);
             return toView(previousNoOpinion);
         }
 
@@ -176,7 +182,7 @@ public class OpinionApplicationService {
         record.setRaisedByName(operatorName);
         record.setStatus(OpinionStatus.CONFIRMED_PASS.name());
         opinionMapper.insert(record);
-        recordSubmission(taskId, operatorEmployeeNo, reviewRole);
+        recordSubmission(taskId, operatorEmployeeNo, reviewRole, comment);
         return toView(record);
     }
 
@@ -440,9 +446,9 @@ public class OpinionApplicationService {
     }
 
     /** 保存完成事实并发布同步事件；流程状态及处理人由 workflow 维护，失败时一并回滚。 */
-    private void recordSubmission(long taskId, String reviewer, ReviewRole role) {
+    private void recordSubmission(long taskId, String reviewer, ReviewRole role, String comment) {
         opinionMapper.insertSubmission(taskId,TaskStatus.valueOf(requireTask(taskId).getStatus()),role,reviewer);
-        events.publishEvent(new ReviewCompletedEvent(taskId, role, reviewer));
+        events.publishEvent(new ReviewCompletedEvent(taskId, role, reviewer, comment));
     }
 
     private List<ReviewRole> activeRolesForReviewer(ReviewTaskRecord task, String reviewer) {

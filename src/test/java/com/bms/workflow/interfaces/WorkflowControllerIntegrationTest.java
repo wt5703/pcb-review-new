@@ -424,7 +424,7 @@ class WorkflowControllerIntegrationTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(java.util.Map.of())))
                     .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("尚未确认提交")));
+                    .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("尚未点击「评审完成」")));
             completeReview(taskId, pcb ? "PCB" : "HARDWARE", "BMS00" + i);
         }
         mockMvc.perform(get("/tasks/{taskId}/opinions/summary", taskId)

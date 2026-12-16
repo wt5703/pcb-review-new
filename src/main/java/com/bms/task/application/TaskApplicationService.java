@@ -15,6 +15,7 @@ import com.bms.task.infrastructure.ReviewTaskMapper;
 import com.bms.task.infrastructure.ReviewTaskRecord;
 import com.bms.workflow.application.TaskStatusView;
 import com.bms.workflow.application.WorkflowStateViewService;
+import com.bms.workflow.application.WorkflowRecordTargets;
 import com.bms.workflow.domain.WorkflowAction;
 import com.bms.workflow.infrastructure.TaskFlowMapper;
 import com.bms.workflow.infrastructure.TaskFlowRecord;
@@ -493,13 +494,28 @@ public class TaskApplicationService {
         record.setId(flowMapper.nextId());
         record.setTaskId(task.id());
         record.setAction(WorkflowAction.CREATE.name());
-        record.setActionName(WorkflowAction.CREATE.actionName());
         record.setOperateEmployeeNo(employeeNo);
-        record.setComment("提交评审任务");
         record.setFromStatus(fromStatus.name());
         record.setToStatus(task.status().name());
-        record.setNextOperatorEmployeeNos(TaskReviewerAssignmentCodec.encodeReviewerEmployeeNos(task.workflowReviewType() == ReviewType.PCB
-                ? reviewerEmployeeNosToActivateAtSubmission(task) : List.of(task.expertLeaderEmployeeNo())));
+        var nodes = new java.util.ArrayList<WorkflowRecordTargets.Node>();
+        if (task.workflowReviewType() == ReviewType.PCB) {
+            for (ReviewRole role : List.of(ReviewRole.HARDWARE, ReviewRole.PCB, ReviewRole.EMC)) {
+                if (!task.reviewRoles().contains(role)) continue;
+                var people = task.reviewerAssignments().stream().filter(a -> a.reviewRole() == role)
+                        .flatMap(a -> a.reviewerEmployeeNos().stream()).distinct().toList();
+                nodes.add(new WorkflowRecordTargets.Node(role.name(), role.displayName(),
+                        people.isEmpty() && task.reviewerAssignments().isEmpty() ? reviewerEmployeeNosToActivateAtSubmission(task) : people));
+            }
+            if (nodes.isEmpty()) {
+                String files = task.reviewRoles().contains(ReviewRole.PROCESS)
+                        ? task.reviewRoles().contains(ReviewRole.STRUCTURE) ? "工艺、结构" : "工艺" : "结构";
+                nodes.add(new WorkflowRecordTargets.Node("DESIGNER_SUBMIT", "上传" + files + "文件", List.of(task.designerEmployeeNo())));
+            }
+        } else {
+            nodes.add(new WorkflowRecordTargets.Node("MUTUAL_CHECK_PENDING_ASSIGNMENT",
+                    "互检单分配", List.of(task.expertLeaderEmployeeNo())));
+        }
+        WorkflowRecordTargets.snapshot(record, "创建任务", "创建成功", nodes);
         flowMapper.insert(record);
     }
 
@@ -527,7 +543,8 @@ public class TaskApplicationService {
             var targets = com.bms.workflow.application.WorkflowRecordTargets.forRecord(task, record, to);
             views.add(new TaskFlowRecordView(record.getId(), record.getAction(), record.getActionName(), record.getOperateEmployeeNo(),
                     lookupEmployeeName(record.getOperateEmployeeNo(), record.getOperateEmployeeNo()), record.getComment(),
-                    record.getCreatedAt(), from, from == null ? null : from.displayName(), to,
+                    record.getCreatedAt(), from, record.getFromStatusName() != null ? record.getFromStatusName()
+                            : "CREATE".equals(record.getAction()) ? "创建任务" : from == null ? null : from.displayName(), to,
                     targets.isEmpty() ? null : targets.stream().map(com.bms.workflow.application.WorkflowRecordTargets.Node::name).collect(Collectors.joining("、")), targets,
                     toReviewerViews(record.getNextOperatorEmployeeNos(), profiles), formatStageDuration(durationSeconds), record.getApprovalRole()));
             if (from != to) {

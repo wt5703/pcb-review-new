@@ -200,6 +200,8 @@ CREATE TABLE task_flow_record (
     to_status VARCHAR(64),
     next_operator_employee_nos TEXT,
     approval_role VARCHAR(64),
+    from_status_name VARCHAR(128),
+    target_nodes TEXT,
     create_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     INDEX idx_task_flow_record_task (task_id, create_at)
 ) COMMENT='任务流程流转记录表';

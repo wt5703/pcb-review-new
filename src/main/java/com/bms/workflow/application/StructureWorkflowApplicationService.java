@@ -8,6 +8,7 @@ import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
 import com.bms.review.application.ReviewerWhitelistApplicationService;
+import com.bms.review.application.CheckItemTemplateApplicationService;
 import com.bms.review.domain.*;
 import com.bms.review.infrastructure.*;
 import com.bms.task.domain.*;
@@ -60,12 +61,14 @@ public class StructureWorkflowApplicationService {
     }
 
     /** 开启新轮次，仅清理选中分支的评审进度。 */
-    public void prepareSelectiveReturn(ReviewTaskRecord task, ReviewRole role) {
+    public String prepareSelectiveReturn(ReviewTaskRecord task, ReviewRole role) {
         require(selected(task, role), "当前任务未选择该评审分支");
         var branch = find(task.getId(), role.name());
         require(branch != null, "对应评审分支尚未开启");
+        String current = branchNodeName(branch);
         resetRound(branch, PENDING_RESTART);
         opinions.deleteSubmissionsByStage(task.getId(), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, role);
+        return current;
     }
 
     private void resetRound(PcbBranchRecord branch, PcbBranchStatus status) {
@@ -165,21 +168,25 @@ public class StructureWorkflowApplicationService {
             require(process.getStatus() == REVIEWING, "当前不处于工艺评审阶段");
             require(assigned(task, ReviewRole.PROCESS).contains(operator), "仅本任务工艺专家可以确认完成");
             requireComplete(task, CheckItemScenario.PROCESS_SELF);
-            if (!assigned(task, ReviewRole.PROCESS).stream().allMatch(person -> hasCompleted(task, ReviewRole.PROCESS, person))) return;
+            if (!assigned(task, ReviewRole.PROCESS).stream().allMatch(person -> hasCompleted(task, ReviewRole.PROCESS, person))) {
+                refreshActive(task);
+                log(task, "REVIEW_COMPLETED", event.comment(), operator, process);
+                return;
+            }
             requireOpinionsPassed(task, ReviewRole.PROCESS);
             process.setStatus(FINISHED);
             branches.update(process);
             refreshActive(task);
-            log(task, "REVIEW_COMPLETED", "完成工艺评审", operator, process);
+            log(task, "REVIEW_COMPLETED", event.comment(), operator, process);
         } else if (event.reviewRole() == ReviewRole.STRUCTURE) {
             var structure = requireBranch(task, "STRUCTURE");
             // 结构自检完成后仍需通过结构流程接口提交自检并选择组长。
             if (structure.getStatus() != MUTUAL_REVIEWING) return;
-            completeStructureMutual(task, structure, operator);
+            completeStructureMutual(task, structure, operator, event.comment());
         }
     }
 
-    private void completeStructureMutual(ReviewTaskRecord task, PcbBranchRecord structure, String operator) {
+    private void completeStructureMutual(ReviewTaskRecord task, PcbBranchRecord structure, String operator, String comment) {
         require(structure.getStatus() == MUTUAL_REVIEWING, "当前不处于结构互检阶段");
         actor(operator, structure.getReviewerEmployeeNo());
         requireComplete(task, CheckItemScenario.STRUCTURE_MUTUAL);
@@ -187,12 +194,17 @@ public class StructureWorkflowApplicationService {
         structure.setStatus(PENDING_DESIGNER_FILE);
         branches.update(structure);
         refreshActive(task);
-        log(task, "REVIEW_COMPLETED", "完成结构互检评审", operator, structure);
+        log(task, "REVIEW_COMPLETED", comment, operator, structure);
     }
 
     /** 结构内部推进独立于任务主流程，每次只执行一个动作。 */
     @Transactional
     public void transitionStructure(long taskId, List<String> employeeNos, String operator) {
+        transitionStructure(taskId, employeeNos, operator, null);
+    }
+
+    @Transactional
+    public void transitionStructure(long taskId, List<String> employeeNos, String operator, String comment) {
         tasks.lockById(taskId);
         ReviewTaskRecord task = requireActive(taskId);
         PcbBranchRecord branch = requireBranch(task, "STRUCTURE");
@@ -204,22 +216,22 @@ public class StructureWorkflowApplicationService {
             case PENDING_ENGINEER_FILE -> StructureWorkflowAction.SUBMIT_STRUCTURE_ENGINEER_FILE;
             default -> throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前结构分支状态不允许推进");
         };
-        transitionStructure(task, branch, action, employeeNos, operator);
+        transitionStructure(task, branch, action, employeeNos, operator, comment);
     }
 
     @Transactional
     public void transitionStructure(long taskId, StructureWorkflowAction structureAction, List<String> employeeNos, String operator) {
         tasks.lockById(taskId);
         ReviewTaskRecord task = requireActive(taskId);
-        transitionStructure(task, requireBranch(task, "STRUCTURE"), structureAction, employeeNos, operator);
+        transitionStructure(task, requireBranch(task, "STRUCTURE"), structureAction, employeeNos, operator, null);
     }
 
     private void transitionStructure(ReviewTaskRecord task, PcbBranchRecord b, StructureWorkflowAction structureAction,
-                                     List<String> employeeNos, String operator) {
+                                     List<String> employeeNos, String operator, String comment) {
         require(structureAction != null, "结构流程动作不能为空");
         if (structureAction == StructureWorkflowAction.SUBMIT_STRUCTURE_MUTUAL_REVIEW) {
             require(employeeNos == null || employeeNos.isEmpty(), "结构互检提交不接受人员分配");
-            completeStructureMutual(task, b, operator);
+            completeStructureMutual(task, b, operator, comment);
             opinions.insertSubmission(task.getId(), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.STRUCTURE, operator);
             return;
         }
@@ -228,7 +240,7 @@ public class StructureWorkflowApplicationService {
             require(b.getStatus()==PENDING_DESIGNER_FILE,"当前不处于待上传结构文件阶段"); actor(operator,task.getDesignerEmployeeNo());
             requireOpinionsPassed(task,ReviewRole.STRUCTURE);
             require(hasCurrentFile(b,FileCategory.STRUCTURE,PENDING_DESIGNER_FILE,operator),"请设计者先上传本轮结构终版文件");
-            b.setStatus(PENDING_ENGINEER_FILE); branches.update(b); refreshActive(task); log(task,structureAction.name(),structureAction.name(),operator,b); return;
+            b.setStatus(PENDING_ENGINEER_FILE); branches.update(b); refreshActive(task); log(task,structureAction.name(),comment,operator,b); return;
         }
         if (structureAction == StructureWorkflowAction.SUBMIT_STRUCTURE_ENGINEER_FILE) {
             require(b.getStatus()==PENDING_ENGINEER_FILE,"当前不处于待装配结构文件阶段");
@@ -237,7 +249,7 @@ public class StructureWorkflowApplicationService {
             requireOpinionsPassed(task,ReviewRole.STRUCTURE);
             require(hasCurrentFile(b,FileCategory.STRUCTURE,PENDING_DESIGNER_FILE,task.getDesignerEmployeeNo())
                     && hasCurrentFile(b,FileCategory.STRUCTURE_EXPERT,PENDING_ENGINEER_FILE,operator),"请按顺序上传本轮设计者及结构工程师终版文件");
-            b.setStatus(FINISHED); branches.update(b); log(task,structureAction.name(),structureAction.name(),operator,b);
+            b.setStatus(FINISHED); branches.update(b); refreshActive(task); log(task,structureAction.name(),comment,operator,b);
             return;
         }
         require(employeeNos!=null && employeeNos.size()==1 && employeeNos.get(0)!=null && !employeeNos.get(0).isBlank(), "请选择一名结构评审白名单人员");
@@ -261,7 +273,7 @@ public class StructureWorkflowApplicationService {
             b.setReviewerEmployeeNo(selected); b.setStatus(MUTUAL_REVIEWING);
 
         } else { throw new BusinessException(ErrorCode.VALIDATION_ERROR,"不支持的分支动作"); }
-        branches.update(b); refreshActive(task); log(task,structureAction.name(),structureAction.name(),operator,b);
+        branches.update(b); refreshActive(task); log(task,structureAction.name(),comment,operator,b);
     }
 
     public PcbBranchRecord requireScene(ReviewTaskRecord task, CheckItemScenario scene, String owner, boolean writing) {
@@ -323,13 +335,13 @@ public class StructureWorkflowApplicationService {
     /** 最新模板中所有叶子项均须填写，同时保留并校验以前已保存的旧项。 */
     private void requireComplete(ReviewTaskRecord task, CheckItemScenario scene) {
         var template=templates.findEnabledByReviewType(branchTemplateType(scene));
-        Set<Long> templateParents=new HashSet<>(); template.forEach(t->templateParents.add(t.getParentId()));
-        var expected=template.stream().filter(t->!templateParents.contains(t.getId())).toList();
+        var expected=CheckItemTemplateApplicationService.leafTemplateIds(template);
         require(!expected.isEmpty(),"请先维护对应的检查单模板");
         var items=checks.findByScene(task.getId(),scene.name());
         Set<Long> parents=new HashSet<>(); items.forEach(i->parents.add(i.getParentId()));
-        var leaves=items.stream().filter(i->!parents.contains(i.getId())).toList();
-        require(expected.stream().allMatch(t->leaves.stream().anyMatch(i->i.getItemId().equals(t.getId()))),"检查单模板已更新，请刷新并完成新增检查项");
+        var leaves=items.stream().filter(i->!parents.contains(i.getId()))
+                .filter(i->expected.contains(i.getItemId()) || i.getCheckResult()!=null || !"PENDING".equals(i.getStatus())).toList();
+        require(expected.stream().allMatch(id->leaves.stream().anyMatch(i->i.getItemId().equals(id))),"检查单模板已更新，请刷新并完成新增检查项");
         boolean selfCheck = scene == CheckItemScenario.STRUCTURE_SELF;
         require(!leaves.isEmpty() && leaves.stream().allMatch(i->"COMPLETED".equals(i.getStatus()) && i.getCheckResult()!=null
                         && (!selfCheck || "PASS".equals(i.getCheckResult()) || "NC".equals(i.getCheckResult()))),
@@ -492,11 +504,16 @@ public class StructureWorkflowApplicationService {
                     }
                     if (Objects.equals(operator,b.getEngineerEmployeeNo()) || Objects.equals(operator,task.getDesignerEmployeeNo())) result.add(MyTaskAction.REPLY_OPINION);
                 }
-                case PENDING_DESIGNER_FILE, PENDING_ENGINEER_FILE -> {
-                    if (Objects.equals(operator,b.getEngineerEmployeeNo()) || Objects.equals(operator,task.getDesignerEmployeeNo())) {
-                        boolean upload=b.getStatus()==PENDING_DESIGNER_FILE ? operator.equals(task.getDesignerEmployeeNo()) : operator.equals(b.getEngineerEmployeeNo());
-                        result.add(upload ? MyTaskAction.UPLOAD_FILE : MyTaskAction.WAIT_BRANCH);
-                        if (upload) result.add(MyTaskAction.SUBMIT_WORKFLOW);
+                case PENDING_DESIGNER_FILE -> {
+                    if (Objects.equals(operator, task.getDesignerEmployeeNo())) {
+                        result.addAll(EnumSet.of(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
+                    } else if (Objects.equals(operator, b.getEngineerEmployeeNo())) {
+                        result.add(MyTaskAction.WAIT_BRANCH);
+                    }
+                }
+                case PENDING_ENGINEER_FILE -> {
+                    if (Objects.equals(operator, b.getEngineerEmployeeNo())) {
+                        result.addAll(EnumSet.of(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
                     }
                 }
                 default -> { }
@@ -546,11 +563,60 @@ public class StructureWorkflowApplicationService {
     private ReviewRole source(PcbBranchRecord b) { return b.getBranchType().equals("PROCESS") ? ReviewRole.PROCESS : ReviewRole.STRUCTURE; }
     private void actor(String actual, String expected) { if (!Objects.equals(actual,expected)) throw new BusinessException(ErrorCode.FORBIDDEN,"当前用户不是此步骤的指定处理人"); }
     private void require(boolean valid, String message) { if (!valid) throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT,message); }
-    private void log(ReviewTaskRecord task, String actionCode, String actionName, String operator, PcbBranchRecord b) {
-        TaskFlowRecord record=new TaskFlowRecord(); record.setId(flows.nextId()); record.setTaskId(task.getId());
-        record.setAction(actionCode); record.setActionName(actionName); record.setOperateEmployeeNo(operator);
-        record.setComment(actionName+"（"+b.getBranchType()+"第"+b.getRoundNo()+"轮，"+b.getStatus()+"）");
-        record.setFromStatus(task.getStatus()); record.setToStatus(task.getStatus()); record.setNextOperatorEmployeeNos(task.getAssignedReviewerEmployeeNos()); flows.insert(record);
+    private String branchNodeName(PcbBranchRecord branch) {
+        return switch (branch.getStatus()) {
+            case SELF_CHECK -> "结构自检";
+            case PENDING_ASSIGNMENT -> "结构互检单分配";
+            case MUTUAL_REVIEWING -> "结构互检";
+            case PENDING_DESIGNER_FILE -> "设计者上传结构文件";
+            case PENDING_ENGINEER_FILE -> "结构工程师装配文件";
+            default -> source(branch).displayName();
+        };
+    }
+
+    List<WorkflowRecordTargets.Node> pendingNodes(ReviewTaskRecord task) {
+        var nodes = new java.util.ArrayList<WorkflowRecordTargets.Node>();
+        for (var branch : branches.findByTaskId(task.getId())) {
+            String name = branchNodeName(branch);
+            List<String> people = switch (branch.getStatus()) {
+                case REVIEWING -> assigned(task, ReviewRole.PROCESS).stream()
+                        .filter(person -> !hasCompleted(task, ReviewRole.PROCESS, person)).toList();
+                case SELF_CHECK, PENDING_ENGINEER_FILE -> List.of(branch.getEngineerEmployeeNo());
+                case PENDING_ASSIGNMENT -> List.of(branch.getLeaderEmployeeNo());
+                case MUTUAL_REVIEWING -> List.of(branch.getReviewerEmployeeNo());
+                case PENDING_DESIGNER_FILE -> List.of(task.getDesignerEmployeeNo());
+                default -> null;
+            };
+            if (people != null) nodes.add(new WorkflowRecordTargets.Node(branch.getStatus().name(), name, people));
+        }
+        return nodes.isEmpty() ? List.of(new WorkflowRecordTargets.Node("UPLOAD_PCB_FILE", "设计者上传PCB文件",
+                List.of(task.getDesignerEmployeeNo()))) : nodes;
+    }
+
+    private void log(ReviewTaskRecord task, String actionCode, String comment, String operator, PcbBranchRecord b) {
+        TaskFlowRecord record = new TaskFlowRecord();
+        record.setId(flows.nextId());
+        record.setTaskId(task.getId());
+        record.setAction(actionCode);
+        record.setOperateEmployeeNo(operator);
+        record.setComment(comment);
+        record.setFromStatus(task.getStatus());
+        record.setToStatus(task.getStatus());
+        String current = switch (actionCode) {
+            case "SUBMIT_STRUCTURE_SELF_CHECK" -> "结构自检";
+            case "ASSIGN_STRUCTURE_MUTUAL_REVIEWER" -> "结构互检单分配";
+            case "UPLOAD_STRUCTURE_DESIGNER_FILE" -> "设计者上传结构文件";
+            case "SUBMIT_STRUCTURE_ENGINEER_FILE" -> "结构工程师装配文件";
+            default -> "PROCESS".equals(b.getBranchType()) ? "工艺评审" : "结构互检";
+        };
+        String result = switch (actionCode) {
+            case "ASSIGN_STRUCTURE_MUTUAL_REVIEWER" -> "分配" + name(b.getReviewerEmployeeNo()) + "进行结构互检";
+            case "UPLOAD_STRUCTURE_DESIGNER_FILE" -> "结构文件上传完成";
+            case "SUBMIT_STRUCTURE_ENGINEER_FILE" -> "结构文件装配完成";
+            default -> "评审通过";
+        };
+        WorkflowRecordTargets.snapshot(record, current, result, pendingNodes(task));
+        flows.insert(record);
     }
 
     @Schema(description="工艺/结构分支当前进度。主任务状态仍为 PCB_PROCESS_STRUCTURE_REVIEWING；两条已选分支均结束后方可进入 PCB 互检分配。")

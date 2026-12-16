@@ -1,5 +1,7 @@
 package com.bms.notification.interfaces;
 
+import com.bms.notification.application.MailGateway;
+import com.bms.notification.application.MailTemplateService;
 import com.bms.notification.application.NotificationApplicationService;
 import com.bms.notification.application.ReviewMailNotificationApplicationService;
 import com.bms.notification.domain.MailMessage;
@@ -12,7 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 /**
  * @author 王涛
@@ -30,6 +37,8 @@ class NotificationDispatchIntegrationTest {
     private NotificationSendRecordMapper notificationSendRecordMapper;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private MailTemplateService mailTemplates;
 
     @Test
     void shouldDispatchPublishedTaskEventAndPersistSendRecord() throws Exception {
@@ -55,7 +64,7 @@ class NotificationDispatchIntegrationTest {
     @Test
     void disabledMailLeavesPendingMailUntouchedAndProcessesOtherEvents() {
         var gateway = org.mockito.Mockito.mock(com.bms.notification.application.MailGateway.class);
-        var disabled = new NotificationApplicationService(outboxEventMapper, notificationSendRecordMapper, gateway, objectMapper, false);
+        var disabled = new NotificationApplicationService(outboxEventMapper, notificationSendRecordMapper, gateway, objectMapper, mailTemplates, false);
         long taskId = 9702L;
         outboxEventMapper.insert(new OutboxEventRecord("REVIEW_MAIL", "REVIEW_TASK", taskId, "{}", "PENDING"));
         outboxEventMapper.insert(new OutboxEventRecord("TASK_STATUS_CHANGED", "REVIEW_TASK", taskId, "{}", "PENDING"));
@@ -64,5 +73,35 @@ class NotificationDispatchIntegrationTest {
         assertThat(outboxEventMapper.findByAggregate("REVIEW_TASK", taskId)).extracting(OutboxEventEntity::getStatus)
                 .containsExactly("PENDING", "PUBLISHED");
         org.mockito.Mockito.verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void retriesOversizedMailWithTaskDownloadLinkOnTheNextDispatch() throws Exception {
+        long taskId = 9703L;
+        var recipient = new MailMessage.MailRecipient("王工", "wang@bms.example.com");
+        var attachment = new MailMessage.MailAttachment("file-1", "PCB 文件.zip", "PCB", "/private/resource/1");
+        var original = new MailMessage("PCB_TASK_CREATED", "评审通知", "请评审", List.of(recipient), List.of(), List.of(attachment));
+        outboxEventMapper.insert(new OutboxEventRecord("REVIEW_MAIL", "REVIEW_TASK", taskId,
+                objectMapper.writeValueAsString(original), "PENDING"));
+        var gateway = mock(MailGateway.class);
+        doThrow(new MailGateway.MessageTooLargeException(new IllegalStateException("552 5.3.4")))
+                .doNothing().when(gateway).send(any(MailMessage.class));
+        var dispatcher = new NotificationApplicationService(outboxEventMapper, notificationSendRecordMapper,
+                gateway, objectMapper, mailTemplates, true);
+
+        assertThat(dispatcher.dispatch(1, 1).failedCount()).isEqualTo(1);
+        var queued = outboxEventMapper.findByAggregate("REVIEW_TASK", taskId).get(0);
+        assertThat(queued.getStatus()).isEqualTo("PENDING");
+        assertThat(queued.getRetryCount()).isEqualTo(1);
+        assertThat(outboxEventMapper.claimForDispatch(queued.getId(), 0)).isZero();
+        var retry = objectMapper.readValue(queued.getPayload(), MailMessage.class);
+        assertThat(retry.attachments()).isEmpty();
+        assertThat(retry.content()).contains("请评审", "附件下载", "PCB 文件.zip", "/task/detail?id=" + taskId)
+                .doesNotContain("/private/resource");
+
+        assertThat(dispatcher.dispatch(1, 1).successCount()).isEqualTo(1);
+        assertThat(outboxEventMapper.findByAggregate("REVIEW_TASK", taskId).get(0).getStatus()).isEqualTo("PUBLISHED");
+        assertThat(notificationSendRecordMapper.findByOutboxEventId(queued.getId()))
+                .extracting(record -> record.deliveryStatus()).containsExactly("FAILED", "SUCCESS");
     }
 }

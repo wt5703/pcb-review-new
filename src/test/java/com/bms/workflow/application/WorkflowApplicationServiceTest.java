@@ -91,7 +91,7 @@ class WorkflowApplicationServiceTest {
         ArgumentCaptor<TaskFlowRecord> history = ArgumentCaptor.forClass(TaskFlowRecord.class);
         verify(flowMapper).insert(history.capture());
         assertThat(history.getValue().getActionName()).isEqualTo("开启工艺结构评审");
-        assertThat(history.getValue().getComment()).isEqualTo("开启工艺结构评审");
+        assertThat(history.getValue().getComment()).isNull();
         assertThat(history.getValue().getFromStatus()).isEqualTo("PCB_EXPERT_REVIEWING");
         assertThat(history.getValue().getToStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
         verify(reviewMailNotificationApplicationService).enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS, com.bms.file.domain.FileCategory.STRUCTURE));
@@ -165,7 +165,7 @@ class WorkflowApplicationServiceTest {
                         WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW, WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()),
                 "BMS010"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("专家评审意见尚未全部确认通过，不能开启工艺或结构评审；以下评审人尚未确认提交：姓名未维护");
+                .hasMessage("以下评审人员尚未点击「评审完成」：BMS020。完成后才能开启工艺或结构评审");
     }
 
     @Test
@@ -260,7 +260,7 @@ class WorkflowApplicationServiceTest {
         verify(flowMapper).insert(record.capture());
         assertThat(record.getValue().getAction()).isEqualTo("PENDING_FINISH");
         assertThat(record.getValue().getActionName()).isEqualTo("提交审核");
-        assertThat(record.getValue().getComment()).isEqualTo("提交审核");
+        assertThat(record.getValue().getComment()).isNull();
     }
 
     @Test
@@ -302,7 +302,7 @@ class WorkflowApplicationServiceTest {
 
         assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.PENDING_FINISH), null, List.of()), "BMS010"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("互检单意见尚未全部确认通过，不能提交审核；以下评审人尚未确认提交：姓名未维护");
+                .hasMessage("以下评审人员尚未点击「评审完成」：BMS020。完成后才能提交审核");
     }
 
     @Test
@@ -396,7 +396,7 @@ class WorkflowApplicationServiceTest {
 
         assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT), null, List.of()), "BMS010"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("互检单意见尚未全部确认通过，不能开启硬件专家分配；以下评审人尚未确认提交：姓名未维护");
+                .hasMessage("以下评审人员尚未点击「评审完成」：BMS020。完成后才能开启硬件专家分配");
     }
 
     @Test
@@ -409,7 +409,7 @@ class WorkflowApplicationServiceTest {
         when(opinionMapper.findByTaskId(1001L)).thenReturn(List.of(pendingPcbOpinion));
 
         assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), "BMS010"))
-                .isInstanceOf(BusinessException.class).hasMessage("专家评审尚未全部完成");
+                .isInstanceOf(BusinessException.class).hasMessage("专家评审意见尚未全部确认通过，不能进入 PCB 互检分配");
         verify(branches).requireBranchesFinished(task);
     }
 
@@ -490,7 +490,7 @@ class WorkflowApplicationServiceTest {
         when(reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(List.of("BMS020"))).thenReturn(java.util.Map.of(
                 "BMS020", new ReviewerWhitelistApplicationService.ReviewerProfile("张工", "BMS硬件开发部")));
         assertThatThrownBy(() -> service.transition(1001L, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), null, List.of()), "BMS010"))
-                .hasMessageContaining("以下评审人尚未确认提交：张工");
+                .hasMessage("以下评审人员尚未点击「评审完成」：张工。完成后才能开启工艺或结构评审");
     }
 
     private ReviewFileRecord designerFile() {

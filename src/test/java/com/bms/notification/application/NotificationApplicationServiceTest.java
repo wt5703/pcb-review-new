@@ -28,13 +28,13 @@ class NotificationApplicationServiceTest {
     private final NotificationSendRecordMapper sendRecordMapper = mock(NotificationSendRecordMapper.class);
     private final MailGateway mailGateway = mock(MailGateway.class);
     private final NotificationApplicationService service = new NotificationApplicationService(outboxEventMapper, sendRecordMapper,
-            mailGateway, new ObjectMapper(), true);
+            mailGateway, new ObjectMapper(), new MailTemplateService(), true);
 
     @Test
     void shouldMarkClaimedEventPublishedAfterMockMailSuccess() {
         OutboxEventEntity event = event(11L, ReviewMailNotificationApplicationService.REVIEW_MAIL_EVENT, mailPayload("PCB_TASK_CREATED", "正常邮件"));
         when(outboxEventMapper.findDispatchable(20, 3, true)).thenReturn(List.of(event));
-        when(outboxEventMapper.claimForDispatch(11L)).thenReturn(1);
+        when(outboxEventMapper.claimForDispatch(11L, 0)).thenReturn(1);
 
         NotificationApplicationService.DispatchResult result = service.dispatch(20, 3);
 
@@ -50,7 +50,7 @@ class NotificationApplicationServiceTest {
     void shouldRecordFailureAndLeaveEventRetryableWhenMailFails() {
         OutboxEventEntity event = event(12L, ReviewMailNotificationApplicationService.REVIEW_MAIL_EVENT, mailPayload("PCB_TASK_FINISHED", "forceMailFailure"));
         when(outboxEventMapper.findDispatchable(20, 3, true)).thenReturn(List.of(event));
-        when(outboxEventMapper.claimForDispatch(12L)).thenReturn(1);
+        when(outboxEventMapper.claimForDispatch(12L, 0)).thenReturn(1);
         doThrow(new IllegalStateException("邮件服务不可用")).when(mailGateway).send(any(MailMessage.class));
 
         NotificationApplicationService.DispatchResult result = service.dispatch(20, 3);

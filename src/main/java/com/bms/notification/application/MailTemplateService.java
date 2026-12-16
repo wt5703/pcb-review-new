@@ -1,12 +1,15 @@
 package com.bms.notification.application;
 
+import com.bms.notification.domain.MailMessage;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** 从独立文本模板渲染邮件正文，业务服务只提供变量，不拼接完整邮件内容。 */
 @Service
@@ -38,5 +41,18 @@ public class MailTemplateService {
         context.setVariable("resubmissionNotice", "");
         variables.forEach(context::setVariable);
         return templateEngine.process(type.templateName(), context).trim();
+    }
+
+    public String renderAttachmentDownloads(long taskId, List<MailMessage.MailAttachment> attachments) {
+        String fileNames = attachments.stream().map(MailMessage.MailAttachment::fileName)
+                .map(fileName -> "- " + fileName).collect(Collectors.joining("\n"));
+        return """
+                附件下载
+                邮件附件过大，请登录评审平台，在任务详情下载以下文件。
+
+                %s
+
+                %s
+                """.formatted(fileNames, taskDetailUrl + taskId);
     }
 }

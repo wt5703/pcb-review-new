@@ -19,18 +19,23 @@ public interface OutboxEventMapper {
     int insert(OutboxEventRecord record);
 
     @Select("<script>SELECT id, event_type AS eventType, aggregate_type AS aggregateType, aggregate_id AS aggregateId, payload, event_status AS status, retry_count AS retryCount "
-            + "FROM outbox_event WHERE delete_status=0 AND event_status IN ('PENDING', 'FAILED') AND retry_count &lt; #{maxRetries} "
+            + "FROM outbox_event WHERE delete_status=0 AND (event_status='PENDING' OR (event_status='FAILED' AND retry_count &lt; #{maxRetries})) "
             + "<if test='!mailEnabled'>AND event_type != 'REVIEW_MAIL' </if>ORDER BY id LIMIT #{limit}</script>")
     List<OutboxEventEntity> findDispatchable(int limit, int maxRetries, boolean mailEnabled);
 
-    @Update("UPDATE outbox_event SET event_status='PROCESSING' WHERE delete_status=0 AND id=#{id} AND event_status IN ('PENDING', 'FAILED')")
-    int claimForDispatch(long id);
+    @Update("UPDATE outbox_event SET event_status='PROCESSING' WHERE delete_status=0 AND id=#{id} "
+            + "AND event_status IN ('PENDING', 'FAILED') AND retry_count=#{retryCount}")
+    int claimForDispatch(long id, int retryCount);
 
     @Update("UPDATE outbox_event SET event_status='PUBLISHED', published_at=CURRENT_TIMESTAMP WHERE delete_status=0 AND id=#{id} AND event_status='PROCESSING'")
     int markPublished(long id);
 
     @Update("UPDATE outbox_event SET event_status='FAILED', retry_count=retry_count+1 WHERE delete_status=0 AND id=#{id} AND event_status='PROCESSING'")
     int markFailed(long id);
+
+    @Update("UPDATE outbox_event SET payload=#{payload}, event_status='PENDING', retry_count=retry_count+1 "
+            + "WHERE delete_status=0 AND id=#{id} AND event_status='PROCESSING'")
+    int queueDownloadRetry(long id, String payload);
 
     @Select("SELECT id, event_type AS eventType, aggregate_type AS aggregateType, aggregate_id AS aggregateId, payload, event_status AS status, retry_count AS retryCount "
             + "FROM outbox_event WHERE delete_status=0 AND aggregate_type=#{aggregateType} AND aggregate_id=#{aggregateId} ORDER BY id")

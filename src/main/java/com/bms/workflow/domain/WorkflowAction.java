@@ -15,6 +15,7 @@ public enum WorkflowAction {
 
     // 原理图：互检 → 硬件专家分配 → 硬件/EMC评审。
     START_SCHEMATIC_MATUAL_REVIEW("开启互检单评审"),
+    START_SCHEMATIC_EMC_REVIEW("开启EMC评审"),
     START_SCHEMATIC_EXPERT_ASSIGNMENT("开启硬件专家分配"),
     START_SCHEMATIC_EXPERT_REVIEW("开启原理图专家评审"),
 

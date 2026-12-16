@@ -13,4 +13,11 @@ public interface MailGateway {
      * 不会向真实地址发送邮件。
      */
     void send(MailMessage message);
+
+    /** SMTP 明确拒绝了超出单封邮件容量限制的邮件。 */
+    final class MessageTooLargeException extends RuntimeException {
+        public MessageTooLargeException(Throwable cause) {
+            super("邮件大小超过 SMTP 服务器限制", cause);
+        }
+    }
 }
