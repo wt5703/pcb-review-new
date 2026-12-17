@@ -35,6 +35,20 @@ class GroupedFileUploadIntegrationTest {
     }
 
     @Test
+    void uploaderCanDownloadPendingFileBeforeTaskCreation() throws Exception {
+        var uploaded = mvc.perform(multipart("/files/upload").file(file("file", "initial.pcb"))
+                        .param("fileCategory", "PCB").header("userId", "BMS010"))
+                .andExpect(status().isOk()).andReturn();
+        String id = json.readTree(uploaded.getResponse().getContentAsByteArray()).at("/data/taskFileId").asText();
+        assertThat(files.findById(Long.parseLong(id)).getTaskId()).isNull();
+        mvc.perform(post("/files/download").param("fileId", id).header("userId", "BMS010"))
+                .andExpect(status().isOk()).andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("initial.pcb")));
+        mvc.perform(post("/files/download").param("fileId", id).header("userId", "BMS003"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void uploadsMultipleTypesAndExposesLatestFilesToUnassignedUsers() throws Exception {
         mvc.perform(multipart("/files/upload/grouped")
                         .file(file("PCB", "a.pcb")).file(file("PCB", "b.pdf"))

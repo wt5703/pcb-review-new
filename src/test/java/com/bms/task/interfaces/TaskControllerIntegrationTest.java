@@ -89,6 +89,18 @@ class TaskControllerIntegrationTest {
     }
 
     @Test
+    void rejectsTwoStructureEngineersAtTaskCreation() throws Exception {
+        String request = """
+                {"reviewType":"PCB","taskName":"结构评审","projectName":"BMS","designName":"BMS-P2","pcbType":"BMU",
+                 "reviewRoles":["STRUCTURE"],"reviewerAssignments":[{"reviewRole":"STRUCTURE","reviewerEmployeeNos":["BMS003","BMS007"]}]}
+                """;
+        mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(request)
+                        .header("userId", "BMS010").header("userName", "测试用户"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("结构评审必须且只能分配一名工程师"));
+    }
+
+    @Test
     void shouldCreateAndSubmitTaskWithCompanyFileReferences() throws Exception {
         String pcbFileId = "c778c14e-6f1a-4f4f-9f11-100000000001";
         String schematicFileId = "c778c14e-6f1a-4f4f-9f11-100000000002";

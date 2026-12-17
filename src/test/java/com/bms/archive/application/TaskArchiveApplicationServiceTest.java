@@ -77,7 +77,7 @@ class TaskArchiveApplicationServiceTest {
             assertThat(value.content()).isEqualTo("互检人员已完成分配");
         });
         assertThat(view.stageFiles()).singleElement().satisfies(value -> {
-            assertThat(value.stageName()).isEqualTo("专家评审");
+            assertThat(value.stageName()).isEqualTo("PCB评审");
             assertThat(value.fileName()).isEqualTo("BMU_Control_V2.PCB");
             assertThat(value.downloadPath()).isEqualTo("/leapmotor/pcb_review/files/download?fileId=101");
         });
@@ -86,6 +86,22 @@ class TaskArchiveApplicationServiceTest {
             assertThat(value.deliveryStatus()).isEqualTo("SENT");
         });
         verify(flowMapper).findByTaskId(1001L);
+    }
+
+    @Test
+    void distinguishesProcessAndStructureInPreviouslyArchivedFilesAndNodes() {
+        var snapshot = new TaskArchiveSnapshotRecord(1001L, """
+                [{"fileCategory":"PROCESS","stageName":"专家评审"},{"fileCategory":"STRUCTURE","stageName":"工艺/结构评审"},
+                 {"fileCategory":"STRUCTURE_EXPERT","stageName":"工艺/结构评审"}]
+                """, """
+                [{"stageName":"完成工艺评审"},{"stageName":"SUBMIT_STRUCTURE_SELF_CHECK"},{"stageName":"专家评审"}]
+                """, "[]");
+        when(snapshotMapper.findByTaskId(1001L)).thenReturn(snapshot);
+        var view = service.get(1001L);
+        assertThat(view.stageFiles()).extracting(f -> f.stageName()).containsExactly("工艺评审", "结构评审", "结构评审");
+        assertThat(view.flowNodes()).extracting(n -> n.stageName()).containsExactly("工艺评审", "结构自检", "专家评审");
+        assertThat(view.flowNodes()).extracting(n -> n.reviewRole()).containsExactly(
+                com.bms.review.domain.ReviewRole.PROCESS, com.bms.review.domain.ReviewRole.STRUCTURE, null);
     }
 
     private UserCenterUserProfileClient.UserProfile profile(String employeeNo, String displayName) {

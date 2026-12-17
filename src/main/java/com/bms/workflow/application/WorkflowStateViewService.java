@@ -62,7 +62,7 @@ public class WorkflowStateViewService {
         }
         String name = switch (stage) {
             case MUTUAL_CHECK_PENDING_ASSIGNMENT -> task.workflowReviewType() == ReviewType.PCB ? "待分配PCB互检单" : "待分配互检单";
-            case MUTUAL_CHECK_REVIEWING -> task.workflowReviewType() == ReviewType.PCB ? "PCB互检" : "待互检";
+            case MUTUAL_CHECK_REVIEWING -> "互检中";
             case SCHEMATIC_EXPERT_PENDING_ASSIGNMENT -> "待分配硬件专家";
             case PENDING_FINISH -> "待审核";
             default -> stage.displayName();

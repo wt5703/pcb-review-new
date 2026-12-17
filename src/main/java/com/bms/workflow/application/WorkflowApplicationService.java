@@ -265,9 +265,6 @@ public class WorkflowApplicationService {
         if (target == null || !adminReturnTargets(task).contains(target)) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅可退回当前评审流程中的前序节点");
         }
-        if (target == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
-            branches.requireOptionalReviewerAssignments(task);
-        }
         return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo, reviewersForReturn(task, target));
     }
 
@@ -723,8 +720,6 @@ public class WorkflowApplicationService {
      * 互检评审需要至少一名按工号分配的人员，原理图专家评审使用按角色分配，其余动作按各自允许的字段校验。
      */
     private void validatePayload(ReviewTaskRecord task, WorkflowAction action, TransitionCommand command) {
-        if (action==WorkflowAction.START_PCB_MATUAL_REVIEW && command.reviewerEmployeeNos().size()!=1)
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR,"PCB互检必须且只能分配一名互检人员");
         boolean requiresAssignment = action == WorkflowAction.START_PCB_MATUAL_REVIEW
                 || action == WorkflowAction.START_SCHEMATIC_MATUAL_REVIEW;
         if (requiresAssignment && command.reviewerEmployeeNos().isEmpty()) {
@@ -758,8 +753,8 @@ public class WorkflowApplicationService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一评审角色只能分配一组专家");
             }
         }
-        if (!reviewersByRole.keySet().equals(expectedRoles) || reviewersByRole.values().stream().anyMatch(people -> people.size() != 1)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "原理图硬件专家检查单只允许分配一名专家");
+        if (!reviewersByRole.keySet().equals(expectedRoles) || reviewersByRole.values().stream().anyMatch(List::isEmpty)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请按任务所选专业分配硬件专家，每组至少一人");
         }
     }
 

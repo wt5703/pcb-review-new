@@ -91,7 +91,7 @@ public class FileController {
                                @Schema(description = "该类型本次上传的所有文件") List<UploadFileView> files) { }
 
     @PostMapping("/files/download")
-    @Operation(summary = "下载文件", description = "传 review_file 主键 fileId。所有登录用户均可下载任务文件；后端确认文件及所属任务存在后代理资源服务下载。上传、取消上传仍限制为任务设计者。")
+    @Operation(summary = "下载文件", description = "fileId 传上传响应中的数字主键 taskFileId。创建页上传后即可由上传人下载，无需 taskId。文件关联任务后，所有登录用户均可下载。")
     ResponseEntity<byte[]> downloadContent(@RequestParam long fileId,
                                            @NotBlank @RequestHeader("userId") String employeeNo) {
         FileApplicationService.DownloadContent content = fileApplicationService.downloadFile(fileId, employeeNo);

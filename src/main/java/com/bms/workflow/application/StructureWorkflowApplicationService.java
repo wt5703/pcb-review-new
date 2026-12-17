@@ -93,24 +93,9 @@ public class StructureWorkflowApplicationService {
         if (!task.usesPcbBranches()) return;
         for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
             if (!selected(task, role) || restarting != null && restarting != role) continue;
-            requireReviewerAssignment(task, role);
             PcbBranchRecord branch = find(task.getId(), role.name());
             require(branch == null || branch.getStatus() == NOT_STARTED || branch.getStatus() == PENDING_RESTART,
                     "该评审分支已经开启，不能重复开启");
-        }
-    }
-
-    public void requireOptionalReviewerAssignments(ReviewTaskRecord task) {
-        List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE).stream().filter(role -> selected(task, role))
-                .forEach(role -> requireReviewerAssignment(task, role));
-    }
-
-    private void requireReviewerAssignment(ReviewTaskRecord task, ReviewRole role) {
-        int count = assigned(task, role).size();
-        if (role == ReviewRole.PROCESS) {
-            require(count == 1, "工艺自检只允许分配一名专家");
-        } else {
-            require(count == 1, "结构评审必须且只能分配一名工程师");
         }
     }
 
@@ -151,7 +136,9 @@ public class StructureWorkflowApplicationService {
         boolean fresh=b==null;
         if (fresh) { b=new PcbBranchRecord(); b.setTaskId(task.getId()); b.setBranchType(type); b.setRoundNo(1); }
         b.setStatus(type.equals("PROCESS") ? REVIEWING : SELF_CHECK);
-        b.setEngineerEmployeeNo(type.equals("STRUCTURE") ? assigned(task,ReviewRole.STRUCTURE).get(0) : null);
+        var reviewers = assigned(task, ReviewRole.valueOf(type));
+        require(!reviewers.isEmpty(), "任务缺少" + ReviewRole.valueOf(type).displayName() + "人员");
+        b.setEngineerEmployeeNo(type.equals("STRUCTURE") ? reviewers.get(0) : null);
         if (fresh) branches.insert(b); else branches.update(b);
     }
 
@@ -302,9 +289,6 @@ public class StructureWorkflowApplicationService {
     public void requireCheckWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
         var scene = CheckItemScenario.valueOf(item.getCheckScene());
         requireScene(task, scene, operator, true);
-        if (scene == CheckItemScenario.PROCESS_SELF) {
-            require(assigned(task, ReviewRole.PROCESS).equals(List.of(operator)), "工艺自检须分配唯一填写人");
-        }
     }
 
     /** 意见写入只校验当前评审人及完成标记，不承担流程准入校验。 */

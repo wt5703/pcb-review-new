@@ -278,16 +278,43 @@ class StructureWorkflowIntegrationTest {
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
-    @Test void processSelfCheckRejectsMultipleAssignedReviewers() {
+    @Test void processFailureAppearsInDesignerOpinionListAfterSubmission() throws Exception {
+        start(true, false);
+        long item = leaf(CheckItemScenario.PROCESS_SELF, PROCESS);
+        String payload = """
+                {"items":[{"itemId":%d,"result":"FAIL","comment":"请修正焊盘间距","richText":"<p>请修正焊盘间距</p>"}]}
+                """.formatted(item);
+        mvc.perform(put("/tasks/{id}/check-items/batch/save", TASK).header("userId", PROCESS).header("userName","工艺专家")
+                        .contentType("application/json").content(payload)).andExpect(status().isOk());
+        var draft = opinionMapper.findActiveMutualCheckItemOpinion(TASK, item);
+        assertThat(draft.isDraft()).isTrue();
+        mvc.perform(get("/tasks/{id}/opinions", TASK).header("userId", DESIGNER))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(put("/tasks/{id}/check-items/batch", TASK).header("userId", PROCESS).header("userName","工艺专家")
+                        .contentType("application/json").content(payload)).andExpect(status().isOk());
+        mvc.perform(get("/tasks/{id}/opinions", TASK).header("userId", DESIGNER)
+                        .param("reviewRole","PROCESS").param("opinionType","MUTUAL_CHECK_ITEM"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(draft.getId()))
+                .andExpect(jsonPath("$.data.items[0].sourceItemId").value(item))
+                .andExpect(jsonPath("$.data.items[0].comment").value("请修正焊盘间距"))
+                .andExpect(jsonPath("$.data.items[0].status").value("PENDING_REPLY"));
+    }
+
+    @Test void processSelfCheckSharesResultsAndWaitsForBothReviewers() {
         create(true,false);
         var task=tasks.findById(TASK);
         task.setReviewerAssignments(TaskReviewerAssignmentCodec.encode(List.of(
                 new TaskReviewerAssignment(ReviewRole.PCB,List.of("BMS003")),
                 new TaskReviewerAssignment(ReviewRole.PROCESS,List.of(PROCESS,ENGINEER)))));
         jdbc.update("UPDATE review_task SET reviewer_assignments=? WHERE id=?",task.getReviewerAssignments(),TASK);
-        assertThatThrownBy(() -> workflow.transition(TASK,
-                new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), DESIGNER))
-                .hasMessageContaining("工艺自检只允许分配一名专家");
+        workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), DESIGNER);
+        result(CheckItemScenario.PROCESS_SELF, PROCESS, CheckResult.PASS);
+        assertThat(leaf(CheckItemScenario.PROCESS_SELF, ENGINEER)).isEqualTo(leaf(CheckItemScenario.PROCESS_SELF, PROCESS));
+        complete(PROCESS, ReviewRole.PROCESS);
+        assertStatus("PROCESS", PcbBranchStatus.REVIEWING);
+        complete(ENGINEER, ReviewRole.PROCESS);
+        assertStatus("PROCESS", PcbBranchStatus.FINISHED);
     }
 
     @Test void branchActionsAndChecklistSceneAreAvailableThroughExistingHttpApis() throws Exception {

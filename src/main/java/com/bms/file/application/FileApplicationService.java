@@ -267,7 +267,11 @@ public class FileApplicationService {
         if (file == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "文件不存在");
         }
-        requireTaskAccess(file.getTaskId(), operatorEmployeeNo, FileCategory.valueOf(file.getFileCategory()), false);
+        if (file.getTaskId() != null) {
+            requireTaskAccess(file.getTaskId(), operatorEmployeeNo, FileCategory.valueOf(file.getFileCategory()), false);
+        } else if (operatorEmployeeNo == null || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅上传人可下载尚未关联任务的文件");
+        }
         byte[] content = resourceServiceClient.download(file.getFileName(), file.getResourcePath());
         return new DownloadContent(file.getFileName(), content);
     }

@@ -615,8 +615,11 @@ public class TaskApplicationService {
                 .filter(role -> !rolesAssignedByHardwareManager.contains(role))
                 .collect(Collectors.toSet());
         if (!reviewersByRole.keySet().equals(rolesRequiringCreationAssignment)
-                || reviewersByRole.values().stream().anyMatch(people -> people.size() != 1)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每种检查单只允许分配一名对应评审人员");
+                || reviewersByRole.values().stream().anyMatch(List::isEmpty)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请为每个选中的评审专业分配至少一名对应人员");
+        }
+        if (reviewersByRole.getOrDefault(ReviewRole.STRUCTURE, List.of()).size() > 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "结构评审必须且只能分配一名工程师");
         }
         for (ReviewRole role : rolesRequiringCreationAssignment) {
             Set<String> whitelistEmployeeNos = reviewerWhitelistApplicationService.listAssignableUsers(

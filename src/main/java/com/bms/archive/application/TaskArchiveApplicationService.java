@@ -6,7 +6,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.bms.archive.infrastructure.TaskArchiveSnapshotMapper;
-import com.bms.file.domain.FileCategory;
+import com.bms.review.domain.ReviewRole;
 import com.bms.archive.infrastructure.TaskArchiveSnapshotRecord;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
@@ -74,7 +74,7 @@ public class TaskArchiveApplicationService {
     }
 
     private StageFileView toStageFile(ReviewFileRecord file) {
-        return new StageFileView(file.getId(), stageNameForFile(file), file.getFileCategory(), file.getFileName(),
+        return new StageFileView(file.getId(), file.getUploadedStage() == null ? null : stageNameForStatus(file.getUploadedStage()), file.getFileCategory(), file.getFileName(),
                 file.getUploadedByEmployeeNo(), displayName(file.getUploadedByEmployeeNo()), file.getUploadedAt(),
                 file.getResourcePath(), file.getFileFormat(), file.getFileSize(), file.getMd5(),
                 "/leapmotor/pcb_review/files/download?fileId=" + file.getId());
@@ -82,26 +82,7 @@ public class TaskArchiveApplicationService {
 
     private FlowNodeView toFlowNode(TaskFlowRecord flow) {
         return new FlowNodeView(flow.getCreatedAt(), flow.getFromStatusName() == null ? flow.getActionName() : flow.getFromStatusName(),
-                displayName(flow.getOperateEmployeeNo()), flow.getComment(), flow.getActionName());
-    }
-
-    private String stageNameForFileCategory(String category) {
-        try {
-            return switch (FileCategory.valueOf(category)) {
-                case PCB -> "PCB评审";
-                case HARDWARE -> "原理图评审";
-                case PROCESS -> "PCB工艺评审";
-                case STRUCTURE_EXPERT -> "结构工程师结构文件";
-                case STRUCTURE -> "PCB设计者结构文件";
-            };
-        } catch (IllegalArgumentException exception) {
-            return category;
-        }
-    }
-
-    private String stageNameForFile(ReviewFileRecord file) {
-        return file.getUploadedStage() == null || file.getUploadedStage().isBlank()
-                ? stageNameForFileCategory(file.getFileCategory()) : stageNameForStatus(file.getUploadedStage());
+                displayName(flow.getOperateEmployeeNo()), flow.getComment(), flow.getActionName(), null);
     }
 
     private String stageNameForStatus(String status) {
@@ -140,11 +121,53 @@ public class TaskArchiveApplicationService {
     public record StageFileView(Long fileId, String stageName, String fileCategory, String fileName,
                                 String uploaderEmployeeNo, String uploaderName, LocalDateTime uploadedAt,
                                 String resourcePath, String fileFormat, Long fileSize, String md5, String downloadPath) {
+        public StageFileView {
+            // 在反序列化旧快照时也按文件类别修正宽泛的上传阶段。
+            if (fileCategory != null) {
+                boolean generic = stageName == null || stageName.isBlank() || "专家评审".equals(stageName)
+                        || "工艺/结构评审".equals(stageName);
+                stageName = switch (fileCategory) {
+                    case "PROCESS" -> "工艺评审";
+                    case "STRUCTURE", "STRUCTURE_EXPERT" -> "结构评审";
+                    case "PCB" -> generic ? "PCB评审" : stageName;
+                    case "HARDWARE" -> generic ? "硬件评审" : stageName;
+                    default -> stageName;
+                };
+            }
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record FlowNodeView(LocalDateTime occurredAt, String stageName, String operatorName,
-                               @JsonAlias("comment") String content, String actionName) {
+                               @JsonAlias("comment") String content, String actionName, ReviewRole reviewRole) {
+        public FlowNodeView {
+            // 早期快照将动作名称写入 stageName，能够确定专业时恢复业务节点名。
+            if (stageName != null) {
+                stageName = switch (stageName) {
+                    case "完成工艺评审" -> "工艺评审";
+                    case "完成硬件评审" -> "硬件评审";
+                    case "完成PCB评审" -> "PCB评审";
+                    case "完成EMC评审" -> "EMC评审";
+                    case "SUBMIT_STRUCTURE_SELF_CHECK" -> "结构自检";
+                    case "ASSIGN_STRUCTURE_MUTUAL_REVIEWER" -> "结构互检单分配";
+                    case "完成结构互检评审", "SUBMIT_STRUCTURE_MUTUAL_REVIEW" -> "结构互检";
+                    case "UPLOAD_STRUCTURE_DESIGNER_FILE" -> "设计者上传结构文件";
+                    case "SUBMIT_STRUCTURE_ENGINEER_FILE" -> "结构工程师装配文件";
+                    default -> stageName;
+                };
+                if (reviewRole == null) {
+                    reviewRole = switch (stageName) {
+                        case "工艺评审" -> ReviewRole.PROCESS;
+                        case "PCB评审" -> ReviewRole.PCB;
+                        case "硬件评审" -> ReviewRole.HARDWARE;
+                        case "EMC评审" -> ReviewRole.EMC;
+                        case "结构评审", "结构自检", "结构互检单分配", "结构互检",
+                                "设计者上传结构文件", "结构工程师装配文件" -> ReviewRole.STRUCTURE;
+                        default -> null;
+                    };
+                }
+            }
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

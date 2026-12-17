@@ -38,11 +38,7 @@ public record ExpertReviewAssignments(
 
     public boolean isChecklistOwner(ReviewRole role, String employeeNo) {
         if (role == null || !roles(employeeNo).contains(role)) return false;
-        if (!assignments.isEmpty()) {
-            var owners = assignments.stream().filter(a -> a.reviewRole() == role)
-                    .flatMap(a -> a.reviewerEmployeeNos().stream()).distinct().toList();
-            return owners.equals(List.of(employeeNo));
-        }
-        return activeEmployeeNos.isEmpty() ? employeeNo.equals(leaderEmployeeNo) : activeEmployeeNos.equals(List.of(employeeNo));
+        return !assignments.isEmpty() || (activeEmployeeNos.isEmpty()
+                ? employeeNo.equals(leaderEmployeeNo) : activeEmployeeNos.contains(employeeNo));
     }
 }

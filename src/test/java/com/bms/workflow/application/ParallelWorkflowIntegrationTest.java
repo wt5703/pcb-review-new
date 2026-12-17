@@ -80,7 +80,8 @@ class ParallelWorkflowIntegrationTest {
         step(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW,DESIGNER);
         assertThat(tasks.findById(ID).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
         assertThat(statuses.forTask(ID)).singleElement().satisfies(s->assertThat(s.statusName()).isEqualTo("待分配PCB互检单"));
-        assertThatThrownBy(()->workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_REVIEW), "分配", List.of("BMS006","BMS007")), LEADER)).hasMessageContaining("一名");
+        var assigned = workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_MATUAL_REVIEW), "分配", List.of("BMS006","BMS007")), LEADER);
+        assertThat(assigned.assignedReviewerEmployeeNos()).containsExactlyInAnyOrder("BMS006", "BMS007");
     }
 
     @Test void schematicRetainsCreationEmcAssignmentsAndRequiresFreshFilesAndBothApprovals() {
@@ -91,9 +92,7 @@ class ParallelWorkflowIntegrationTest {
         complete(ReviewRole.HARDWARE,"BMS006");
         assertThatThrownBy(()->step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER)).hasMessageContaining("请设计者上传最终版-F原理图");
         upload(FileCategory.HARDWARE); step(WorkflowAction.START_SCHEMATIC_EXPERT_ASSIGNMENT,DESIGNER);
-        assertThatThrownBy(() -> workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER))
-                .hasMessageContaining("原理图硬件专家检查单只允许分配一名专家");
-        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003")))), MANAGER);
+        workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_SCHEMATIC_EXPERT_REVIEW), "分配硬件", List.of(), List.of(new TaskReviewerAssignment(ReviewRole.HARDWARE,List.of("BMS003","BMS007")))), MANAGER);
         assertThat(tasks.findById(ID).getReviewerAssignments()).contains("EMC:BMS009");
         assertBranches("HARDWARE:REVIEWING","EMC:REVIEWING");
         // EXTRA 同样阻塞评审完成；撤回后不再阻塞。
@@ -103,7 +102,8 @@ class ParallelWorkflowIntegrationTest {
         opinions.withdraw(extra.id(),new OpinionApplicationService.WithdrawOpinionCommand("撤回重复问题"),"BMS009");
         complete(ReviewRole.EMC,"BMS009");
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).isInstanceOf(BusinessException.class);
-        complete(ReviewRole.HARDWARE,"BMS003"); assertBranches("HARDWARE:FINISHED","EMC:FINISHED");
+        complete(ReviewRole.HARDWARE,"BMS003"); assertBranches("HARDWARE:REVIEWING","EMC:FINISHED");
+        complete(ReviewRole.HARDWARE,"BMS007"); assertBranches("HARDWARE:FINISHED","EMC:FINISHED");
         assertThatThrownBy(()->step(WorkflowAction.PENDING_FINISH,DESIGNER)).hasMessageContaining("请设计者上传最终版-F原理图");
         upload(FileCategory.HARDWARE); step(WorkflowAction.PENDING_FINISH,DESIGNER);
         assertThat(statuses.forTask(ID)).singleElement().satisfies(s->assertThat(s.statusName()).isEqualTo("待审核"));
