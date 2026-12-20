@@ -50,7 +50,7 @@ class ParallelWorkflowIntegrationTest {
     private void complete(ReviewRole role,String user) { opinions.submitNoOpinion(ID,role,OpinionType.REVIEW,user,"专家"); }
     private void step(WorkflowAction action,String user) { workflow.transition(ID, new WorkflowApplicationService.TransitionBatchCommand(List.of(action), "推进", List.of()), user); }
     private void upload(FileCategory category) {
-        files.uploadGrouped(ID,Map.of(category,List.of(new MockMultipartFile("file","design.pdf","application/pdf",new byte[]{1,2}))),DESIGNER);
+        files.uploadBatch(ID,category,List.of(new MockMultipartFile("file","design.pdf","application/pdf",new byte[]{1,2})),DESIGNER);
     }
     private void assertBranches(String... expected) {
         assertThat(statuses.forTask(ID)).extracting(s->s.reviewRole()+":"+s.status()).containsExactly(expected);

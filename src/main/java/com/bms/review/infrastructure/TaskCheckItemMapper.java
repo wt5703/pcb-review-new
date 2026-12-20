@@ -14,7 +14,7 @@ import java.util.List;
  */
 @Mapper
 public interface TaskCheckItemMapper {
-    String ITEM_COLUMNS = "i.check_scene AS checkScene, CASE WHEN i.check_scene='EXPERT_REVIEW' THEN t.review_type END AS expertTemplateType, "
+    String ITEM_COLUMNS = "i.check_scene AS checkScene, CASE WHEN i.check_scene='EXPERT_REVIEW' THEN CASE WHEN t.review_type='SCHEMATIC' THEN 'HARDWARE' ELSE t.review_type END END AS expertTemplateType, "
             + "i.id, i.task_id AS taskId, i.item_id AS itemId, i.parent_id AS parentId, i.sort_no AS sortNo, "
             + "i.check_result AS checkResult, i.check_comment AS comment, i.rich_text AS richText, i.check_status AS status ";
     String ITEM_SOURCE = "FROM task_check_item i LEFT JOIN check_item_template t ON t.id=i.item_id WHERE i.task_id=#{taskId} ";

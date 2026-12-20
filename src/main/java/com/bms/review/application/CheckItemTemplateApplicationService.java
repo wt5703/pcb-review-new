@@ -51,7 +51,7 @@ public class CheckItemTemplateApplicationService {
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "查询互检单模板时必须选择任务类型");
         }
-        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.name());
+        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.templateCode());
         int categoryCount = (int) records.stream().filter(record -> record.getParentId() == null).count();
         int itemCount = records.size() - categoryCount;
         return new TemplateExistenceView(reviewType, !records.isEmpty(), categoryCount, itemCount);
@@ -68,14 +68,14 @@ public class CheckItemTemplateApplicationService {
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "导入互检单模板时必须选择任务类型");
         }
-        List<CheckItemTemplateRecord> existingTemplates = templateMapper.findAll(reviewType.name());
+        List<CheckItemTemplateRecord> existingTemplates = templateMapper.findAll(reviewType.templateCode());
         // 先由存在性接口提示前端；这里仍保留校验，避免并发或绕过页面确认时误覆盖模板。
         if (!existingTemplates.isEmpty() && !confirmed) {
             throw new BusinessException(ErrorCode.DUPLICATE_REQUEST,
                     reviewType.displayName() + "互检单模板已存在，请确认后重新导入");
         }
         List<ImportSheet> sheets = readSheets(workbookBytes, reviewType);
-        int replacedCount = existingTemplates.isEmpty() ? 0 : templateMapper.disableEnabledByReviewType(reviewType.name());
+        int replacedCount = existingTemplates.isEmpty() ? 0 : templateMapper.disableEnabledByReviewType(reviewType.templateCode());
         int created = 0;
         for (ImportSheet sheet : sheets) {
             CheckItemTemplateRecord root = newTemplate(reviewType, null, sheet.name(), sheet.sortNo(), true);
@@ -102,7 +102,7 @@ public class CheckItemTemplateApplicationService {
         if (reviewType == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "查询互检单模板时必须选择任务类型");
         }
-        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.name());
+        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.templateCode());
         Map<Long, List<CheckItemTemplateRecord>> childrenByParentId = new HashMap<>();
         records.stream().filter(record -> record.getParentId() != null)
                 .forEach(record -> childrenByParentId.computeIfAbsent(record.getParentId(), ignored -> new ArrayList<>()).add(record));
@@ -168,7 +168,7 @@ public class CheckItemTemplateApplicationService {
                 .filter(record -> Objects.equals(record.getParentId(), categoryId))
                 .map(CheckItemTemplateRecord::getSortNo).filter(Objects::nonNull)
                 .max(Integer::compareTo).map(value -> value + 1).orElse(1);
-        CheckItemTemplateRecord item = newTemplate(CheckScene.valueOf(category.getReviewType()), categoryId, itemName, sortNo, true);
+        CheckItemTemplateRecord item = newTemplate(CheckScene.fromTemplateCode(category.getReviewType()), categoryId, itemName, sortNo, true);
         templateMapper.insert(item);
         return TemplateView.from(item);
     }
@@ -202,7 +202,7 @@ public class CheckItemTemplateApplicationService {
             requireName(item.itemName(), "检查项名称");
             CheckItemTemplateRecord child;
             if (item.itemId() == null) {
-                child = newTemplate(CheckScene.valueOf(target.getReviewType()), target.getId(), item.itemName(), index + 1, true);
+                child = newTemplate(CheckScene.fromTemplateCode(target.getReviewType()), target.getId(), item.itemName(), index + 1, true);
                 templateMapper.insert(child);
             } else {
                 child = templateMapper.findById(item.itemId());
@@ -404,8 +404,8 @@ public class CheckItemTemplateApplicationService {
     }
 
     private ImportColumns readHeaders(Sheet sheet, CheckScene reviewType) {
-        String categoryHeader = reviewType != CheckScene.SCHEMATIC ? "类别" : "检查项类别";
-        String itemHeader = reviewType != CheckScene.SCHEMATIC ? "检查项" : "检查内容";
+        String categoryHeader = reviewType != CheckScene.HARDWARE ? "类别" : "检查项类别";
+        String itemHeader = reviewType != CheckScene.HARDWARE ? "检查项" : "检查内容";
         DataFormatter formatter = new DataFormatter();
         for (int rowIndex = sheet.getFirstRowNum(); rowIndex <= Math.min(sheet.getLastRowNum(), sheet.getFirstRowNum() + 30); rowIndex++) {
             Row header = sheet.getRow(rowIndex);
@@ -415,14 +415,14 @@ public class CheckItemTemplateApplicationService {
                 headers.put(formatter.formatCellValue(header.getCell(cellIndex)).trim(), cellIndex);
             }
             if (headers.containsKey(categoryHeader) && headers.containsKey(itemHeader)) {
-                return new ImportColumns(rowIndex, headers.get(categoryHeader), headers.get(itemHeader), reviewType != CheckScene.SCHEMATIC);
+                return new ImportColumns(rowIndex, headers.get(categoryHeader), headers.get(itemHeader), reviewType != CheckScene.HARDWARE);
             }
             // 兼容历史上按 PCB 列名维护、但选择了原理图类型的通用模板；新原理图模板优先使用专属列名。
-            if (reviewType == CheckScene.SCHEMATIC && headers.containsKey("类别") && headers.containsKey("检查项")) {
+            if (reviewType == CheckScene.HARDWARE && headers.containsKey("类别") && headers.containsKey("检查项")) {
                 return new ImportColumns(rowIndex, headers.get("类别"), headers.get("检查项"), true);
             }
         }
-        throw new BusinessException(ErrorCode.VALIDATION_ERROR, reviewType != CheckScene.SCHEMATIC
+        throw new BusinessException(ErrorCode.VALIDATION_ERROR, reviewType != CheckScene.HARDWARE
                 ? "未找到" + reviewType.displayName() + "模板表头；需要“类别、检查项”列"
                 : "未找到原理图模板表头；需要“检查项类别、检查内容”列");
     }
@@ -500,7 +500,7 @@ public class CheckItemTemplateApplicationService {
     }
 
     private int nextCategorySort(CheckScene reviewType, long parentId) {
-        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.name());
+        List<CheckItemTemplateRecord> records = templateMapper.findAll(reviewType.templateCode());
         return (records == null ? List.<CheckItemTemplateRecord>of() : records).stream().filter(record -> Objects.equals(record.getParentId(), parentId))
                 .map(CheckItemTemplateRecord::getSortNo).filter(Objects::nonNull).max(Integer::compareTo).map(value -> value + 1).orElse(1);
     }
@@ -513,7 +513,7 @@ public class CheckItemTemplateApplicationService {
                                                 String itemRichText, int sortNo, boolean enabled) {
         CheckItemTemplateRecord record = new CheckItemTemplateRecord();
         record.setId(templateMapper.nextId());
-        record.setReviewType(reviewType.name());
+        record.setReviewType(reviewType.templateCode());
         record.setParentId(parentId);
         record.setItemName(itemName.trim());
         record.setItemRichText(itemRichText);
@@ -538,7 +538,7 @@ public class CheckItemTemplateApplicationService {
 
     public record TemplateView(Long id, CheckScene reviewType, Long parentId, String itemName, String itemRichText, int sortNo) {
         static TemplateView from(CheckItemTemplateRecord record) {
-            return new TemplateView(record.getId(), CheckScene.valueOf(record.getReviewType()), record.getParentId(), record.getItemName(), record.getItemRichText(), record.getSortNo());
+            return new TemplateView(record.getId(), CheckScene.fromTemplateCode(record.getReviewType()), record.getParentId(), record.getItemName(), record.getItemRichText(), record.getSortNo());
         }
     }
     public record TemplateCategoryView(TemplateView category, List<TemplateView> items) { }

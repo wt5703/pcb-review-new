@@ -66,21 +66,24 @@ public class FileController {
     }
 
     @PostMapping(value = "/files/upload/grouped", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "按多个文件类型批量上传", description = "传 taskId 和多个 fileCategories 参数。文件 part 名称使用对应 FileCategory 编码，每类可重复多个文件，例如 fileCategories=PCB&fileCategories=STRUCTURE，文件字段 PCB=a.zip、PCB=b.pdf、STRUCTURE=c.zip。每类至少一个文件，响应按类型分组。同类旧文件转历史，本批全部为最新。上传仅保存文件；评审邮件由流程推进接口发送。")
+    @Operation(summary = "设计者提交工艺、结构评审文件", description = "文件分组仅支持 PROCESS（工艺）和 STRUCTURE（结构），每组可上传多个文件。"
+            + "fileIds 传已有文件主键 taskFileId。新文件与已有文件合计须覆盖本次开启的评审专业。"
+            + "允许空分组，仅保留已有文件时可只传 taskId 和 fileIds。")
     ApiResponse<List<UploadFileGroupView>> uploadGrouped(@RequestParam long taskId,
-            @RequestParam @NotEmpty List<FileCategory> fileCategories,
+            @RequestParam(required = false) List<FileCategory> fileCategories,
+            @RequestParam(required = false) @Schema(description = "本次保留为最新的文件主键 taskFileId 列表") List<Long> fileIds,
             org.springframework.web.multipart.MultipartHttpServletRequest request,
             @NotBlank @RequestHeader("userId") String employeeNo) {
         java.util.Map<FileCategory, List<MultipartFile>> groups = new java.util.LinkedHashMap<>();
-        for (FileCategory category : fileCategories) {
+        for (FileCategory category : fileCategories == null ? List.<FileCategory>of() : fileCategories) {
             if (groups.putIfAbsent(category, request.getFiles(category.name())) != null) {
                 throw new com.bms.common.BusinessException(com.bms.common.ErrorCode.VALIDATION_ERROR, "文件类型不能重复");
             }
         }
-        if (!request.getMultiFileMap().keySet().equals(groups.keySet().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()))) {
-            throw new com.bms.common.BusinessException(com.bms.common.ErrorCode.VALIDATION_ERROR, "文件字段名必须与 fileCategories 对应且每类均有文件");
+        if (!groups.keySet().stream().map(Enum::name).collect(java.util.stream.Collectors.toSet()).containsAll(request.getMultiFileMap().keySet())) {
+            throw new com.bms.common.BusinessException(com.bms.common.ErrorCode.VALIDATION_ERROR, "文件字段名必须与 fileCategories 对应");
         }
-        var result = fileApplicationService.uploadGrouped(taskId, groups, employeeNo).stream()
+        var result = fileApplicationService.uploadGrouped(taskId, groups, fileIds, employeeNo).stream()
                 .map(group -> new UploadFileGroupView(group.fileCategory(), group.files().stream()
                         .map(file -> new UploadFileView(file.fileId(), file.id(), file.fileName(), file.fileSize(), file.category())).toList())).toList();
         return ApiResponse.ok(result, traceId(request));

@@ -1162,7 +1162,11 @@ public class WorkflowApplicationService {
                 current = pcb ? "PCB互检单分配" : "互检单分配";
                 result = "分配" + names(context.reviewerEmployeeNos()) + "进行" + mutualName(task);
             }
-            case START_SCHEMATIC_EXPERT_ASSIGNMENT, START_SCHEMATIC_EMC_REVIEW, PENDING_FINISH -> {
+            case PENDING_FINISH -> {
+                current = "经理与组长审核";
+                result = "提交审核";
+            }
+            case START_SCHEMATIC_EXPERT_ASSIGNMENT, START_SCHEMATIC_EMC_REVIEW -> {
                 current = designerStep(task, context.fromStatus());
                 result = current;
             }

@@ -82,10 +82,10 @@ public class TaskApplicationService {
     }
 
     /**
-     * 保存任务表单并关联前端预上传的初始文件。文件只以 UUID 传入，实际绑定与任务保存保持同一事务。
+     * 保存任务表单并关联前端预上传的初始文件。文件按主键 ID 传入，实际绑定与任务保存保持同一事务。
      */
     @Transactional
-    public TaskView saveNewTask(CreateTaskCommand command, List<String> fileIds,
+    public TaskView saveNewTask(CreateTaskCommand command, List<Long> fileIds,
                                 boolean submit, String operatorEmployeeNo) {
         TaskView draft = createDraft(command, operatorEmployeeNo);
         List<Long> boundFileIds = bindPendingInitialFiles(draft.id(), fileIds, operatorEmployeeNo);
@@ -93,10 +93,10 @@ public class TaskApplicationService {
     }
 
     /**
-     * 编辑草稿并关联本次传入的初始文件。已绑定到当前任务的 UUID 由文件服务幂等处理，不会重复关联。
+     * 编辑草稿并关联本次传入的初始文件。已绑定到当前任务的文件 由文件服务幂等处理，不会重复关联。
      */
     @Transactional
-    public TaskView saveExistingTask(long taskId, CreateTaskCommand command, List<String> fileIds,
+    public TaskView saveExistingTask(long taskId, CreateTaskCommand command, List<Long> fileIds,
                                      boolean submit, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
         ReviewTask before = loadTask(taskId);
@@ -202,7 +202,7 @@ public class TaskApplicationService {
 
     /** 管理员修改已完成任务的完整基础信息，流程状态、历史意见和待办快照保持不变。 */
     @Transactional
-    public TaskView adminUpdateTask(long taskId, CreateTaskCommand command, List<String> fileIds, String operatorEmployeeNo) {
+    public TaskView adminUpdateTask(long taskId, CreateTaskCommand command, List<Long> fileIds, String operatorEmployeeNo) {
         if (!reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.ADMIN)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅 ADMIN 角色可以编辑已完成流程");
         }
@@ -336,7 +336,7 @@ public class TaskApplicationService {
         return boundFileIds.isEmpty() ? draft : addFilesToDraft(draft.id(), boundFileIds, operatorEmployeeNo);
     }
 
-    private List<Long> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+    private List<Long> bindPendingInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
         return fileApplicationService.bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo).stream()
                 .map(FileApplicationService.FileView::id)
                 .toList();
@@ -543,7 +543,8 @@ public class TaskApplicationService {
             var targets = com.bms.workflow.application.WorkflowRecordTargets.forRecord(task, record, to);
             views.add(new TaskFlowRecordView(record.getId(), record.getAction(), record.getActionName(), record.getOperateEmployeeNo(),
                     lookupEmployeeName(record.getOperateEmployeeNo(), record.getOperateEmployeeNo()), record.getComment(),
-                    record.getCreatedAt(), from, record.getFromStatusName() != null ? record.getFromStatusName()
+                    record.getCreatedAt(), from, "PENDING_FINISH".equals(record.getAction()) ? "经理与组长审核"
+                            : record.getFromStatusName() != null ? record.getFromStatusName()
                             : "CREATE".equals(record.getAction()) ? "创建任务" : from == null ? null : from.displayName(), to,
                     targets.isEmpty() ? null : targets.stream().map(com.bms.workflow.application.WorkflowRecordTargets.Node::name).collect(Collectors.joining("、")), targets,
                     toReviewerViews(record.getNextOperatorEmployeeNos(), profiles), formatStageDuration(durationSeconds), record.getApprovalRole()));
@@ -667,7 +668,7 @@ public class TaskApplicationService {
         public ReviewType workflowReviewType() { return reviewType.workflowType(reviewOptions.ecnReviewType()); }
     }
 
-    public record UpdateTaskCommand(String projectNo, String projectName, List<String> files,
+    public record UpdateTaskCommand(String projectNo, String projectName, List<Long> files,
                                     List<ReviewRole> reviewRoles, List<TaskReviewerAssignment> reviewerAssignments, String expertLeaderEmployeeNo,
                                     ReviewType ecnReviewType, String changeReason, List<String> processCcEmployeeNos, List<String> structureCcEmployeeNos) {
         public UpdateTaskCommand {
@@ -793,13 +794,14 @@ public class TaskApplicationService {
         }
     }
 
-    public record TaskFileView(@Schema(description = "文件 UUID") String fileId,
+    public record TaskFileView(@Schema(description = "文件主键，保存任务时传入 files") Long taskFileId,
+                               @Schema(description = "文件 UUID") String fileId,
                                @Schema(description = "文件名称") String fileName,
                                @Schema(description = "文件类型") String fileCategory,
                                @Schema(description = "上传时间", example = "2026-10-19 15:30:00")
                                @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") java.time.LocalDateTime uploadedAt) {
         static TaskFileView from(ReviewFileRecord record) {
-            return new TaskFileView(record.getFileId(), record.getFileName(), record.getFileCategory(), record.getUploadedAt());
+            return new TaskFileView(record.getId(), record.getFileId(), record.getFileName(), record.getFileCategory(), record.getUploadedAt());
         }
     }
 

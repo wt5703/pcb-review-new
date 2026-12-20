@@ -69,6 +69,7 @@ class PcbHappyPathIntegrationTest {
                 .andExpect(jsonPath("$.data[0].fromStatusName").value("经理审核"))
                 .andExpect(jsonPath("$.data[0].actionName").value("审核通过"))
                 .andExpect(jsonPath("$.data[0].nextOperators").isEmpty())
+                .andExpect(jsonPath("$.data[2].fromStatusName").value("经理与组长审核"))
                 .andExpect(jsonPath("$.data[1].fromStatusName").value("组长审核"))
                 .andExpect(jsonPath("$.data[1].toStatuses[0].name").value("经理审核"))
                 .andExpect(jsonPath("$.data[?(@.action == 'CREATE')].toStatuses[0].code", org.hamcrest.Matchers.contains("PCB")));
@@ -88,8 +89,8 @@ class PcbHappyPathIntegrationTest {
         pending.setFileSize(8L); pending.setMd5("happy-path-md5"); pending.setResourcePath("company-pcb-p1"); pending.setUploadedByEmployeeNo("BMS010");
         reviewFileMapper.insert(pending);
         String taskRequest = """
-                {"reviewType":"PCB","taskName":"PCB 全链路验收","projectName":"BMS","designerId":10,"designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":["c778c14e-6f1a-4f4f-9f11-100000000004"]}
-                """;
+                {"reviewType":"PCB","taskName":"PCB 全链路验收","projectName":"BMS","designerId":10,"designName":"BMS-P1","pcbType":"BMU","reviewRoles":["PCB"],"reviewerAssignments":[{"reviewRole":"PCB","reviewerEmployeeNos":["BMS003"]}],"files":[%d]}
+                """.formatted(pending.getId());
         MvcResult result = mockMvc.perform(post("/tasks/submit").contentType(MediaType.APPLICATION_JSON).content(taskRequest)
                         .header("userId", "BMS010")
                         .header("userName", "测试用户"))

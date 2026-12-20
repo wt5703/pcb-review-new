@@ -309,6 +309,7 @@ class TaskApplicationServiceTest {
         flow.setCreatedAt(LocalDateTime.of(2026, 9, 25, 10, 0));
         when(flowMapper.findByTaskId(101L)).thenReturn(List.of(flow));
         ReviewFileRecord file = new ReviewFileRecord();
+        file.setId(101L);
         file.setFileId("file-uuid-101");
         file.setFileName("BMS-P1.pcb");
         file.setFileCategory("PCB");
@@ -326,7 +327,7 @@ class TaskApplicationServiceTest {
         assertThat(result.createdDate()).isEqualTo(LocalDate.of(2026, 10, 19));
         assertThat(result.createdTime()).isEqualTo(LocalDateTime.of(2026, 10, 19, 15, 30));
         assertThat(result.files()).containsExactly(new TaskApplicationService.TaskFileView(
-                "file-uuid-101", "BMS-P1.pcb", "PCB", LocalDateTime.of(2026, 10, 19, 16, 0)));
+                101L, "file-uuid-101", "BMS-P1.pcb", "PCB", LocalDateTime.of(2026, 10, 19, 16, 0)));
         String json = new ObjectMapper().registerModule(new JavaTimeModule()).writeValueAsString(result);
         assertThat(json).contains("\"createdTime\":\"2026-10-19 15:30:00\"", "\"fileId\":\"file-uuid-101\"");
     }
@@ -338,7 +339,7 @@ class TaskApplicationServiceTest {
         when(taskMapper.updateBasicInfo(any())).thenReturn(1);
 
         assertThatThrownBy(() -> service.updateTaskBasicInfo(101L,
-                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of("file-uuid-new"), null, null, null, null, null, null, null), DESIGNER_NO))
+                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of(101L), null, null, null, null, null, null, null), DESIGNER_NO))
                 .hasMessageContaining("进行中的任务请先撤回");
         verifyNoInteractions(fileApplicationService, reviewMailNotificationApplicationService);
     }

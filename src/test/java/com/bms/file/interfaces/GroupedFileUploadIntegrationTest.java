@@ -51,11 +51,11 @@ class GroupedFileUploadIntegrationTest {
     @Test
     void uploadsMultipleTypesAndExposesLatestFilesToUnassignedUsers() throws Exception {
         mvc.perform(multipart("/files/upload/grouped")
-                        .file(file("PCB", "a.pcb")).file(file("PCB", "b.pdf"))
+                        .file(file("PROCESS", "a.pcb")).file(file("PROCESS", "b.pdf"))
                         .file(file("STRUCTURE", "c.zip")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB", "STRUCTURE"))
+                        .param("taskId", "9901").param("fileCategories", "PROCESS", "STRUCTURE"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].fileCategory").value("PCB"))
+                .andExpect(jsonPath("$.data[0].fileCategory").value("PROCESS"))
                 .andExpect(jsonPath("$.data[0].files.length()").value(2))
                 .andExpect(jsonPath("$.data[1].fileCategory").value("STRUCTURE"))
                 .andExpect(jsonPath("$.data[1].files.length()").value(1));
@@ -63,24 +63,24 @@ class GroupedFileUploadIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isMap())
                 .andExpect(jsonPath("$.data.length()").value(5))
-                .andExpect(jsonPath("$.data.PCB[*].fileName").value(org.hamcrest.Matchers.containsInAnyOrder("a.pcb", "b.pdf")))
-                .andExpect(jsonPath("$.data.PCB[*].fileCategory").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PCB"))))
+                .andExpect(jsonPath("$.data.PROCESS[*].fileName").value(org.hamcrest.Matchers.containsInAnyOrder("a.pcb", "b.pdf")))
+                .andExpect(jsonPath("$.data.PROCESS[*].fileCategory").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PROCESS"))))
                 .andExpect(jsonPath("$.data.STRUCTURE.length()").value(1))
                 .andExpect(jsonPath("$.data.STRUCTURE[0].fileName").value("c.zip"))
-                .andExpect(jsonPath("$.data.PROCESS").isEmpty())
+                .andExpect(jsonPath("$.data.PCB").isEmpty())
                 .andExpect(jsonPath("$.data.HARDWARE").isEmpty())
                 .andExpect(jsonPath("$.data.STRUCTURE_EXPERT").isEmpty());
         long id = files.findLatestByTaskId(9901L).get(0).getId();
         mvc.perform(post("/files/download").param("fileId", Long.toString(id)).header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk());
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "new.pcb")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB"))
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "new.pcb")).header("userId", "BMS010")
+                        .param("taskId", "9901").param("fileCategories", "PROCESS"))
                 .andExpect(status().isOk());
         assertThat(files.findLatestByTaskId(9901L)).extracting(record -> record.getFileName()).containsExactlyInAnyOrder("new.pcb", "c.zip");
         mvc.perform(get("/tasks/9901/files/latest").header("userId", "UNASSIGNED"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.PCB.length()").value(1))
-                .andExpect(jsonPath("$.data.PCB[0].fileName").value("new.pcb"))
+                .andExpect(jsonPath("$.data.PROCESS.length()").value(1))
+                .andExpect(jsonPath("$.data.PROCESS[0].fileName").value("new.pcb"))
                 .andExpect(jsonPath("$.data.STRUCTURE.length()").value(1))
                 .andExpect(jsonPath("$.data.STRUCTURE[0].fileName").value("c.zip"));
     }
@@ -100,6 +100,29 @@ class GroupedFileUploadIntegrationTest {
                 .andExpect(jsonPath("$.data.HARDWARE").isArray())
                 .andExpect(jsonPath("$.data.HARDWARE").isEmpty())
                 .andExpect(jsonPath("$.data.STRUCTURE").isEmpty());
+    }
+
+    @Test
+    void selectedReviewsAcceptRetainedIdsAndEmptyMultipartGroups() throws Exception {
+        var task = tasks.findById(9901L);
+        task.setReviewRoles("PROCESS,STRUCTURE");
+        tasks.update(task);
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "p.zip"))
+                        .param("taskId","9901").param("fileCategories","PROCESS","STRUCTURE").header("userId","BMS010"))
+                .andExpect(status().isBadRequest());
+        assertThat(files.findByTaskId(9901L)).isEmpty();
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS","p.zip")).file(file("STRUCTURE","s.zip"))
+                        .param("taskId","9901").param("fileCategories","PROCESS","STRUCTURE").header("userId","BMS010"))
+                .andExpect(status().isOk());
+        var originals = files.findLatestByTaskId(9901L);
+        String[] ids = originals.stream().map(f -> f.getId().toString()).toArray(String[]::new);
+        mvc.perform(multipart("/files/upload/grouped").param("taskId","9901").param("fileIds",ids).header("userId","BMS010"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
+        mvc.perform(multipart("/files/upload/grouped").file(file("STRUCTURE","s2.zip"))
+                        .param("taskId","9901").param("fileCategories","PROCESS","STRUCTURE").param("fileIds",ids)
+                        .header("userId","BMS010")).andExpect(status().isOk());
+        assertThat(files.findLatestByTaskId(9901L)).extracting(f -> f.getFileName())
+                .containsExactlyInAnyOrder("p.zip","s.zip","s2.zip");
     }
 
     @Test
@@ -142,13 +165,13 @@ class GroupedFileUploadIntegrationTest {
         mvc.perform(post("/tasks/9901/workflow/transitions").header("userId", "BMS010")
                         .contentType("application/json").content(body)).andExpect(status().isConflict());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
-        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "old.zip"))
-                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PROCESS"))
+        mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "old.zip")).file(file("STRUCTURE", "old-structure.zip"))
+                        .header("userId", "BMS010").param("taskId", "9901").param("fileCategories", "PROCESS", "STRUCTURE"))
                 .andExpect(status().isOk());
         mvc.perform(multipart("/files/upload/grouped").file(file("PROCESS", "process.zip"))
                         .file(file("PROCESS", "process.pdf")).file(file("STRUCTURE", "structure.zip"))
-                        .file(file("PCB", "layout.pcb")).header("userId", "BMS010").param("taskId", "9901")
-                        .param("fileCategories", "PROCESS", "STRUCTURE", "PCB"))
+                        .header("userId", "BMS010").param("taskId", "9901")
+                        .param("fileCategories", "PROCESS", "STRUCTURE"))
                 .andExpect(status().isOk());
         assertThat(outbox.findByAggregate("REVIEW_TASK", 9901L)).isEmpty();
         // 未完成专家评审时，流程接口仍拒绝推进；uploadGrouped 本身不发送邮件。

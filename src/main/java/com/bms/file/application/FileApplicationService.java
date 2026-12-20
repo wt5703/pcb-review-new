@@ -52,36 +52,35 @@ public class FileApplicationService {
     /**
      * @author 王涛
      * @date 2026-09-22
-     * @description 将创建任务前上传的多个文件 UUID 绑定至任务；未绑定文件同样保存于 review_file，taskId 为空表示尚未关联任务。
+     * @description 将创建任务前上传的多个文件主键 ID 绑定至任务；未绑定文件同样保存于 review_file，taskId 为空表示尚未关联任务。
      */
     @Transactional
-    public List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+    public List<FileView> bindPendingInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
         return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, false);
     }
 
     /** 管理员编辑已完成任务时绑定预上传的初始文件。 */
     @Transactional
-    public List<FileView> bindPendingInitialFilesForAdmin(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+    public List<FileView> bindPendingInitialFilesForAdmin(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
         return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, true);
     }
 
-    private List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo, boolean admin) {
+    private List<FileView> bindPendingInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo, boolean admin) {
         if (fileIds == null || fileIds.isEmpty()) {
             return List.of();
         }
         ReviewTaskRecord task = requireTask(taskId);
         FileCategory initialCategory = initialCategory(task);
         if (!admin) requireTaskAccess(taskId, operatorEmployeeNo, initialCategory, true);
-        java.util.Set<String> requestFileIds = new java.util.LinkedHashSet<>();
+        java.util.Set<Long> requestFileIds = new java.util.LinkedHashSet<>();
         List<FileView> result = new ArrayList<>();
-        for (String fileId : fileIds) {
-            String normalizedFileId = requireFileUuid(fileId);
-            if (!requestFileIds.add(normalizedFileId)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "初始文件 UUID 不能为空且不能重复");
+        for (Long fileId : fileIds) {
+            if (fileId == null || fileId <= 0 || !requestFileIds.add(fileId)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "初始文件主键 ID 必须为正整数且不能重复");
             }
-            ReviewFileRecord pending = fileMapper.findByFileId(normalizedFileId);
+            ReviewFileRecord pending = fileMapper.findById(fileId);
             if (pending == null || !initialCategory.name().equals(pending.getFileCategory())) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "初始文件 UUID 不存在或不可用于创建任务");
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "初始文件主键 ID 不存在或不可用于创建任务");
             }
             if (pending.getTaskId() != null) {
                 // 编辑草稿时，前端会连同已回显文件一起提交。该文件已绑定到当前任务即视为幂等成功，
@@ -110,23 +109,22 @@ public class FileApplicationService {
      * 按请求中的文件列表更新任务初始文件，保留未选中文件的历史记录。
      */
     @Transactional
-    public List<FileView> replaceInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
+    public List<FileView> replaceInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
         if (fileIds == null || fileIds.isEmpty()) {
             return List.of();
         }
         ReviewTaskRecord task = requireTask(taskId);
         FileCategory category = initialCategory(task);
         requireTaskAccess(taskId, operatorEmployeeNo, category, true);
-        java.util.Set<String> requestedFileIds = new java.util.LinkedHashSet<>();
+        java.util.Set<Long> requestedFileIds = new java.util.LinkedHashSet<>();
         List<ReviewFileRecord> requestedFiles = new ArrayList<>();
-        for (String fileId : fileIds) {
-            String normalizedFileId = requireFileUuid(fileId);
-            if (!requestedFileIds.add(normalizedFileId)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "重新上传的文件 UUID 不能为空且不能重复");
+        for (Long fileId : fileIds) {
+            if (fileId == null || fileId <= 0 || !requestedFileIds.add(fileId)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "重新上传的文件主键 ID 必须为正整数且不能重复");
             }
-            ReviewFileRecord file = fileMapper.findByFileId(normalizedFileId);
+            ReviewFileRecord file = fileMapper.findById(fileId);
             if (file == null || !category.name().equals(file.getFileCategory())) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "重新上传的文件 UUID 不存在或文件类型不匹配");
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "重新上传的文件主键 ID 不存在或文件类型不匹配");
             }
             if (file.getTaskId() != null && !file.getTaskId().equals(taskId)) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该文件已绑定到其他任务，不能重复关联");
@@ -158,7 +156,7 @@ public class FileApplicationService {
         return requestedFiles.stream().map(FileView::from).toList();
     }
 
-    /** 上传尚未创建任务的初始文件，持久化元数据并返回前端后续保存任务唯一需要携带的 UUID。 */
+    /** 上传尚未创建任务的初始文件，持久化元数据并返回文件主键 taskFileId 供前端保存任务时关联。 */
     @Transactional
     public UploadedFileView uploadPendingInitialFile(MultipartFile file, FileCategory category, String operatorEmployeeNo) {
         if (category != FileCategory.PCB && category != FileCategory.HARDWARE) {
@@ -186,16 +184,73 @@ public class FileApplicationService {
     /** 按类别整体上传；先校验全部文件，避免后面的空分组导致前面的文件已上传。 */
     @Transactional
     public List<FileGroupView> uploadGrouped(long taskId, java.util.Map<FileCategory, List<MultipartFile>> groups, String operatorEmployeeNo) {
-        if (groups == null || groups.isEmpty() || groups.entrySet().stream().anyMatch(entry -> entry.getKey() == null
-                || entry.getValue() == null || entry.getValue().isEmpty() || entry.getValue().stream().anyMatch(file -> file == null
-                || file.isEmpty() || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()))) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "每个文件类型必须至少上传一个非空文件");
-        }
+        return uploadGrouped(taskId, groups, List.of(), operatorEmployeeNo);
+    }
+
+    @Transactional
+    public List<FileGroupView> uploadGrouped(long taskId, java.util.Map<FileCategory, List<MultipartFile>> groups,
+                                             List<Long> fileIds, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
-        groups.keySet().forEach(category -> requireTaskAccess(taskId, operatorEmployeeNo, category, true));
-        List<FileGroupView> uploaded = groups.entrySet().stream().map(entry -> new FileGroupView(entry.getKey(),
-                uploadBatch(taskId, entry.getKey(), entry.getValue(), operatorEmployeeNo))).toList();
-        return uploaded;
+        ReviewTaskRecord task = requireTask(taskId);
+        var uploads = new java.util.LinkedHashMap<FileCategory, List<MultipartFile>>();
+        var retained = new java.util.EnumMap<FileCategory, List<ReviewFileRecord>>(FileCategory.class);
+        var categories = new java.util.LinkedHashSet<>(groups.keySet());
+        for (Long id : fileIds == null ? List.<Long>of() : new java.util.LinkedHashSet<>(fileIds)) {
+            var file = id == null ? null : fileMapper.findById(id);
+            if (file == null || !Long.valueOf(taskId).equals(file.getTaskId()))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已有文件不存在或不属于当前任务");
+            var category = FileCategory.valueOf(file.getFileCategory());
+            retained.computeIfAbsent(category, key -> new ArrayList<>()).add(file);
+            categories.add(category);
+        }
+        var optional = List.of(FileCategory.PROCESS, FileCategory.STRUCTURE);
+        for (FileCategory category : categories) {
+            if (!optional.contains(category))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "仅支持 PROCESS 和 STRUCTURE 类型的文件");
+            var parts = groups.get(category);
+            var files = parts == null ? List.<MultipartFile>of() : parts.stream()
+                    .filter(file -> file != null && !file.isEmpty()).toList();
+            if (files.isEmpty() && !retained.containsKey(category)) {
+                continue;
+            }
+            if (files.stream().anyMatch(file -> file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件名称不能为空");
+            requireTaskAccess(taskId, operatorEmployeeNo, category, true);
+            if (retained.containsKey(category)) {
+                var expected = new ReviewFileRecord();
+                branches.describeUpload(task, category, expected);
+                if (expected.getBranchStep() != null && retained.get(category).stream().anyMatch(file ->
+                        file.getBranchRound() != expected.getBranchRound() || !expected.getBranchStep().equals(file.getBranchStep())
+                                || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo())))
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择当前分支轮次和步骤上传的文件");
+            }
+            uploads.put(category, files);
+        }
+        var roles = java.util.Arrays.asList(task.getReviewRoles() == null ? new String[0] : task.getReviewRoles().split(","));
+        var restarting = branches.restartingRole(task);
+        for (var category : optional) {
+            if (roles.contains(category.name()) && (restarting == null || restarting.name().equals(category.name()))
+                    && !uploads.containsKey(category))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请提供" + (category == FileCategory.PROCESS ? "工艺" : "结构") + "文件或对应的 fileIds");
+        }
+        var result = new ArrayList<FileGroupView>();
+        for (var entry : uploads.entrySet()) {
+            var category = entry.getKey();
+            var existing = retained.getOrDefault(category, List.of());
+            var latest = new ArrayList<FileView>();
+            if (entry.getValue().isEmpty()) {
+                fileMapper.markOmittedInitialFilesAsHistorical(taskId, category.name(), existing.stream().map(ReviewFileRecord::getId).toList());
+            } else {
+                latest.addAll(uploadBatch(taskId, category, entry.getValue(), operatorEmployeeNo));
+            }
+            for (var file : existing) {
+                fileMapper.markAsLatest(taskId, file.getId());
+                file.setLatest(true);
+                latest.add(FileView.from(file));
+            }
+            result.add(new FileGroupView(category, latest));
+        }
+        return result;
     }
 
     /** 只统计仍关联任务、未删除且为最新批次的设计者上传文件。 */

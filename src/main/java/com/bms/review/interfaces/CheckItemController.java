@@ -4,7 +4,7 @@ import com.bms.common.ApiResponse;
 import com.bms.common.TraceIdFilter;
 import com.bms.review.application.TaskCheckItemApplicationService;
 import com.bms.review.domain.CheckResult;
-import com.bms.review.domain.ReviewRole;
+import com.bms.review.domain.CheckScene;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -57,17 +57,13 @@ public class CheckItemController {
     ApiResponse<List<TaskCheckItemApplicationService.CheckItemCategoryView>> list(
             @PathVariable long taskId,
             @Parameter(description = """
-                    查询指定评审角色的检查单。省略时返回任务主互检单。
-
-                    - `HARDWARE` 硬件评审检查单，原理图互检阶段返回原理图主互检单
-                    - `PCB` PCB 检查单
-                    - `EMC` EMC 检查单
-                    - `PROCESS` 工艺自检单
-                    - `STRUCTURE` 结构评审检查单，自检阶段返回结构自检单，互检阶段返回结构互检单
-                    """, example = "STRUCTURE", schema = @Schema(implementation = String.class))
-            @RequestParam(required = false) ReviewRole reviewRole,
+                    按检查单类型查询该任务的共享检查单。省略时返回主互检单。
+                    PCB：PCB；HARDWARE：硬件（原理图）；EMC：EMC。
+                    PROCESS：工艺自检；STRUCTURE：结构互检；STRUCTURE_SELF：结构自检单。
+                    """, example = "STRUCTURE_SELF")
+            @RequestParam(required = false) CheckScene reviewRole,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(taskCheckItemApplicationService.listCurrent(taskId, reviewRole, servletRequest.getHeader("userId")), traceId(servletRequest));
+        return ApiResponse.ok(taskCheckItemApplicationService.list(taskId, reviewRole), traceId(servletRequest));
     }
 
     @PutMapping("/{itemId}")

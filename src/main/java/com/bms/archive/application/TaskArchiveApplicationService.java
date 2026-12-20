@@ -144,6 +144,7 @@ public class TaskArchiveApplicationService {
             // 早期快照将动作名称写入 stageName，能够确定专业时恢复业务节点名。
             if (stageName != null) {
                 stageName = switch (stageName) {
+                    case "提交审核" -> "经理与组长审核";
                     case "完成工艺评审" -> "工艺评审";
                     case "完成硬件评审" -> "硬件评审";
                     case "完成PCB评审" -> "PCB评审";

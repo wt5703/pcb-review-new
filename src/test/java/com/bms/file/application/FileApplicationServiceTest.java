@@ -37,7 +37,7 @@ class FileApplicationServiceTest {
     void shouldReportFailureWhenALaterGroupFailsToUpload() {
         var task = taskRecord();
         task.setReviewType("PCB");
-        task.setStatus("PCB_PROCESS_STRUCTURE_REVIEWING");
+        task.setStatus("PCB_EXPERT_REVIEWING");
         when(taskMapper.findById(1L)).thenReturn(task);
         when(fileMapper.nextId()).thenReturn(101L);
         when(fileMapper.insert(any())).thenReturn(1);
@@ -113,9 +113,9 @@ class FileApplicationServiceTest {
         pending.setFileSize(100L); pending.setMd5("md5-a"); pending.setResourcePath("/company/BMS.pcb"); pending.setUploadedByEmployeeNo("10");
         pending.setTaskId(1L);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
-        when(fileMapper.findByFileId(fileId)).thenReturn(pending);
+        when(fileMapper.findById(101L)).thenReturn(pending);
 
-        assertThat(service.bindPendingInitialFiles(1L, java.util.List.of(fileId), "10"))
+        assertThat(service.bindPendingInitialFiles(1L, java.util.List.of(101L), "10"))
                 .singleElement()
                 .satisfies(file -> assertThat(file.fileId()).isEqualTo(fileId));
     }
@@ -160,12 +160,12 @@ class FileApplicationServiceTest {
         d.setTaskId(null);
         d.setLatest(false);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
-        when(fileMapper.findByFileId("c778c14e-6f1a-4f4f-9f11-100000000102")).thenReturn(b);
-        when(fileMapper.findByFileId("c778c14e-6f1a-4f4f-9f11-100000000103")).thenReturn(c);
-        when(fileMapper.findByFileId("c778c14e-6f1a-4f4f-9f11-100000000104")).thenReturn(d);
+        when(fileMapper.findById(102L)).thenReturn(b);
+        when(fileMapper.findById(103L)).thenReturn(c);
+        when(fileMapper.findById(104L)).thenReturn(d);
         when(fileMapper.bindToTask(d)).thenReturn(1);
 
-        assertThat(service.replaceInitialFiles(1L, List.of("c778c14e-6f1a-4f4f-9f11-100000000102", "c778c14e-6f1a-4f4f-9f11-100000000103", "c778c14e-6f1a-4f4f-9f11-100000000104"), "10"))
+        assertThat(service.replaceInitialFiles(1L, List.of(102L, 103L, 104L), "10"))
                 .extracting(FileApplicationService.FileView::id)
                 .containsExactly(102L, 103L, 104L);
 

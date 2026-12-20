@@ -34,7 +34,7 @@ class CheckItemTemplateImportApplicationServiceTest {
                                 + "2）如800v高压螺丝孔隔离间距pad到shape禁步区≥10mm\n"
                                 + "3）边缘定位柱（金属化孔、金属定位柱）与PAD边缘<1.5mm，需增加阻焊丝印；\n"
                                 + "4）从板螺丝孔螺母柱(螺母柱直径10mm）以螺丝孔中心画圆禁布区直径12.5mm以上、到器件禁布区直径15mm以上。\n"
-                                + "5\\)板子中间的螺丝附件器件与板子垂直放置"), com.bms.review.domain.CheckScene.SCHEMATIC, false);
+                                + "5\\)板子中间的螺丝附件器件与板子垂直放置"), com.bms.review.domain.CheckScene.HARDWARE, false);
 
         ArgumentCaptor<CheckItemTemplateRecord> records = ArgumentCaptor.forClass(CheckItemTemplateRecord.class);
         verify(templateMapper, atLeastOnce()).insert(records.capture());
@@ -117,7 +117,7 @@ class CheckItemTemplateImportApplicationServiceTest {
             bytes = output.toByteArray();
         }
 
-        assertThat(service.importWorkbook(bytes, com.bms.review.domain.CheckScene.SCHEMATIC, false).createdCount()).isEqualTo(7);
+        assertThat(service.importWorkbook(bytes, com.bms.review.domain.CheckScene.HARDWARE, false).createdCount()).isEqualTo(7);
         ArgumentCaptor<CheckItemTemplateRecord> records = ArgumentCaptor.forClass(CheckItemTemplateRecord.class);
         verify(templateMapper, atLeastOnce()).insert(records.capture());
         assertThat(records.getAllValues()).extracting(CheckItemTemplateRecord::getParentId)

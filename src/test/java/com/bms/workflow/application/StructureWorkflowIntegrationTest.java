@@ -78,15 +78,15 @@ class StructureWorkflowIntegrationTest {
         if(structure) actions.add(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW);
         workflow.transition(TASK,new WorkflowApplicationService.TransitionBatchCommand(actions,"开启",List.of(),List.of()),DESIGNER);
     }
-    private long leaf(CheckItemScenario scene,String actor) {
-        checks.list(TASK, scene, actor, null);
-        return items.findByScene(TASK,scene.name()).stream().filter(i->!items.hasChildren(TASK,i.getId())).findFirst().orElseThrow().getId();
+    private long leaf(CheckScene scene,String actor) {
+        checks.list(TASK, scene);
+        return items.findByScene(TASK,scene.branchStorageCode()).stream().filter(i->!items.hasChildren(TASK,i.getId())).findFirst().orElseThrow().getId();
     }
-    private void result(CheckItemScenario scene,String actor,CheckResult result) {
+    private void result(CheckScene scene,String actor,CheckResult result) {
         checks.submit(TASK,leaf(scene,actor),new TaskCheckItemApplicationService.SubmitCheckItemCommand(result,result==CheckResult.FAIL?"请修正":"",null),actor,"测试人");
     }
     private void upload(FileCategory category,String actor) {
-        files.uploadGrouped(TASK,Map.of(category,List.of(new MockMultipartFile("file","结构.pdf","application/pdf",new byte[]{1,2,3}))),actor);
+        files.uploadBatch(TASK,category,List.of(new MockMultipartFile("file","结构.pdf","application/pdf",new byte[]{1,2,3})),actor);
         if (category==FileCategory.STRUCTURE && branches.find(TASK,"STRUCTURE")!=null && branches.find(TASK,"STRUCTURE").getStatus()==PcbBranchStatus.PENDING_DESIGNER_FILE) {
             assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
             branches.transitionStructure(TASK, StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), actor);
@@ -96,7 +96,7 @@ class StructureWorkflowIntegrationTest {
         branches.transitionStructure(TASK, action, List.of(selected), operator);
     }
     private void structureMutual() {
-        result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
+        result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         completeStructureInitial();
         step(StructureWorkflowAction.ASSIGN_STRUCTURE_MUTUAL_REVIEWER,LEADER,CHECKER);
@@ -136,7 +136,7 @@ class StructureWorkflowIntegrationTest {
             assertThat(f.getToStatus()).isEqualTo("PCB_PROCESS_STRUCTURE_REVIEWING");
         });
         assertThatThrownBy(()->complete(PROCESS,ReviewRole.PROCESS)).isInstanceOf(BusinessException.class);
-        result(CheckItemScenario.PROCESS_SELF,PROCESS,CheckResult.FAIL);
+        result(CheckScene.PROCESS,PROCESS,CheckResult.FAIL);
         var processOpinion=opinionMapper.findByTaskId(TASK).stream().filter(o->!o.isNoOpinion()).findFirst().orElseThrow();
         assertThat(processOpinion.getReviewRole()).isEqualTo(ReviewRole.PROCESS);
         assertThatThrownBy(()->complete(PROCESS,ReviewRole.PROCESS)).isInstanceOf(BusinessException.class);
@@ -150,7 +150,7 @@ class StructureWorkflowIntegrationTest {
         // 尚未产生意见时两位答复人即有待办。
         assertThat(todos.list(ENGINEER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.REPLY_OPINION));
         assertThat(todos.list(DESIGNER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.REPLY_OPINION));
-        result(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER,CheckResult.FAIL);
+        result(CheckScene.STRUCTURE,CHECKER,CheckResult.FAIL);
         var structural=opinionMapper.findByTaskId(TASK).stream().filter(o->o.getReviewRole()==ReviewRole.STRUCTURE && !o.isNoOpinion()).findFirst().orElseThrow();
         opinions.reply(structural.getId(),new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT,"工程师修正"),ENGINEER);
         assertThatThrownBy(()->opinions.reply(structural.getId(),new OpinionApplicationService.ReplyOpinionCommand(ReplyType.ACCEPT,"重复答复"),DESIGNER)).isInstanceOf(BusinessException.class);
@@ -190,13 +190,13 @@ class StructureWorkflowIntegrationTest {
 
     @Test void selfCheckNeedsPassingResultsInitialFilesAndValidDifferentWhitelistReviewer() {
         start(false,true);
-        long itemId = leaf(CheckItemScenario.STRUCTURE_SELF, ENGINEER);
+        long itemId = leaf(CheckScene.STRUCTURE_SELF, ENGINEER);
         assertThat(items.findByScene(TASK, "STRUCTURE_SELF")).extracting(i -> i.getId()).containsExactly(itemId);
         checks.saveBatch(TASK, List.of(new TaskCheckItemApplicationService.SubmitBatchItemCommand(
                 itemId, CheckResult.FAIL, "请修正", null)), ENGINEER, "结构工程师", true);
         var draft = opinionMapper.findActiveMutualCheckItemOpinion(TASK, itemId);
         assertThat(draft.isDraft()).isTrue();
-        result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.FAIL);
+        result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.FAIL);
         var opinion = opinionMapper.findActiveMutualCheckItemOpinion(TASK, itemId);
         assertThat(opinion.getId()).isEqualTo(draft.getId());
         assertThat(opinion.isDraft()).isFalse();
@@ -218,12 +218,12 @@ class StructureWorkflowIntegrationTest {
 
     @Test void independentlyPreservesSelfAndMutualResultsWhenTemplateChanges() {
         start(false,true); structureMutual();
-        long self=leaf(CheckItemScenario.STRUCTURE_SELF,ENGINEER), mutual=leaf(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER);
+        long self=leaf(CheckScene.STRUCTURE_SELF,ENGINEER), mutual=leaf(CheckScene.STRUCTURE,CHECKER);
         assertThat(self).isNotEqualTo(mutual);
         checks.saveBatch(TASK,List.of(new TaskCheckItemApplicationService.SubmitBatchItemCommand(mutual,CheckResult.FAIL,"保留的草稿",null)),CHECKER,"互检人", true);
         jdbc.update("UPDATE check_item_template SET enabled=false WHERE review_type='STRUCTURE'");
         template(9630,"STRUCTURE");
-        checks.list(TASK, CheckItemScenario.STRUCTURE_MUTUAL, CHECKER, null);
+        checks.list(TASK, CheckScene.STRUCTURE);
         assertThat(items.findByTaskIdAndId(TASK,self).getCheckResult()).isEqualTo("PASS");
         assertThat(items.findByTaskIdAndId(TASK,mutual).getComment()).isEqualTo("保留的草稿");
         assertThat(items.findByScene(TASK,"STRUCTURE_MUTUAL")).extracting(i -> i.getItemId()).containsExactlyInAnyOrder(9622L, 9632L);
@@ -232,7 +232,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void returnStartsNewRoundAndCannotReuseOldFilesOrOverwritePreviousChecks() {
-        start(false,true); structureMutual(); result(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
+        start(false,true); structureMutual(); result(CheckScene.STRUCTURE,CHECKER,CheckResult.PASS);
         complete(CHECKER,ReviewRole.STRUCTURE);
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER); completeStructureFinal();
         assertWaitingForDesigner();
@@ -241,7 +241,7 @@ class StructureWorkflowIntegrationTest {
         upload(FileCategory.STRUCTURE, DESIGNER);
         workflow.transition(TASK,new WorkflowApplicationService.TransitionBatchCommand(List.of(),null,List.of()),DESIGNER);
         assertThat(branches.find(TASK,"STRUCTURE").getRoundNo()).isEqualTo(2);
-        result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
+        result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         assertThatThrownBy(()->step(StructureWorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER)).isInstanceOf(BusinessException.class).hasMessageContaining("本轮");
         assertThatThrownBy(()->checks.submit(TASK,oldSelf,new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.PASS,"旧项",null),ENGINEER,"工程师")).isInstanceOf(BusinessException.class);
         assertThat(items.findSnapshot(TASK, oldSelf).getCheckResult()).isEqualTo("PASS");
@@ -253,14 +253,14 @@ class StructureWorkflowIntegrationTest {
         mvc.perform(get("/tasks/{id}/check-items", TASK).param("reviewRole", "PROCESS").header("userId", PROCESS))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].category.itemName").value("PROCESS检查单"));
         assertThatThrownBy(()->workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), "开启", List.of(LEADER)), DESIGNER)).isInstanceOf(BusinessException.class);
-        result(CheckItemScenario.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
+        result(CheckScene.PROCESS,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
         assertWaitingForDesigner(); upload(FileCategory.PCB, DESIGNER); toMainMutual();
         assertThat(tasks.findById(TASK).getStatus()).isEqualTo("MUTUAL_CHECK_PENDING_ASSIGNMENT");
     }
 
     @Test void rejectsPendingProcessOpinionEvenWhenTheProcessBranchIsFinished() {
         start(true, false);
-        result(CheckItemScenario.PROCESS_SELF, PROCESS, CheckResult.PASS);
+        result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
         complete(PROCESS, ReviewRole.PROCESS);
         upload(FileCategory.PCB, DESIGNER);
         jdbc.update("""
@@ -280,7 +280,7 @@ class StructureWorkflowIntegrationTest {
 
     @Test void processFailureAppearsInDesignerOpinionListAfterSubmission() throws Exception {
         start(true, false);
-        long item = leaf(CheckItemScenario.PROCESS_SELF, PROCESS);
+        long item = leaf(CheckScene.PROCESS, PROCESS);
         String payload = """
                 {"items":[{"itemId":%d,"result":"FAIL","comment":"请修正焊盘间距","richText":"<p>请修正焊盘间距</p>"}]}
                 """.formatted(item);
@@ -309,8 +309,8 @@ class StructureWorkflowIntegrationTest {
                 new TaskReviewerAssignment(ReviewRole.PROCESS,List.of(PROCESS,ENGINEER)))));
         jdbc.update("UPDATE review_task SET reviewer_assignments=? WHERE id=?",task.getReviewerAssignments(),TASK);
         workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of()), DESIGNER);
-        result(CheckItemScenario.PROCESS_SELF, PROCESS, CheckResult.PASS);
-        assertThat(leaf(CheckItemScenario.PROCESS_SELF, ENGINEER)).isEqualTo(leaf(CheckItemScenario.PROCESS_SELF, PROCESS));
+        result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
+        assertThat(leaf(CheckScene.PROCESS, ENGINEER)).isEqualTo(leaf(CheckScene.PROCESS, PROCESS));
         complete(PROCESS, ReviewRole.PROCESS);
         assertStatus("PROCESS", PcbBranchStatus.REVIEWING);
         complete(ENGINEER, ReviewRole.PROCESS);
@@ -323,9 +323,9 @@ class StructureWorkflowIntegrationTest {
         mvc.perform(get("/dictionaries/pcb-branch-options")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.templateTypes[2].code").value("PROCESS"))
                 .andExpect(jsonPath("$.data.templateTypes[*].code", org.hamcrest.Matchers.hasItem("STRUCTURE_SELF")));
-        mvc.perform(get("/tasks/{id}/check-items",TASK).param("reviewRole","STRUCTURE").header("userId",ENGINEER))
+        mvc.perform(get("/tasks/{id}/check-items",TASK).param("reviewRole","STRUCTURE_SELF").header("userId",ENGINEER))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].category.itemName").value("STRUCTURE_SELF检查单"));
-        long item=leaf(CheckItemScenario.STRUCTURE_SELF,ENGINEER);
+        long item=leaf(CheckScene.STRUCTURE_SELF,ENGINEER);
         assertThat(items.findByTaskIdAndId(TASK, item).getItemId()).isEqualTo(9632L);
         mvc.perform(put("/tasks/{id}/check-items/batch",TASK).header("userId",ENGINEER).header("userName","工程师")
                         .contentType("application/json").content("{\"items\":[{\"itemId\":"+item+",\"result\":\"PASS\"}]}"))
@@ -368,7 +368,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void simultaneousRepliesCreateOnlyOneReplyAndKeepPendingConfirmation() throws Exception {
-        start(false,true); structureMutual(); result(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER,CheckResult.FAIL);
+        start(false,true); structureMutual(); result(CheckScene.STRUCTURE,CHECKER,CheckResult.FAIL);
         long opinion=opinionMapper.findByTaskId(TASK).stream().filter(o->!o.isNoOpinion()).findFirst().orElseThrow().getId();
         var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
         var start=new java.util.concurrent.CountDownLatch(1);
@@ -389,7 +389,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void cancellingAllInitialFilesRequiresNewUploadAndCannotCancelSubmittedOrHistoricalFiles() {
-        start(false,true); result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
+        start(false,true); result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         var initial=fileMapper.findLatestByTaskIdAndCategory(TASK,"STRUCTURE_EXPERT").get(0);
         assertThat(initial.getBranchRound()).isEqualTo(1);
@@ -411,7 +411,7 @@ class StructureWorkflowIntegrationTest {
         create(false,true);
         jdbc.update("UPDATE review_task SET review_type='ECN', ecn_review_type='PCB', change_reason='结构变更' WHERE id=?",TASK);
         workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), "开启", List.of(), List.of()), DESIGNER);
-        structureMutual(); result(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
+        structureMutual(); result(CheckScene.STRUCTURE,CHECKER,CheckResult.PASS);
         complete(CHECKER,ReviewRole.STRUCTURE);
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         completeStructureFinal(); assertStatus("STRUCTURE",PcbBranchStatus.FINISHED);
@@ -424,7 +424,7 @@ class StructureWorkflowIntegrationTest {
         start(false,true);
         assertThat(tasks.findById(TASK).getAssignedReviewerEmployeeNos()).isEqualTo(ENGINEER + "," + DESIGNER);
         assertThat(todos.list(DESIGNER)).anySatisfy(task -> assertThat(task.actions()).contains(MyTaskAction.REPLY_OPINION));
-        result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
+        result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         var opinion=opinions.raise(new OpinionApplicationService.RaiseOpinionCommand(TASK,ReviewRole.STRUCTURE,
                 OpinionType.REVIEW,null,"装配间隙不足","装配间隙不足",OpinionSeverity.GENERAL, null),ENGINEER,"工程师");
@@ -449,7 +449,7 @@ class StructureWorkflowIntegrationTest {
         workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), "提交", List.of()), DESIGNER);
         assertStatus("PROCESS",PcbBranchStatus.REVIEWING); assertStatus("STRUCTURE",PcbBranchStatus.SELF_CHECK);
         assertThat(flows.findByTaskId(TASK)).singleElement();
-        result(CheckItemScenario.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
+        result(CheckScene.PROCESS,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
         assertThat(statusViews.forTask(TASK)).extracting(v->v.reviewRole().name()+":"+v.status())
                 .containsExactly("PROCESS:FINISHED","STRUCTURE:SELF_CHECK");
         assertThat(todos.list(DESIGNER)).noneSatisfy(t->assertThat(t.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW));
@@ -470,7 +470,7 @@ class StructureWorkflowIntegrationTest {
         assertThat(todos.list(ENGINEER)).anySatisfy(t->assertThat(t.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW, MyTaskAction.REVIEW));
         assertThatThrownBy(()->step(StructureWorkflowAction.SUBMIT_STRUCTURE_SELF_CHECK,ENGINEER,LEADER)).isInstanceOf(BusinessException.class);
         // 修改检查结果会使此前完成标记失效，避免流程校验失败后无法补填。
-        result(CheckItemScenario.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
+        result(CheckScene.STRUCTURE_SELF,ENGINEER,CheckResult.PASS);
         assertThat(opinionMapper.findSubmissionsByTaskId(TASK)).noneMatch(r->r.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,ReviewRole.STRUCTURE,ENGINEER));
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         opinions.submitNoOpinion(TASK,ReviewRole.STRUCTURE,OpinionType.REVIEW,ENGINEER,"工程师");
@@ -484,7 +484,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void mutualCompletionAdvancesBranchButDesignerFileStillRequiresWorkflowSubmission() throws Exception {
-        start(false,true); structureMutual(); result(CheckItemScenario.STRUCTURE_MUTUAL,CHECKER,CheckResult.PASS);
+        start(false,true); structureMutual(); result(CheckScene.STRUCTURE,CHECKER,CheckResult.PASS);
         int logs=flows.findByTaskId(TASK).size();
         opinions.submitNoOpinion(TASK,ReviewRole.STRUCTURE,OpinionType.MUTUAL_CHECK_ITEM,CHECKER,"互检人");
         assertThat(flows.findByTaskId(TASK)).hasSize(logs + 1);
@@ -492,7 +492,7 @@ class StructureWorkflowIntegrationTest {
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
         assertThatThrownBy(()->branches.transitionStructure(TASK, StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), DESIGNER)).hasMessageContaining("本轮");
         logs=flows.findByTaskId(TASK).size();
-        files.uploadGrouped(TASK,Map.of(FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","final.pdf","application/pdf",new byte[]{1}))),DESIGNER);
+        files.uploadBatch(TASK,FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","final.pdf","application/pdf",new byte[]{1})),DESIGNER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
         assertThat(flows.findByTaskId(TASK)).hasSize(logs);
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE_EXPERT,ENGINEER)).isInstanceOf(BusinessException.class);
@@ -504,7 +504,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void processBranchFinishesThroughOpinionCompletionWithoutAnotherWorkflowRequest() throws Exception {
-        start(true,false); result(CheckItemScenario.PROCESS_SELF,PROCESS,CheckResult.PASS);
+        start(true,false); result(CheckScene.PROCESS,PROCESS,CheckResult.PASS);
         int logs=flows.findByTaskId(TASK).size();
         mvc.perform(post("/tasks/{id}/opinions/no-opinion",TASK).header("userId",DESIGNER).header("userName","设计者")
                         .contentType("application/json").content("{\"reviewRole\":\"PROCESS\",\"opinionType\":\"REVIEW\"}"))
@@ -519,7 +519,7 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test void pcbLeaderCannotAssignUntilDesignerExplicitlySubmitsFinishedBranches() throws Exception {
-        start(true,false); result(CheckItemScenario.PROCESS_SELF,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
+        start(true,false); result(CheckScene.PROCESS,PROCESS,CheckResult.PASS); complete(PROCESS,ReviewRole.PROCESS);
         assertWaitingForDesigner();
         mvc.perform(post("/tasks/{id}/workflow/transitions",TASK).header("userId","BMS001")
                         .contentType("application/json").content("{\"actions\":[\"START_PCB_MATUAL_REVIEW\"],\"reviewerEmployeeNos\":[\"BMS006\"]}"))
@@ -569,7 +569,7 @@ class StructureWorkflowIntegrationTest {
             assertThat(task.actions()).contains(MyTaskAction.SUBMIT_WORKFLOW);
         });
         mvc.perform(mutualSubmission).andExpect(status().isConflict());
-        result(CheckItemScenario.STRUCTURE_MUTUAL, CHECKER, CheckResult.FAIL);
+        result(CheckScene.STRUCTURE, CHECKER, CheckResult.FAIL);
         mvc.perform(mutualSubmission).andExpect(status().isConflict());
         assertStatus("STRUCTURE", PcbBranchStatus.MUTUAL_REVIEWING);
         var opinion = opinionMapper.findByTaskId(TASK).stream().filter(o -> !o.isNoOpinion()).findFirst().orElseThrow();
@@ -591,7 +591,7 @@ class StructureWorkflowIntegrationTest {
         mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",ENGINEER)
                         .contentType("application/json").content("{\"action\":\"SUBMIT_STRUCTURE_ENGINEER_FILE\"}"))
                 .andExpect(status().isForbidden());
-        files.uploadGrouped(TASK,Map.of(FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","designer.pdf","application/pdf",new byte[]{1}))),DESIGNER);
+        files.uploadBatch(TASK,FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","designer.pdf","application/pdf",new byte[]{1})),DESIGNER);
         mvc.perform(post("/tasks/{id}/workflow/structure/transitions",TASK).header("userId",DESIGNER)
                         .contentType("application/json").content("{\"action\":\"UPLOAD_STRUCTURE_DESIGNER_FILE\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.branches[0].status").value("PENDING_ENGINEER_FILE"));
@@ -630,10 +630,10 @@ class StructureWorkflowIntegrationTest {
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void selectivelyRestartsOnlyTheReturnedBranch(boolean structureReturn) throws Exception {
         start(true, true);
-        result(CheckItemScenario.PROCESS_SELF, PROCESS, CheckResult.PASS);
+        result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
         complete(PROCESS, ReviewRole.PROCESS);
         structureMutual();
-        result(CheckItemScenario.STRUCTURE_MUTUAL, CHECKER, CheckResult.PASS);
+        result(CheckScene.STRUCTURE, CHECKER, CheckResult.PASS);
         complete(CHECKER, ReviewRole.STRUCTURE);
         upload(FileCategory.STRUCTURE, DESIGNER);
         upload(FileCategory.STRUCTURE_EXPERT, ENGINEER);
@@ -669,13 +669,13 @@ class StructureWorkflowIntegrationTest {
                 .filter(s -> s.reviewRole() != restarted).toList());
         if (structureReturn) {
             structureMutual();
-            result(CheckItemScenario.STRUCTURE_MUTUAL, CHECKER, CheckResult.PASS);
+            result(CheckScene.STRUCTURE, CHECKER, CheckResult.PASS);
             complete(CHECKER, ReviewRole.STRUCTURE);
             upload(FileCategory.STRUCTURE, DESIGNER);
             upload(FileCategory.STRUCTURE_EXPERT, ENGINEER);
             completeStructureFinal();
         } else {
-            result(CheckItemScenario.PROCESS_SELF, PROCESS, CheckResult.PASS);
+            result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
             complete(PROCESS, ReviewRole.PROCESS);
         }
         assertWaitingForDesigner();
@@ -737,7 +737,7 @@ class StructureWorkflowIntegrationTest {
         start(process,!process);
         if (!process) structureMutual();
         ReviewRole role=process?ReviewRole.PROCESS:ReviewRole.STRUCTURE;
-        CheckItemScenario scene=process?CheckItemScenario.PROCESS_SELF:CheckItemScenario.STRUCTURE_MUTUAL;
+        CheckScene scene=process?CheckScene.PROCESS:CheckScene.STRUCTURE;
         String actor=process?PROCESS:CHECKER;
         leaf(scene,actor);
         int opinionCount=opinionMapper.findByTaskId(TASK).size();

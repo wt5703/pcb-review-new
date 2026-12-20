@@ -33,7 +33,7 @@ public record ExpertReviewAssignments(
     }
 
     public static String templateType(ReviewRole role) {
-        return CheckScene.forReviewRole(role).name();
+        return CheckScene.forReviewRole(role).templateCode();
     }
 
     public boolean isChecklistOwner(ReviewRole role, String employeeNo) {
