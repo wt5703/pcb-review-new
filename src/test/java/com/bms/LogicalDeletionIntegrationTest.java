@@ -62,7 +62,7 @@ class LogicalDeletionIntegrationTest {
         jdbc.update("INSERT INTO opinion_reply (id,opinion_id,reply_type,replied_by_employee_no,reply_no) VALUES (99102,99101,'ACCEPT','D',1)");
         jdbc.update("INSERT INTO opinion_confirmation (id,opinion_id,reply_id,passed,confirmed_by_employee_no) VALUES (99103,99101,99102,TRUE,'R')");
         opinions.insertSubmission(99100L, TaskStatus.PCB_EXPERT_REVIEWING, ReviewRole.PCB, "R");
-        jdbc.update("INSERT INTO task_check_item (id,task_id,item_id) VALUES (99104,99100,99105)");
+        jdbc.update("INSERT INTO task_check_item (id,task_id,item_id,check_scene) VALUES (99104,99100,99105,'PCB')");
         jdbc.update("INSERT INTO review_file (id,file_id,task_id,file_category,file_name,file_format,file_size,md5,resource_path,is_latest,uploaded_by_employee_no) VALUES (99106,'delete-file',99100,'PCB','a.pcb','pcb',1,'md5','mock',TRUE,'D')");
         jdbc.update("INSERT INTO task_flow_record (id,task_id,action_code,action_name,operate_employee_no) VALUES (99107,99100,'CREATE','创建','D')");
         jdbc.update("INSERT INTO outbox_event (id,event_type,aggregate_type,aggregate_id,payload,event_status) VALUES (99108,'REVIEW_MAIL','REVIEW_TASK',99100,'{}','PENDING')");
@@ -149,12 +149,13 @@ class LogicalDeletionIntegrationTest {
     void deletedUnfilledSnapshotCanBeRecreatedWithANewId() {
         insertTask();
         var item = new TaskCheckItemRecord();
+        item.setCheckScene(com.bms.review.domain.CheckScene.PCB);
         item.setId(99104L); item.setTaskId(99100L); item.setItemId(99105L); item.setSortNo(1); item.setStatus("PENDING");
         checks.insert(item);
         assertThat(checks.deleteUnfilledSnapshot(99100L, 99104L)).isEqualTo(1);
         item.setId(99106L);
         checks.insert(item);
-        assertThat(checks.findByTaskId(99100L)).extracting(TaskCheckItemRecord::getId).containsExactly(99106L);
+        assertThat(checks.findByScene(99100L, "PCB")).extracting(TaskCheckItemRecord::getId).containsExactly(99106L);
         assertThat(jdbc.queryForObject("SELECT delete_status FROM task_check_item WHERE id=99104", Integer.class)).isEqualTo(1);
     }
 

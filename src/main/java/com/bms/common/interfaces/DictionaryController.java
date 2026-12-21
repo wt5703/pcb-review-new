@@ -65,7 +65,7 @@ public class DictionaryController {
     @GetMapping("/pcb-branch-options")
     @Operation(summary="查询工艺结构分支字典", description="结构自检使用 STRUCTURE_SELF，结构互检使用 STRUCTURE。同一检查单由已分配的人员共享。")
     public ApiResponse<BranchOptionsView> pcbBranchOptions(HttpServletRequest request) {
-        var scenes = List.of(new DictionaryItem("PCB","PCB互检"), new DictionaryItem("HARDWARE","原理图互检"),
+        var scenes = List.of(new DictionaryItem("PCB","PCB互检"), new DictionaryItem("SCHEMATIC","原理图互检"),
                 new DictionaryItem("PROCESS","工艺自检"), new DictionaryItem("STRUCTURE","结构互检"),
                 new DictionaryItem("EMC","EMC评审"), new DictionaryItem("STRUCTURE_SELF","结构自检"));
         return ApiResponse.ok(new BranchOptionsView(scenes, scenes,

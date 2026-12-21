@@ -169,7 +169,7 @@ CREATE TABLE check_item_template (
 ) COMMENT='检查项模板表';
 
 CREATE TABLE task_check_item (
-    check_scene VARCHAR(32) NOT NULL DEFAULT 'MAIN' COMMENT '检查项场景，如 MAIN、EXPERT_REVIEW、STRUCTURE_SELF',
+    check_scene VARCHAR(32) NOT NULL COMMENT '互检单类型：PCB、SCHEMATIC、EMC、PROCESS、STRUCTURE、STRUCTURE_SELF',
     id BIGINT PRIMARY KEY,
     delete_status TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除状态：0未删除，1已删除；普通业务更新不得修改',
     task_id BIGINT NOT NULL,

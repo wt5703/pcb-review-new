@@ -68,7 +68,7 @@ class CheckItemOpinionIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"MAIN", "EXPERT_REVIEW", "SCHEMATIC", "PLANNING"})
+    @ValueSource(strings = {"MAIN", "EXPERT_REVIEW", "HARDWARE", "PLANNING"})
     void rejectsUnsupportedReviewRolesWhenQueryingCheckItems(String reviewRole) throws Exception {
         mockMvc.perform(get("/tasks/8501/check-items").param("reviewRole", reviewRole))
                 .andExpect(status().isBadRequest());

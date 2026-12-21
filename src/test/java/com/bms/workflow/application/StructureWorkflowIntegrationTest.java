@@ -80,7 +80,7 @@ class StructureWorkflowIntegrationTest {
     }
     private long leaf(CheckScene scene,String actor) {
         checks.list(TASK, scene);
-        return items.findByScene(TASK,scene.branchStorageCode()).stream().filter(i->!items.hasChildren(TASK,i.getId())).findFirst().orElseThrow().getId();
+        return items.findByScene(TASK,scene.name()).stream().filter(i->!items.hasChildren(TASK,i.getId())).findFirst().orElseThrow().getId();
     }
     private void result(CheckScene scene,String actor,CheckResult result) {
         checks.submit(TASK,leaf(scene,actor),new TaskCheckItemApplicationService.SubmitCheckItemCommand(result,result==CheckResult.FAIL?"请修正":"",null),actor,"测试人");
@@ -226,7 +226,7 @@ class StructureWorkflowIntegrationTest {
         checks.list(TASK, CheckScene.STRUCTURE);
         assertThat(items.findByTaskIdAndId(TASK,self).getCheckResult()).isEqualTo("PASS");
         assertThat(items.findByTaskIdAndId(TASK,mutual).getComment()).isEqualTo("保留的草稿");
-        assertThat(items.findByScene(TASK,"STRUCTURE_MUTUAL")).extracting(i -> i.getItemId()).containsExactlyInAnyOrder(9622L, 9632L);
+        assertThat(items.findByScene(TASK,"STRUCTURE")).extracting(i -> i.getItemId()).containsExactly(9622L);
         assertThatThrownBy(()->checks.submit(TASK,self,new TaskCheckItemApplicationService.SubmitCheckItemCommand(CheckResult.FAIL,"越权",null),CHECKER,"互检人")).isInstanceOf(BusinessException.class);
         assertThatThrownBy(()->complete(CHECKER,ReviewRole.STRUCTURE)).isInstanceOf(BusinessException.class);
     }

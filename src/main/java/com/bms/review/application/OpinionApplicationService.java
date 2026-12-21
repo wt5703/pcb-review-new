@@ -85,15 +85,15 @@ public class OpinionApplicationService {
             TaskCheckItemApplicationService.validateCheckType(task, item, command.checkScene());
             if (command.checkScene().reviewRole() != command.reviewRole())
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与互检单类型不一致");
-            if ("EXPERT_REVIEW".equals(item.getCheckScene())) {
+            if (TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus()) || TaskStatus.SCHEMATIC_REVIEWING.name().equals(task.getStatus())) {
                 TaskStatus expectedStage = task.workflowReviewType() == ReviewType.PCB ? TaskStatus.PCB_EXPERT_REVIEWING : TaskStatus.SCHEMATIC_REVIEWING;
                 if (!expectedStage.name().equals(task.getStatus()))
                     throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不能关联专家检查单");
                 if (!task.expertReviewAssignments().isChecklistOwner(item.getReviewRole(), operatorEmployeeNo))
                     throw new BusinessException(ErrorCode.FORBIDDEN, "只能关联本人当前评审角色的检查项");
-            } else if (!"MAIN".equals(item.getCheckScene())) {
+            } else if (item.getCheckScene() == CheckScene.PROCESS || item.getCheckScene() == CheckScene.STRUCTURE || item.getCheckScene() == CheckScene.STRUCTURE_SELF) {
                 branches.requireCheckWriter(task, item, operatorEmployeeNo);
-                ReviewRole expected = "PROCESS_SELF".equals(item.getCheckScene()) ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
+                ReviewRole expected = item.getCheckScene() == CheckScene.PROCESS ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
                 if (command.reviewRole() != expected)
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "意见专业与检查单场景不一致");
             } else if (task.usesPcbBranches() && TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING.name().equals(task.getStatus())) {

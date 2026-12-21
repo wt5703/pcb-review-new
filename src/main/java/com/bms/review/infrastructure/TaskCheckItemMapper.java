@@ -14,13 +14,13 @@ import java.util.List;
  */
 @Mapper
 public interface TaskCheckItemMapper {
-    String ITEM_COLUMNS = "i.check_scene AS checkScene, CASE WHEN i.check_scene='EXPERT_REVIEW' THEN CASE WHEN t.review_type='SCHEMATIC' THEN 'HARDWARE' ELSE t.review_type END END AS expertTemplateType, "
+    String ITEM_COLUMNS = "i.check_scene AS checkScene, "
             + "i.id, i.task_id AS taskId, i.item_id AS itemId, i.parent_id AS parentId, i.sort_no AS sortNo, "
             + "i.check_result AS checkResult, i.check_comment AS comment, i.rich_text AS richText, i.check_status AS status ";
     String ITEM_SOURCE = "FROM task_check_item i LEFT JOIN check_item_template t ON t.id=i.item_id WHERE i.task_id=#{taskId} ";
     String ACTIVE_ITEMS = ITEM_SOURCE + "AND i.delete_status=0 ";
 
-    @Update("UPDATE task_check_item SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND check_scene='MAIN'")
+    @Update("UPDATE task_check_item SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND check_scene=(SELECT COALESCE(ecn_review_type,review_type) FROM review_task WHERE id=#{taskId})")
     int retireMutualCheckItems(long taskId);
 
     @Update("""
@@ -45,7 +45,7 @@ public interface TaskCheckItemMapper {
             + "WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id}")
     int refreshTemplateSnapshot(TaskCheckItemRecord record);
 
-    @Select("SELECT " + ITEM_COLUMNS + ACTIVE_ITEMS + "AND i.check_scene='MAIN' ORDER BY i.sort_no, i.id")
+    @Select("SELECT " + ITEM_COLUMNS + ACTIVE_ITEMS + "AND i.check_scene=(SELECT COALESCE(ecn_review_type,review_type) FROM review_task WHERE id=#{taskId}) ORDER BY i.sort_no, i.id")
     List<TaskCheckItemRecord> findByTaskId(long taskId);
 
     @Select("SELECT " + ITEM_COLUMNS + ACTIVE_ITEMS + "AND i.id=#{id}")
@@ -56,13 +56,6 @@ public interface TaskCheckItemMapper {
 
     @Select("SELECT " + ITEM_COLUMNS + ACTIVE_ITEMS + "AND i.check_scene=#{scene} ORDER BY i.sort_no, i.id")
     List<TaskCheckItemRecord> findByScene(long taskId, String scene);
-
-    @Select("SELECT " + ITEM_COLUMNS + ACTIVE_ITEMS + "AND i.check_scene='EXPERT_REVIEW' AND t.review_type=#{checkType} ORDER BY i.sort_no, i.id")
-    List<TaskCheckItemRecord> findExpertItems(long taskId, String checkType);
-
-    @Select("SELECT " + ITEM_COLUMNS + ITEM_SOURCE + "AND i.check_scene=#{scene} AND i.delete_status=1 "
-            + "AND (#{scene}<>'EXPERT_REVIEW' OR t.review_type=#{checkType}) ORDER BY i.sort_no, i.id")
-    List<TaskCheckItemRecord> findArchivedItems(long taskId, String scene, String checkType);
 
     @Select("""
             SELECT EXISTS (SELECT 1 FROM task_check_item WHERE delete_status=0 AND task_id=#{taskId} AND parent_id=#{parentId})

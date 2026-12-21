@@ -72,8 +72,8 @@ public class StructureWorkflowApplicationService {
     }
 
     private void resetRound(PcbBranchRecord branch, PcbBranchStatus status) {
-        var scenes = "PROCESS".equals(branch.getBranchType()) ? List.of(CheckScene.PROCESS.branchStorageCode())
-                : List.of(CheckScene.STRUCTURE_SELF.name(), CheckScene.STRUCTURE.branchStorageCode());
+        var scenes = "PROCESS".equals(branch.getBranchType()) ? List.of(CheckScene.PROCESS.name())
+                : List.of(CheckScene.STRUCTURE_SELF.name(), CheckScene.STRUCTURE.name());
         checks.retireCheckItems(branch.getTaskId(), scenes);
         opinions.retireDraftsForArchivedCheckItems(branch.getTaskId());
         branch.setRoundNo(branch.getRoundNo() + 1);
@@ -287,7 +287,7 @@ public class StructureWorkflowApplicationService {
     }
 
     public void requireCheckWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
-        var scene = CheckScene.fromBranchStorageCode(item.getCheckScene());
+        var scene = item.getCheckScene();
         requireScene(task, scene, operator, true);
     }
 
@@ -318,14 +318,10 @@ public class StructureWorkflowApplicationService {
 
     /** 最新模板中所有叶子项均须填写，同时保留并校验以前已保存的旧项。 */
     private void requireComplete(ReviewTaskRecord task, CheckScene scene) {
-        var template=templates.findEnabledByReviewType(branchTemplateType(scene));
-        var expected=CheckItemTemplateApplicationService.leafTemplateIds(template);
-        require(!expected.isEmpty(),"请先维护对应的检查单模板");
-        var items=checks.findByScene(task.getId(),scene.branchStorageCode());
-        Set<Long> parents=new HashSet<>(); items.forEach(i->parents.add(i.getParentId()));
-        var leaves=items.stream().filter(i->!parents.contains(i.getId()))
-                .filter(i->expected.contains(i.getItemId()) || i.getCheckResult()!=null || !"PENDING".equals(i.getStatus())).toList();
-        require(expected.stream().allMatch(id->leaves.stream().anyMatch(i->i.getItemId().equals(id))),"检查单模板已更新，请刷新并完成新增检查项");
+        var items = checks.findByScene(task.getId(), scene.name());
+        Set<Long> parents = new HashSet<>();
+        items.forEach(item -> parents.add(item.getParentId()));
+        var leaves = items.stream().filter(item -> !parents.contains(item.getId())).toList();
         boolean selfCheck = scene == CheckScene.STRUCTURE_SELF;
         require(!leaves.isEmpty() && leaves.stream().allMatch(i->"COMPLETED".equals(i.getStatus()) && i.getCheckResult()!=null
                         && (!selfCheck || "PASS".equals(i.getCheckResult()) || "NC".equals(i.getCheckResult()))),

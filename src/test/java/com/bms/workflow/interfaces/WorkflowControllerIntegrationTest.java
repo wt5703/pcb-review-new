@@ -335,7 +335,7 @@ class WorkflowControllerIntegrationTest {
         }
         jdbcTemplate.update("INSERT INTO review_submission(task_id,review_stage,review_role,reviewer_employee_no) VALUES "
                 + "(?,'MUTUAL_CHECK_REVIEWING',?,'BMS006')", id, role);
-        jdbcTemplate.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,check_result) VALUES (8450,?,123,'MAIN','PASS')", id);
+        jdbcTemplate.update("INSERT INTO task_check_item(id,task_id,item_id,check_scene,check_result) VALUES (8450,?,123,?,'PASS')", id, type);
         mockMvc.perform(workflowRequest(id, "return", "BMS006", """
                 {"targetStatus":"MUTUAL_CHECK_REVIEWING","reason":"重新互检"}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.data.assignedReviewerEmployeeNos[0]").value("BMS006"));

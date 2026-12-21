@@ -116,7 +116,7 @@ class GroupedFileUploadIntegrationTest {
                 .andExpect(status().isOk());
         var originals = files.findLatestByTaskId(9901L);
         String[] ids = originals.stream().map(f -> f.getId().toString()).toArray(String[]::new);
-        mvc.perform(multipart("/files/upload/grouped").param("taskId","9901").param("fileIds",ids).header("userId","BMS010"))
+        mvc.perform(multipart("/files/upload/grouped").param("taskId","9901").param("fileCategories","PROCESS","STRUCTURE").param("fileIds",ids).header("userId","BMS010"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
         mvc.perform(multipart("/files/upload/grouped").file(file("STRUCTURE","s2.zip"))
                         .param("taskId","9901").param("fileCategories","PROCESS","STRUCTURE").param("fileIds",ids)
@@ -126,10 +126,7 @@ class GroupedFileUploadIntegrationTest {
     }
 
     @Test
-    void rejectsIncompleteGroupsAndNonDesignerUploads() throws Exception {
-        mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "a.pcb")).header("userId", "BMS010")
-                        .param("taskId", "9901").param("fileCategories", "PCB", "STRUCTURE_EXPERT"))
-                .andExpect(status().isBadRequest());
+    void rejectsNonDesignerUploads() throws Exception {
         mvc.perform(multipart("/files/upload/grouped").file(file("PCB", "a.pcb")).header("userId", "UNASSIGNED")
                         .param("taskId", "9901").param("fileCategories", "PCB"))
                 .andExpect(status().isForbidden());

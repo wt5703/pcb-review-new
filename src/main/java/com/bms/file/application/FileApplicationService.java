@@ -192,56 +192,35 @@ public class FileApplicationService {
                                              List<Long> fileIds, String operatorEmployeeNo) {
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTask(taskId);
-        var uploads = new java.util.LinkedHashMap<FileCategory, List<MultipartFile>>();
+        if (!operatorEmployeeNo.equals(task.getDesignerEmployeeNo()))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅任务设计者可以上传工艺、结构评审文件");
+        if (TaskStatus.isClosed(task.getStatus()))
+            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已结束任务不允许上传新文件");
         var retained = new java.util.EnumMap<FileCategory, List<ReviewFileRecord>>(FileCategory.class);
-        var categories = new java.util.LinkedHashSet<>(groups.keySet());
-        for (Long id : fileIds == null ? List.<Long>of() : new java.util.LinkedHashSet<>(fileIds)) {
-            var file = id == null ? null : fileMapper.findById(id);
-            if (file == null || !Long.valueOf(taskId).equals(file.getTaskId()))
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已有文件不存在或不属于当前任务");
-            var category = FileCategory.valueOf(file.getFileCategory());
-            retained.computeIfAbsent(category, key -> new ArrayList<>()).add(file);
-            categories.add(category);
-        }
-        var optional = List.of(FileCategory.PROCESS, FileCategory.STRUCTURE);
-        for (FileCategory category : categories) {
-            if (!optional.contains(category))
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "仅支持 PROCESS 和 STRUCTURE 类型的文件");
-            var parts = groups.get(category);
-            var files = parts == null ? List.<MultipartFile>of() : parts.stream()
-                    .filter(file -> file != null && !file.isEmpty()).toList();
-            if (files.isEmpty() && !retained.containsKey(category)) {
-                continue;
+        if (fileIds != null && !fileIds.isEmpty()) {
+            for (var file : fileMapper.findRetainedFiles(taskId, fileIds)) {
+                retained.computeIfAbsent(FileCategory.valueOf(file.getFileCategory()), key -> new ArrayList<>()).add(file);
             }
-            if (files.stream().anyMatch(file -> file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()))
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件名称不能为空");
-            requireTaskAccess(taskId, operatorEmployeeNo, category, true);
-            if (retained.containsKey(category)) {
-                var expected = new ReviewFileRecord();
-                branches.describeUpload(task, category, expected);
-                if (expected.getBranchStep() != null && retained.get(category).stream().anyMatch(file ->
-                        file.getBranchRound() != expected.getBranchRound() || !expected.getBranchStep().equals(file.getBranchStep())
-                                || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo())))
-                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择当前分支轮次和步骤上传的文件");
-            }
-            uploads.put(category, files);
         }
-        var roles = java.util.Arrays.asList(task.getReviewRoles() == null ? new String[0] : task.getReviewRoles().split(","));
-        var restarting = branches.restartingRole(task);
-        for (var category : optional) {
-            if (roles.contains(category.name()) && (restarting == null || restarting.name().equals(category.name()))
-                    && !uploads.containsKey(category))
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请提供" + (category == FileCategory.PROCESS ? "工艺" : "结构") + "文件或对应的 fileIds");
+        var uploads = new java.util.LinkedHashMap<FileCategory, List<MultipartFile>>();
+        groups.forEach((category, parts) -> uploads.put(category, parts == null ? List.of() :
+                parts.stream().filter(file -> file != null && !file.isEmpty()).toList()));
+        for (var category : List.of(FileCategory.PROCESS, FileCategory.STRUCTURE)) {
+            if (branches.selected(task, com.bms.review.domain.ReviewRole.valueOf(category.name()))
+                    && (!uploads.containsKey(category) || uploads.get(category).isEmpty() && !retained.containsKey(category))) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, category == FileCategory.PROCESS ? "请提供工艺文件" : "请提供结构文件");
+            }
         }
         var result = new ArrayList<FileGroupView>();
         for (var entry : uploads.entrySet()) {
             var category = entry.getKey();
             var existing = retained.getOrDefault(category, List.of());
+            if (entry.getValue().isEmpty() && existing.isEmpty()) continue;
             var latest = new ArrayList<FileView>();
             if (entry.getValue().isEmpty()) {
                 fileMapper.markOmittedInitialFilesAsHistorical(taskId, category.name(), existing.stream().map(ReviewFileRecord::getId).toList());
             } else {
-                latest.addAll(uploadBatch(taskId, category, entry.getValue(), operatorEmployeeNo));
+                latest.addAll(storeLatestBatch(task, category, entry.getValue(), operatorEmployeeNo));
             }
             for (var file : existing) {
                 fileMapper.markAsLatest(taskId, file.getId());
@@ -280,6 +259,12 @@ public class FileApplicationService {
         }
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskAccess(taskId, operatorEmployeeNo, category, true);
+        return storeLatestBatch(task, category, files, operatorEmployeeNo);
+    }
+
+    private List<FileView> storeLatestBatch(ReviewTaskRecord task, FileCategory category,
+                                           List<MultipartFile> files, String operatorEmployeeNo) {
+        long taskId = task.getId();
         List<ReviewFileRecord> uploaded = files.stream()
                 .map(file -> uploadTaskFile(task, category, file, operatorEmployeeNo)).toList();
         fileMapper.markLatestAsHistorical(taskId, category.name());

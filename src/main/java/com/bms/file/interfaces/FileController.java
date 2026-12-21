@@ -68,7 +68,7 @@ public class FileController {
     @PostMapping(value = "/files/upload/grouped", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "设计者提交工艺、结构评审文件", description = "文件分组仅支持 PROCESS（工艺）和 STRUCTURE（结构），每组可上传多个文件。"
             + "fileIds 传已有文件主键 taskFileId。新文件与已有文件合计须覆盖本次开启的评审专业。"
-            + "允许空分组，仅保留已有文件时可只传 taskId 和 fileIds。")
+            + "fileCategories 指定本次提交的分组；仅保留已有文件时也传对应分组和 fileIds。")
     ApiResponse<List<UploadFileGroupView>> uploadGrouped(@RequestParam long taskId,
             @RequestParam(required = false) List<FileCategory> fileCategories,
             @RequestParam(required = false) @Schema(description = "本次保留为最新的文件主键 taskFileId 列表") List<Long> fileIds,

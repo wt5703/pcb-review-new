@@ -293,7 +293,7 @@ class OpinionClassificationIntegrationTest {
 
     private long expertItem(ReviewRole role) throws Exception {
         String response = mvc.perform(get("/tasks/{id}/check-items", TASK)
-                        .param("reviewRole", role.name())
+                        .param("reviewRole", com.bms.review.domain.CheckScene.forReviewRole(role).name())
                         .header("userId", reviewer(role)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].category.itemName").value(role.name()))
                 .andReturn().getResponse().getContentAsString();
@@ -312,8 +312,8 @@ class OpinionClassificationIntegrationTest {
         mvc.perform(request.content(payload + "}")).andExpect(status().isBadRequest());
         mvc.perform(request.content(payload + ",\"checkScene\":\"EXPERT_REVIEW\"}")).andExpect(status().isBadRequest());
         mvc.perform(request.content(payload + ",\"checkScene\":\"PCB\"}")).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.msg").value("互检单类型与关联检查项不一致，应为 HARDWARE"));
-        mvc.perform(request.content(payload + ",\"checkScene\":\"HARDWARE\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.msg").value("互检单类型与关联检查项不一致，应为 SCHEMATIC"));
+        mvc.perform(request.content(payload + ",\"checkScene\":\"SCHEMATIC\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reviewRole").value("HARDWARE"))
                 .andExpect(jsonPath("$.data.sourceItemId").value(itemId));
     }

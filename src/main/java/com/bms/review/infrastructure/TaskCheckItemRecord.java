@@ -1,18 +1,17 @@
 package com.bms.review.infrastructure;
 
+import com.bms.review.domain.CheckScene;
+
 /**
  * @author 王涛
  * @date 2026-09-15
  * @description 映射任务内互检检查项实例，只关联检查项模板 ID，保存检查结论、说明和富文本；检查项名称由模板表查询。
  */
 public class TaskCheckItemRecord {
-    private com.bms.review.domain.CheckScene expertTemplateType;
-    public void setExpertTemplateType(com.bms.review.domain.CheckScene value) { expertTemplateType = value; }
-    public com.bms.review.domain.ReviewRole getReviewRole() { return expertTemplateType == null ? null : expertTemplateType.reviewRole(); }
-    private String checkScene = "MAIN";
-    public String getCheckScene() { return checkScene; }
-    public void setCheckScene(String value) { checkScene = value; }
-
+    private CheckScene checkScene;
+    public CheckScene getCheckScene() { return checkScene; }
+    public void setCheckScene(CheckScene value) { checkScene = value; }
+    public com.bms.review.domain.ReviewRole getReviewRole() { return checkScene.reviewRole(); }
 
     private Long id;
     private Long taskId;

@@ -57,7 +57,7 @@ class TaskCheckItemApplicationServiceTest {
         materialized.setParentId(null);
         when(taskMapper.findById(1001L)).thenReturn(task);
         when(templateMapper.findEnabledByReviewType(ReviewType.PCB.name())).thenReturn(List.of(sheet, category, template, emptyCategory));
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(), List.of(materialized));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(), List.of(materialized));
         when(taskCheckItemMapper.nextId()).thenReturn(51L);
 
         List<TaskCheckItemApplicationService.CheckItemCategoryView> items = service.list(1001L, null);
@@ -257,7 +257,7 @@ class TaskCheckItemApplicationServiceTest {
         category.setParentId(null);
         TaskCheckItemRecord snapshot = item(51L, 31L);
         when(taskMapper.findById(1001L)).thenReturn(task);
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, snapshot));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(category, snapshot));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L))).thenReturn(List.of(template(30L, "结束时的类别"),
                 template(31L, "结束时的线距检查")));
 
@@ -274,7 +274,7 @@ class TaskCheckItemApplicationServiceTest {
         TaskCheckItemRecord category = item(41L, 30L);
         category.setParentId(null);
         TaskCheckItemRecord child = item(51L, 31L);
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, child));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(category, child));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L))).thenReturn(List.of(template(30L, "历史大类"), template(31L, "历史小类")));
         CheckItemTemplateRecord root = template(100L, "通用");
         root.setParentId(null);
@@ -292,7 +292,7 @@ class TaskCheckItemApplicationServiceTest {
         TaskCheckItemRecord category = item(41L, 30L);
         category.setParentId(null);
         TaskCheckItemRecord child = item(51L, 31L);
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, child));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(category, child));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L))).thenReturn(List.of(template(30L, "大类"), template(31L, "小类")));
         CheckItemTemplateRecord root = template(100L, "通用");
         root.setParentId(null);
@@ -302,7 +302,7 @@ class TaskCheckItemApplicationServiceTest {
 
         TaskCheckItemRecord leaf = item(61L, 32L);
         leaf.setParentId(51L);
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, child, leaf));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(category, child, leaf));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L, 32L))).thenReturn(List.of(template(30L, "Sheet"), template(31L, "大类"), template(32L, "小类")));
         var result = service.list(1001L, null);
         assertThat(result.get(0).category().id()).isEqualTo(41L);
@@ -311,7 +311,7 @@ class TaskCheckItemApplicationServiceTest {
     }
 
     @Test
-    void shouldSyncNewTemplateWithoutLosingSavedResultsOrMatchingNames() {
+    void shouldKeepExistingSnapshotWhenTemplateChanges() {
         when(taskMapper.findById(1001L)).thenReturn(task(TaskStatus.MUTUAL_CHECK_REVIEWING));
         TaskCheckItemRecord category = item(41L, 30L);
         category.setParentId(null);
@@ -322,7 +322,7 @@ class TaskCheckItemApplicationServiceTest {
         saved.setComment("原有意见");
         TaskCheckItemRecord obsolete = item(52L, 32L);
         obsolete.setStatus("PENDING");
-        when(taskCheckItemMapper.findByTaskId(1001L)).thenReturn(List.of(category, saved, obsolete));
+        when(taskCheckItemMapper.findByScene(1001L, "PCB")).thenReturn(List.of(category, saved, obsolete));
         when(templateMapper.findSnapshotByIds(List.of(30L, 31L, 32L))).thenReturn(List.of(template(30L, "旧类"), template(31L, "同名检查"), template(32L, "过期项")));
         CheckItemTemplateRecord newRoot = template(100L, "新模板");
         newRoot.setParentId(null);
@@ -333,12 +333,8 @@ class TaskCheckItemApplicationServiceTest {
         when(templateMapper.findEnabledByReviewType("PCB")).thenReturn(List.of(newItem, newCategory, newRoot));
         when(taskCheckItemMapper.nextId()).thenReturn(200L, 201L);
         service.list(1001L, null);
-        verify(taskCheckItemMapper).deleteUnfilledSnapshot(1001L, 52L);
-        verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 51L);
-        verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(1001L, 41L);
-        verify(taskCheckItemMapper).insert(argThat(record -> Long.valueOf(200L).equals(record.getId())
-                && Long.valueOf(101L).equals(record.getItemId()) && record.getParentId() == null && record.getCheckResult() == null));
-        verify(taskCheckItemMapper, times(1)).insert(any(TaskCheckItemRecord.class));
+        verify(taskCheckItemMapper, never()).insert(any());
+        verify(taskCheckItemMapper, never()).deleteUnfilledSnapshot(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
         assertThat(saved.getComment()).isEqualTo("原有意见");
         assertThat(saved.getCheckResult()).isEqualTo("FAIL");
     }
@@ -361,6 +357,7 @@ class TaskCheckItemApplicationServiceTest {
 
     private TaskCheckItemRecord item(long id, long itemId) {
         TaskCheckItemRecord record = new TaskCheckItemRecord();
+        record.setCheckScene(com.bms.review.domain.CheckScene.PCB);
         record.setId(id);
         record.setItemId(itemId);
         record.setTaskId(1001L);
