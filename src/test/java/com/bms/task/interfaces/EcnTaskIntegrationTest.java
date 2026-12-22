@@ -270,7 +270,7 @@ class EcnTaskIntegrationTest {
         file.setFileName("design.zip"); file.setFileFormat("zip"); file.setLatest(true); file.setFileSize(10L);
         file.setMd5("test"); file.setResourcePath("resource/design.zip"); file.setUploadedByEmployeeNo("BMS010");
         files.insert(file);
-        request.putArray("files").add(file.getId());
+        request.putArray("files").add(file.getFileId());
         return request;
     }
 

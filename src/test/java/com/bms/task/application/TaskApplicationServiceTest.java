@@ -339,7 +339,7 @@ class TaskApplicationServiceTest {
         when(taskMapper.updateBasicInfo(any())).thenReturn(1);
 
         assertThatThrownBy(() -> service.updateTaskBasicInfo(101L,
-                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of(101L), null, null, null, null, null, null, null), DESIGNER_NO))
+                new TaskApplicationService.UpdateTaskCommand("PRJ-NEW", "新项目", List.of("00000000-0000-0000-0000-000000000101"), null, null, null, null, null, null, null), DESIGNER_NO))
                 .hasMessageContaining("进行中的任务请先撤回");
         verifyNoInteractions(fileApplicationService, reviewMailNotificationApplicationService);
     }

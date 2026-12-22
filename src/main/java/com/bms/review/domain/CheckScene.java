@@ -12,8 +12,16 @@ public enum CheckScene {
         };
     }
 
+    public static CheckScene fromCode(String code) {
+        if (code == null || code.isBlank()) {
+            return null;
+        }
+        String value = code.trim();
+        return "HARDWARE".equals(value) ? SCHEMATIC : valueOf(value);
+    }
+
     public static CheckScene forReviewRole(ReviewRole reviewRole) {
-        return reviewRole == ReviewRole.HARDWARE ? SCHEMATIC : valueOf(reviewRole.name());
+        return fromCode(reviewRole.name());
     }
 
     public String displayName() {
