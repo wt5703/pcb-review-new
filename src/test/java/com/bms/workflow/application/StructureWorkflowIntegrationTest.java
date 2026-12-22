@@ -237,7 +237,7 @@ class StructureWorkflowIntegrationTest {
         upload(FileCategory.STRUCTURE,DESIGNER); upload(FileCategory.STRUCTURE_EXPERT,ENGINEER); completeStructureFinal();
         assertWaitingForDesigner();
         long oldSelf=items.findByScene(TASK,"STRUCTURE_SELF").stream().filter(i->i.getCheckResult()!=null).findFirst().orElseThrow().getId();
-        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新检查",true,CHECKER);
+        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新检查",CHECKER);
         upload(FileCategory.STRUCTURE, DESIGNER);
         workflow.transition(TASK,new WorkflowApplicationService.TransitionBatchCommand(List.of(),null,List.of()),DESIGNER);
         assertThat(branches.find(TASK,"STRUCTURE").getRoundNo()).isEqualTo(2);
@@ -401,7 +401,7 @@ class StructureWorkflowIntegrationTest {
         var submitted=fileMapper.findLatestByTaskIdAndCategory(TASK,"STRUCTURE_EXPERT").get(0);
         completeStructureInitial();
         assertThatThrownBy(()->files.unbindFile(TASK,submitted.getFileId(),ENGINEER)).isInstanceOf(BusinessException.class);
-        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",true,LEADER);
+        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",LEADER);
         upload(FileCategory.STRUCTURE, DESIGNER);
         workflow.transition(TASK, new WorkflowApplicationService.TransitionBatchCommand(List.of(WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW), "开启", List.of(), List.of()), DESIGNER);
         assertThatThrownBy(()->files.unbindFile(TASK,submitted.getFileId(),ENGINEER)).isInstanceOf(BusinessException.class);
@@ -621,7 +621,7 @@ class StructureWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.data.mutualCheckReviewers.STRUCTURE[0].employeeNo").value(CHECKER));
         mvc.perform(get("/tasks/my").header("userId",DESIGNER)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers.STRUCTURE[0].employeeNo").value(CHECKER));
-        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",true,ENGINEER);
+        workflow.returnTo(TASK,TaskStatus.PCB_EXPERT_REVIEWING,"重新评审",ENGINEER);
         mvc.perform(get("/tasks").param("taskId",String.valueOf(TASK))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].mutualCheckReviewers.length()").value(1)).andExpect(jsonPath("$.data.items[0].mutualCheckReviewers.PCB[0].employeeNo").value("BMS003"));
     }

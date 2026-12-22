@@ -47,7 +47,9 @@ public final class ReviewTask {
         this.designName = requireText(designName, "设计名称不能为空");
         this.pcbType = pcbType;
         this.expectedCompletedDate = Objects.requireNonNull(expectedCompletedDate, "期望完成日期不能为空");
-        this.expertLeaderEmployeeNo = requireText(expertLeaderEmployeeNo, "组长工号不能为空");
+        this.expertLeaderEmployeeNo = reviewType.workflowType(reviewOptions.ecnReviewType()) == ReviewType.PCB
+                ? (expertLeaderEmployeeNo == null || expertLeaderEmployeeNo.isBlank() ? this.designerEmployeeNo : expertLeaderEmployeeNo)
+                : requireText(expertLeaderEmployeeNo, "组长工号不能为空");
         this.expertLeaderName = expertLeaderName;
         this.reviewRoles = List.copyOf(Objects.requireNonNull(reviewRoles));
         if (this.reviewRoles.isEmpty()) { throw new IllegalArgumentException("评审角色不能为空"); }

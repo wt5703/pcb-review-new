@@ -110,7 +110,7 @@ public class WorkflowController {
     }
 
     @PostMapping(value = "/tasks/{taskId}/workflow/return", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "退回评审任务", description = "退回到 return-targets 返回的节点。工艺结构阶段用 structureReturn 指定重走结构或工艺评审。")
+    @Operation(summary = "退回评审任务", description = "退回到 return-targets 返回的节点。工艺结构阶段按操作人身份推导退回分支，显式指定 reviewRole 时优先使用。")
     ApiResponse<WorkflowApplicationService.WorkflowView> returnTo(@PathVariable long taskId,
             @Valid @RequestBody ReturnTaskRequest request, @NotBlank @RequestHeader("userId") String employeeNo,
             HttpServletRequest servletRequest) {
@@ -183,8 +183,8 @@ public class WorkflowController {
             @NotNull TaskStatus targetStatus,
             @Schema(description = "退回原因，最多 2000 字符", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotBlank @Size(max = 2000) String reason,
-            @Schema(description = "工艺结构阶段的退回分支：true 为结构，false 为工艺，默认 false") boolean structureReturn,
-            @Schema(description = "同一操作者兼任多个首轮评审专业时，传本次驳回的专业") com.bms.review.domain.ReviewRole reviewRole) { }
+            @Schema(description = "旧版兼容参数：true 为结构，false 为工艺；省略时自动推导", deprecated = true) Boolean structureReturn,
+            @Schema(description = "本次驳回的专业；工艺结构阶段可指定 PROCESS 或 STRUCTURE，优先于旧参数和身份推导") com.bms.review.domain.ReviewRole reviewRole) { }
 
 }
 

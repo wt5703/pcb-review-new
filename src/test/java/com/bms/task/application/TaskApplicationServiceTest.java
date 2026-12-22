@@ -387,7 +387,7 @@ class TaskApplicationServiceTest {
         record.setDesignName("设计名称");
         record.setPcbType(id == 2L ? null : "BMU");
         record.setExpectedCompletedDate(LocalDate.of(2026, 10, 1));
-        record.setExpertLeaderEmployeeNo(LEADER_NO);
+        record.setExpertLeaderEmployeeNo(null);
         record.setExpertLeaderName("组长");
         record.setReviewRoles("PCB");
         record.setReviewerAssignments("PCB:BMS011");
