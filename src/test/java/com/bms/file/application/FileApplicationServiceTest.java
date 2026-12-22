@@ -78,10 +78,10 @@ class FileApplicationServiceTest {
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
         when(resourceServiceClient.download("BMS.pcb", "mock-file-1")).thenReturn(new byte[] { 1 });
 
-        FileApplicationService.DownloadContent download = service.downloadFile(101L, "20");
+        FileApplicationService.DownloadContent download = service.downloadFile("101", "20");
 
         assertThat(download.fileName()).isEqualTo("BMS.pcb");
-        assertThat(service.downloadFile(101L, "21").content()).containsExactly((byte) 1);
+        assertThat(service.downloadFile("101", "21").content()).containsExactly((byte) 1);
     }
 
     @Test
@@ -113,9 +113,9 @@ class FileApplicationServiceTest {
         pending.setFileSize(100L); pending.setMd5("md5-a"); pending.setResourcePath("/company/BMS.pcb"); pending.setUploadedByEmployeeNo("10");
         pending.setTaskId(1L);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
-        when(fileMapper.findById(101L)).thenReturn(pending);
+        when(fileMapper.findByFileId(fileId)).thenReturn(pending);
 
-        assertThat(service.bindPendingInitialFiles(1L, java.util.List.of(101L), "10"))
+        assertThat(service.bindPendingInitialFiles(1L, java.util.List.of(fileId), "10"))
                 .singleElement()
                 .satisfies(file -> assertThat(file.fileId()).isEqualTo(fileId));
     }
@@ -160,12 +160,12 @@ class FileApplicationServiceTest {
         d.setTaskId(null);
         d.setLatest(false);
         when(taskMapper.findById(1L)).thenReturn(taskRecord());
-        when(fileMapper.findById(102L)).thenReturn(b);
-        when(fileMapper.findById(103L)).thenReturn(c);
-        when(fileMapper.findById(104L)).thenReturn(d);
+        when(fileMapper.findByFileId(b.getFileId())).thenReturn(b);
+        when(fileMapper.findByFileId(c.getFileId())).thenReturn(c);
+        when(fileMapper.findByFileId(d.getFileId())).thenReturn(d);
         when(fileMapper.bindToTask(d)).thenReturn(1);
 
-        assertThat(service.replaceInitialFiles(1L, List.of(102L, 103L, 104L), "10"))
+        assertThat(service.replaceInitialFiles(1L, List.of(b.getFileId(), c.getFileId(), d.getFileId()), "10"))
                 .extracting(FileApplicationService.FileView::id)
                 .containsExactly(102L, 103L, 104L);
 
@@ -186,7 +186,7 @@ class FileApplicationServiceTest {
         record.setFileName("BMS.pcb");
         record.setFileSize(100L);
         record.setMd5(md5);
-        record.setFileId("mock-file-1");
+        record.setFileId(new java.util.UUID(0L, id).toString());
         record.setResourcePath("mock-file-1");
         record.setLatest(true);
         record.setUploadedByEmployeeNo("10");

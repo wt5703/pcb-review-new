@@ -68,7 +68,7 @@ class CheckItemOpinionIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"MAIN", "EXPERT_REVIEW", "HARDWARE", "PLANNING"})
+    @ValueSource(strings = {"MAIN", "EXPERT_REVIEW", "PLANNING"})
     void rejectsUnsupportedReviewRolesWhenQueryingCheckItems(String reviewRole) throws Exception {
         mockMvc.perform(get("/tasks/8501/check-items").param("reviewRole", reviewRole))
                 .andExpect(status().isBadRequest());
@@ -86,7 +86,7 @@ class CheckItemOpinionIntegrationTest {
                         .content("{\"topLevelCheckItemId\":9000,\"reviewType\":\"PCB\",\"categoryName\":\"集成测试类别\",\"items\":[{\"itemName\":\"线距检查\"}]}"))
                 .andExpect(status().isOk());
 
-        String itemsResponse = mockMvc.perform(get("/tasks/{taskId}/check-items", taskId)
+        String itemsResponse = mockMvc.perform(get("/tasks/{taskId}/check-items", taskId).param("reviewRole", "  ")
                         .header("userId", "BMS020")
                 .header("userName", "测试用户"))
                 .andExpect(status().isOk())

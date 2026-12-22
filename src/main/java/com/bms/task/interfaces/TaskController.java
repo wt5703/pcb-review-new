@@ -127,7 +127,7 @@ public class TaskController {
     }
 
     @PutMapping("/{taskId}")
-    @Operation(summary = "修改任务并发起评审", description = "仅设计者可修改草稿或待发起任务并发起与创建相同的流程；进行中任务须先撤回。files 为更新后的初始文件主键 ID 列表。待发起任务专家分配不变时不重复发邮件，变更时通知新分配人员并说明任务撤回后重新发起。")
+    @Operation(summary = "修改任务并发起评审", description = "仅设计者可修改草稿或待发起任务并发起与创建相同的流程；进行中任务须先撤回。files 为更新后的初始文件 UUID 列表。待发起任务专家分配不变时不重复发邮件，变更时通知新分配人员并说明任务撤回后重新发起。")
     ApiResponse<TaskApplicationService.TaskView> updateBasicInfo(@PathVariable long taskId,
                                                                   @Valid @RequestBody UpdateTaskRequest request,
                                                                   @NotBlank @RequestHeader("userId") String employeeNo,
@@ -181,7 +181,7 @@ public class TaskController {
      * 将页面表单转换为任务命令，并根据入口决定“只保存草稿”还是“保存后立即提交”。
      */
     private TaskApplicationService.TaskView saveTaskForm(Long taskId, CreateTaskRequest request, boolean submitAfterSave, String employeeNo, String userName) {
-        List<Long> pendingFileIds = extractPendingFileIds(request.files());
+        List<String> pendingFileIds = extractPendingFileIds(request.files());
         TaskApplicationService.CreateTaskCommand command = toTaskCommand(request, employeeNo, userName);
         if (taskId == null) {
             return taskService.saveNewTask(command, pendingFileIds, submitAfterSave, employeeNo);
@@ -189,7 +189,7 @@ public class TaskController {
         return taskService.saveExistingTask(taskId, command, pendingFileIds, submitAfterSave, employeeNo);
     }
 
-    private List<Long> extractPendingFileIds(List<Long> files) {
+    private List<String> extractPendingFileIds(List<String> files) {
         if (files == null) {
             return List.of();
         }
@@ -251,7 +251,7 @@ public class TaskController {
             @Schema(description = "评审角色，可多选；PCB 仅支持硬件、EMC、PCB、工艺、结构，原理图仅支持硬件、EMC", requiredMode = Schema.RequiredMode.REQUIRED) List<ReviewRole> reviewRoles,
             @Schema(description = "创建时分配的白名单专家；原理图只需分配 EMC 评审专家，硬件评审专家由硬件部开发经理在互检结束后分配") List<@Valid ReviewerAssignmentRequest> reviewerAssignments,
             @Schema(description = "评审描述，非必填；支持 HTML 富文本字符串，包括段落、样式、链接及图片 URL。后端原样保存并返回；请通过 JSON 序列化传递字符串，不传编辑器 JSON 对象", example = "<p>请重点检查<strong>电源布局</strong>。</p>") String reviewDescription,
-            @Schema(description = "上传响应中的 taskFileId 列表，对应 review_file.id，不能重复") List<@NotNull @jakarta.validation.constraints.Positive Long> files,
+            @Schema(description = "上传响应中的文件 UUID 列表，对应 review_file.file_id，不能重复") List<@NotBlank String> files,
             @Schema(description = "ECN 实际复用的评审流程：PCB 或 SCHEMATIC；提交 ECN 时必填，普通任务不传") ReviewType ecnReviewType,
             @Schema(description = "ECN 变更原因字典 PCB-CHANGE-REASON 的编码，提交 ECN 时必填") String changeReason,
             @Schema(description = "按评审角色分组的任务邮件抄送人员") List<@NotNull @Valid CcRecipientRequest> ccRecipients) { }
@@ -272,7 +272,7 @@ public class TaskController {
     record UpdateTaskRequest(
             @Schema(description = "项目编号，可为空") String projectNo,
             @Schema(description = "项目名称，可为空") String projectName,
-            @Schema(description = "更新后的初始文件主键 ID 列表，可包含当前任务旧文件及新上传文件；为空时保留现有文件") List<@NotNull @jakarta.validation.constraints.Positive Long> files,
+            @Schema(description = "更新后的初始文件 UUID 列表，对应 review_file.file_id，可包含当前任务旧文件及新上传文件；为空时保留现有文件") List<@NotBlank String> files,
             @Schema(description = "评审角色，不传保留原值") List<ReviewRole> reviewRoles,
             @Schema(description = "专家分配，不传保留原值") List<@Valid ReviewerAssignmentRequest> reviewerAssignments,
             @Schema(description = "专家组长或硬件部开发经理工号，不传保留原值") String expertLeaderEmployeeNo,

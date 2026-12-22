@@ -3,7 +3,6 @@ package com.bms.notification.application;
 import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
-import com.bms.identity.domain.SystemRole;
 import com.bms.notification.domain.MailMessage;
 import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.bms.notification.infrastructure.OutboxEventRecord;
@@ -168,21 +167,6 @@ public class ReviewMailNotificationApplicationService {
         String content = mailTemplateService.render(type, templateVariables);
         MailMessage message = new MailMessage(type.name(), taskName, content, recipients, carbonCopies(type, taskRoles, options, recipients), attachments);
         enqueueMessage("REVIEW_TASK", taskId, message);
-    }
-
-    public void enqueuePcbScrap(long taskId, String materialNo, String pendingStep, List<String> employeeNos) {
-        if (!mailEnabled) return;
-        var to = recipientsForEmployeeNos(employeeNos);
-        var cc = new LinkedHashMap<String, MailMessage.MailRecipient>();
-        whitelistMapper.findActiveWithSystemRoles().stream()
-                .filter(person -> java.util.Arrays.stream(person.getRoles().split(",")).map(String::trim)
-                        .anyMatch(SystemRole.PCB_SCRAP_LEADER.code()::equals))
-                .forEach(person -> addRecipient(cc, person));
-        to.keySet().forEach(cc::remove);
-        String subject = "PCB 报废 #" + taskId + " · " + pendingStep;
-        String content = subject + "\nPCB 物料号：" + materialNo + "\n请在 PCB 评审平台查看任务详情。";
-        enqueueMessage("PCB_SCRAP_TASK", taskId, new MailMessage("PCB_SCRAP_TASK", subject, content,
-                List.copyOf(to.values()), List.copyOf(cc.values()), List.of()));
     }
 
     private void enqueueMessage(String aggregateType, long taskId, MailMessage message) {

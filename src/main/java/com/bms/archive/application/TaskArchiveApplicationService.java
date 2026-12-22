@@ -77,7 +77,7 @@ public class TaskArchiveApplicationService {
         return new StageFileView(file.getId(), file.getUploadedStage() == null ? null : stageNameForStatus(file.getUploadedStage()), file.getFileCategory(), file.getFileName(),
                 file.getUploadedByEmployeeNo(), displayName(file.getUploadedByEmployeeNo()), file.getUploadedAt(),
                 file.getResourcePath(), file.getFileFormat(), file.getFileSize(), file.getMd5(),
-                "/leapmotor/pcb_review/files/download?fileId=" + file.getId());
+                "/leapmotor/pcb_review/files/download?fileId=" + (file.getFileId() == null ? file.getId() : file.getFileId()));
     }
 
     private FlowNodeView toFlowNode(TaskFlowRecord flow) {

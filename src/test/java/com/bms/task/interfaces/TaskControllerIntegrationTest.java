@@ -47,7 +47,7 @@ class TaskControllerIntegrationTest {
         request.putArray("reviewRoles").add("PCB");
         request.putArray("reviewerAssignments").addObject().put("reviewRole", "PCB")
                 .putArray("reviewerEmployeeNos").add("BMS003");
-        request.putArray("files").add(reviewFileMapper.findByFileId(fileId).getId());
+        request.putArray("files").add(fileId);
         String html = "<p><strong>检查电源与信号</strong>，版本 A&amp;B</p>\n".repeat(1500)
                 + "<a href=\"https://example.com/spec?a=1&amp;b=2\">规范</a>"
                 + "<img src=\"/files/example.png\" alt=\"示意图\" style=\"width:100px\">";

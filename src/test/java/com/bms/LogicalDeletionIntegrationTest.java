@@ -44,7 +44,7 @@ class LogicalDeletionIntegrationTest {
     @Test
     void everyBusinessTableHasNonNullZeroDefaultDeletionStatus() {
         var tables = jdbc.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'", String.class);
-        assertThat(tables).hasSize(17);
+        assertThat(tables).hasSize(15);
         for (String table : tables) {
             var columns = jdbc.queryForList("SELECT column_default, is_nullable, data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='delete_status'", table);
             assertThat(columns).as(table).hasSize(1);

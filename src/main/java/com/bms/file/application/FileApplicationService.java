@@ -55,17 +55,17 @@ public class FileApplicationService {
      * @description 将创建任务前上传的多个文件主键 ID 绑定至任务；未绑定文件同样保存于 review_file，taskId 为空表示尚未关联任务。
      */
     @Transactional
-    public List<FileView> bindPendingInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
+    public List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
         return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, false);
     }
 
     /** 管理员编辑已完成任务时绑定预上传的初始文件。 */
     @Transactional
-    public List<FileView> bindPendingInitialFilesForAdmin(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
+    public List<FileView> bindPendingInitialFilesForAdmin(long taskId, List<String> fileIds, String operatorEmployeeNo) {
         return bindPendingInitialFiles(taskId, fileIds, operatorEmployeeNo, true);
     }
 
-    private List<FileView> bindPendingInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo, boolean admin) {
+    private List<FileView> bindPendingInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo, boolean admin) {
         if (fileIds == null || fileIds.isEmpty()) {
             return List.of();
         }
@@ -74,14 +74,13 @@ public class FileApplicationService {
         if (!admin) requireTaskAccess(taskId, operatorEmployeeNo, initialCategory, true);
         java.util.Set<Long> requestFileIds = new java.util.LinkedHashSet<>();
         List<FileView> result = new ArrayList<>();
-        for (Long fileId : fileIds) {
-            if (fileId == null || fileId <= 0 || !requestFileIds.add(fileId)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "初始文件主键 ID 必须为正整数且不能重复");
-            }
-            ReviewFileRecord pending = fileMapper.findById(fileId);
+        for (String fileId : fileIds) {
+            ReviewFileRecord pending = findFileReference(fileId);
             if (pending == null || !initialCategory.name().equals(pending.getFileCategory())) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "初始文件主键 ID 不存在或不可用于创建任务");
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "初始文件不存在或不可用于创建任务");
             }
+            if (!requestFileIds.add(pending.getId()))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "初始文件不能重复");
             if (pending.getTaskId() != null) {
                 // 编辑草稿时，前端会连同已回显文件一起提交。该文件已绑定到当前任务即视为幂等成功，
                 // 直接返回既有记录，既不重复更新，也不再创建任何文件关联。
@@ -109,7 +108,7 @@ public class FileApplicationService {
      * 按请求中的文件列表更新任务初始文件，保留未选中文件的历史记录。
      */
     @Transactional
-    public List<FileView> replaceInitialFiles(long taskId, List<Long> fileIds, String operatorEmployeeNo) {
+    public List<FileView> replaceInitialFiles(long taskId, List<String> fileIds, String operatorEmployeeNo) {
         if (fileIds == null || fileIds.isEmpty()) {
             return List.of();
         }
@@ -118,13 +117,13 @@ public class FileApplicationService {
         requireTaskAccess(taskId, operatorEmployeeNo, category, true);
         java.util.Set<Long> requestedFileIds = new java.util.LinkedHashSet<>();
         List<ReviewFileRecord> requestedFiles = new ArrayList<>();
-        for (Long fileId : fileIds) {
-            if (fileId == null || fileId <= 0 || !requestedFileIds.add(fileId)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "重新上传的文件主键 ID 必须为正整数且不能重复");
-            }
-            ReviewFileRecord file = fileMapper.findById(fileId);
+        for (String fileId : fileIds) {
+            ReviewFileRecord file = findFileReference(fileId);
             if (file == null || !category.name().equals(file.getFileCategory())) {
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "重新上传的文件主键 ID 不存在或文件类型不匹配");
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "初始文件不存在或文件类型不匹配");
+            }
+            if (!requestedFileIds.add(file.getId())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "初始文件不能重复");
             }
             if (file.getTaskId() != null && !file.getTaskId().equals(taskId)) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该文件已绑定到其他任务，不能重复关联");
@@ -302,8 +301,8 @@ public class FileApplicationService {
     /**
      * 按文件主键下载。任务归属由文件记录决定，调用方不需要、也不能重复传 taskId。
      */
-    public DownloadContent downloadFile(long fileId, String operatorEmployeeNo) {
-        ReviewFileRecord file = fileMapper.findById(fileId);
+    public DownloadContent downloadFile(String fileId, String operatorEmployeeNo) {
+        ReviewFileRecord file = findFileReference(fileId);
         if (file == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "文件不存在");
         }
@@ -432,6 +431,18 @@ public class FileApplicationService {
     private String fileFormat(String fileName) {
         int separator = fileName == null ? -1 : fileName.lastIndexOf('.');
         return separator < 0 || separator == fileName.length() - 1 ? "" : fileName.substring(separator + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private ReviewFileRecord findFileReference(String fileId) {
+        // 兼容旧版前端以及历史归档链接使用的数字主键。
+        if (fileId != null && fileId.matches("[0-9]+")) {
+            try {
+                return fileMapper.findById(Long.parseLong(fileId));
+            } catch (NumberFormatException exception) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件标识无效");
+            }
+        }
+        return fileMapper.findByFileId(requireFileUuid(fileId));
     }
 
     private String requireFileUuid(String fileId) {

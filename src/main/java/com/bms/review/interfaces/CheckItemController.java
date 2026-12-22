@@ -58,12 +58,12 @@ public class CheckItemController {
             @PathVariable long taskId,
             @Parameter(description = """
                     按检查单类型查询该任务的共享检查单。省略时返回主互检单。
-                    PCB：PCB；SCHEMATIC：硬件（原理图）；EMC：EMC。
+                    PCB：PCB；SCHEMATIC：硬件（原理图），也可传 HARDWARE；EMC：EMC。
                     PROCESS：工艺自检；STRUCTURE：结构互检；STRUCTURE_SELF：结构自检单。
                     """, example = "STRUCTURE_SELF")
-            @RequestParam(required = false) CheckScene reviewRole,
+            @RequestParam(required = false) String reviewRole,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(taskCheckItemApplicationService.list(taskId, reviewRole), traceId(servletRequest));
+        return ApiResponse.ok(taskCheckItemApplicationService.list(taskId, CheckScene.fromCode(reviewRole)), traceId(servletRequest));
     }
 
     @PutMapping("/{itemId}")

@@ -305,6 +305,9 @@ class OpinionClassificationIntegrationTest {
         tasks.insert(task());
         template(ReviewRole.HARDWARE, 19700L);
         long itemId = expertItem(ReviewRole.HARDWARE);
+        mvc.perform(get("/tasks/{id}/check-items", TASK).param("reviewRole", "HARDWARE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].items[0].items[0].id").value(itemId));
         String payload = "{\"reviewRole\":\"HARDWARE\",\"opinionType\":\"MUTUAL_CHECK_ITEM\",\"sourceItemId\":"
                 + itemId + ",\"comment\":\"检查连接器\"";
         var request = post("/tasks/{id}/opinions", TASK).header("userId", reviewer(ReviewRole.HARDWARE))

@@ -39,8 +39,8 @@ class GroupedFileUploadIntegrationTest {
         var uploaded = mvc.perform(multipart("/files/upload").file(file("file", "initial.pcb"))
                         .param("fileCategory", "PCB").header("userId", "BMS010"))
                 .andExpect(status().isOk()).andReturn();
-        String id = json.readTree(uploaded.getResponse().getContentAsByteArray()).at("/data/taskFileId").asText();
-        assertThat(files.findById(Long.parseLong(id)).getTaskId()).isNull();
+        String id = json.readTree(uploaded.getResponse().getContentAsByteArray()).at("/data/fileId").asText();
+        assertThat(files.findByFileId(id).getTaskId()).isNull();
         mvc.perform(post("/files/download").param("fileId", id).header("userId", "BMS010"))
                 .andExpect(status().isOk()).andExpect(header().string("Content-Disposition",
                         org.hamcrest.Matchers.containsString("initial.pcb")));
