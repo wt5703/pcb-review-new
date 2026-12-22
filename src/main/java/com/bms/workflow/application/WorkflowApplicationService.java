@@ -43,12 +43,6 @@ import java.util.Set;
 public class WorkflowApplicationService {
     private final com.bms.workflow.application.StructureWorkflowApplicationService branches;
 
-    private static final List<TaskStatus> PCB_FLOW = List.of(TaskStatus.PENDING_INITIATION,
-            TaskStatus.PCB_EXPERT_REVIEWING, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
-            TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, TaskStatus.MUTUAL_CHECK_REVIEWING, TaskStatus.PENDING_FINISH);
-    private static final List<TaskStatus> SCHEMATIC_FLOW = List.of(TaskStatus.PENDING_INITIATION,
-            TaskStatus.MUTUAL_CHECK_PENDING_ASSIGNMENT, TaskStatus.MUTUAL_CHECK_REVIEWING,
-            TaskStatus.SCHEMATIC_EXPERT_PENDING_ASSIGNMENT, TaskStatus.SCHEMATIC_REVIEWING, TaskStatus.PENDING_FINISH);
     private static final Set<ReviewRole> SCHEMATIC_MANAGER_ASSIGNED_ROLES =
             Set.of(ReviewRole.HARDWARE);
     private final ReviewTaskMapper taskMapper;
@@ -196,15 +190,12 @@ public class WorkflowApplicationService {
     /**
      * 按任务类型和当前节点退回，重建待办并保留原有文件、意见和历史日志。
      */
-    private ReviewRole resolveReturnBranch(ReviewTaskRecord task, String operator, ReviewRole explicitRole, Boolean legacyStructureReturn) {
+    private ReviewRole resolveReturnBranch(ReviewTaskRecord task, String operator, ReviewRole explicitRole) {
         if (explicitRole != null) {
             if (explicitRole != ReviewRole.PROCESS && explicitRole != ReviewRole.STRUCTURE) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退回分支只能是工艺或结构");
             }
             return explicitRole;
-        }
-        if (legacyStructureReturn != null) {
-            return legacyStructureReturn ? ReviewRole.STRUCTURE : ReviewRole.PROCESS;
         }
         var structure = branches.find(task.getId(), "STRUCTURE");
         boolean structuralParticipant = structure != null && (operator.equals(structure.getEngineerEmployeeNo())
@@ -222,16 +213,11 @@ public class WorkflowApplicationService {
 
     @Transactional
     public WorkflowView returnTo(long taskId, TaskStatus target, String reason, String operatorEmployeeNo) {
-        return returnTo(taskId, target, reason, null, operatorEmployeeNo);
+        return returnTo(taskId, target, reason, operatorEmployeeNo, null);
     }
 
     @Transactional
-    public WorkflowView returnTo(long taskId, TaskStatus target, String reason, Boolean structureReturn, String operatorEmployeeNo) {
-        return returnTo(taskId, target, reason, structureReturn, operatorEmployeeNo, null);
-    }
-
-    @Transactional
-    public WorkflowView returnTo(long taskId, TaskStatus target, String reason, Boolean structureReturn,
+    public WorkflowView returnTo(long taskId, TaskStatus target, String reason,
                                  String operatorEmployeeNo, ReviewRole reviewRole) {
         ReviewTaskRecord task = requireTaskForControl(taskId, reason);
         requireReturnPermission(task, operatorEmployeeNo);
@@ -242,12 +228,11 @@ public class WorkflowApplicationService {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "当前阶段不支持退回至所选节点");
         }
         if (target == TaskStatus.PCB_EXPERT_REVIEWING) {
-            ReviewRole role = resolveReturnBranch(task, operatorEmployeeNo, reviewRole, structureReturn);
+            ReviewRole role = resolveReturnBranch(task, operatorEmployeeNo, reviewRole);
             String current = branches.prepareSelectiveReturn(task, role);
             return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo,
                     List.of(task.getDesignerEmployeeNo()), role, current);
         }
-        if (Boolean.TRUE.equals(structureReturn)) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "仅工艺结构评审阶段支持结构分支退回");
         if (target == TaskStatus.MUTUAL_CHECK_REVIEWING || target == TaskStatus.PENDING_INITIATION && task.workflowReviewType() == ReviewType.SCHEMATIC) {
             checkItemApplicationService.resetMutualReview(taskId);
         }
@@ -270,26 +255,6 @@ public class WorkflowApplicationService {
             current = reviewRole != null ? reviewRole.displayName() : roles.isEmpty() ? "任务退回" : roles.get(0).displayName();
         }
         return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo, next, null, current);
-    }
-
-    /** 管理员专用：允许将已完成任务退回到当前评审流程的前序节点。 */
-    @Transactional
-    public WorkflowView adminReturnTo(long taskId, TaskStatus target, String reason, String operatorEmployeeNo) {
-        if (!reviewerWhitelistApplicationService.hasSystemRole(operatorEmployeeNo, SystemRole.ADMIN)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "仅 ADMIN 角色可以编辑或退回已完成流程");
-        }
-        if (reason == null || reason.isBlank() || reason.length() > 2000) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "操作原因必填且不能超过 2000 字符");
-        }
-        taskMapper.lockById(taskId);
-        ReviewTaskRecord task = requireTask(taskId);
-        if (TaskStatus.valueOf(task.getStatus()) != TaskStatus.FINISHED) {
-            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅已完成任务支持管理员退回");
-        }
-        if (target == null || !adminReturnTargets(task).contains(target)) {
-            throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "仅可退回当前评审流程中的前序节点");
-        }
-        return persistTaskControl(task, WorkflowAction.RETURN, target, reason, operatorEmployeeNo, reviewersForReturn(task, target));
     }
 
     /**
@@ -332,16 +297,6 @@ public class WorkflowApplicationService {
         WorkflowRecordTargets.snapshot(record, mutual ? mutualName(task) : event.reviewRole().displayName(),
                 "评审通过", pending);
         flowMapper.insert(record);
-    }
-
-    /**
-     * 管理员退回仅适用于已结束任务，候选为该流程的全部前序节点。
-     */
-    private List<TaskStatus> adminReturnTargets(ReviewTaskRecord task) {
-        List<TaskStatus> flow = task.workflowReviewType() == ReviewType.PCB ? PCB_FLOW : SCHEMATIC_FLOW;
-        return flow.stream()
-                .filter(s->s!=TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
-                        || branches.selected(task,ReviewRole.PROCESS) || branches.selected(task,ReviewRole.STRUCTURE)).toList();
     }
 
     /**

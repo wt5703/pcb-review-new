@@ -114,16 +114,7 @@ public class WorkflowController {
     ApiResponse<WorkflowApplicationService.WorkflowView> returnTo(@PathVariable long taskId,
             @Valid @RequestBody ReturnTaskRequest request, @NotBlank @RequestHeader("userId") String employeeNo,
             HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), request.structureReturn(), employeeNo, request.reviewRole()),
-                traceId(servletRequest));
-    }
-
-    @PostMapping(value = "/tasks/{taskId}/workflow/admin-return", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "管理员退回已完成任务", description = "仅具备 ADMIN 角色的用户可以将已完成的评审任务退回到当前流程的前序节点。退回原因必填，退回后按目标节点重新生成待办并保留原有历史记录。")
-    ApiResponse<WorkflowApplicationService.WorkflowView> adminReturnTo(@PathVariable long taskId,
-            @Valid @RequestBody ReturnTaskRequest request, @NotBlank @RequestHeader("userId") String employeeNo,
-            HttpServletRequest servletRequest) {
-        return ApiResponse.ok(workflowApplicationService.adminReturnTo(taskId, request.targetStatus(), request.reason(), employeeNo),
+        return ApiResponse.ok(workflowApplicationService.returnTo(taskId, request.targetStatus(), request.reason(), employeeNo, request.reviewRole()),
                 traceId(servletRequest));
     }
 
@@ -183,7 +174,6 @@ public class WorkflowController {
             @NotNull TaskStatus targetStatus,
             @Schema(description = "退回原因，最多 2000 字符", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotBlank @Size(max = 2000) String reason,
-            @Schema(description = "旧版兼容参数：true 为结构，false 为工艺；省略时自动推导", deprecated = true) Boolean structureReturn,
             @Schema(description = "本次驳回的专业；工艺结构阶段可指定 PROCESS 或 STRUCTURE，优先于旧参数和身份推导") com.bms.review.domain.ReviewRole reviewRole) { }
 
 }

@@ -628,7 +628,7 @@ class StructureWorkflowIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void selectivelyRestartsOnlyTheReturnedBranch(boolean structureReturn) throws Exception {
+    void selectivelyRestartsOnlyTheReturnedBranch(boolean restartStructure) throws Exception {
         start(true, true);
         result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
         complete(PROCESS, ReviewRole.PROCESS);
@@ -639,19 +639,19 @@ class StructureWorkflowIntegrationTest {
         upload(FileCategory.STRUCTURE_EXPERT, ENGINEER);
         completeStructureFinal();
 
-        ReviewRole restarted = structureReturn ? ReviewRole.STRUCTURE : ReviewRole.PROCESS;
-        ReviewRole retained = structureReturn ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
+        ReviewRole restarted = restartStructure ? ReviewRole.STRUCTURE : ReviewRole.PROCESS;
+        ReviewRole retained = restartStructure ? ReviewRole.PROCESS : ReviewRole.STRUCTURE;
         var before = opinionMapper.findSubmissionsByTaskId(TASK);
-        mvc.perform(post("/tasks/{taskId}/workflow/return", TASK).header("userId", ENGINEER)
+        mvc.perform(post("/tasks/{taskId}/workflow/return", TASK).header("userId", restartStructure ? ENGINEER : PROCESS)
                         .contentType("application/json").content("""
-                                {"targetStatus":"PCB_EXPERT_REVIEWING","reason":"重新评审","structureReturn":%s}
-                                """.formatted(structureReturn)))
+                                {"targetStatus":"PCB_EXPERT_REVIEWING","reason":"重新评审"}
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.assignedReviewerEmployeeNos").value(org.hamcrest.Matchers.contains(DESIGNER)));
         assertStatus(restarted.name(), PcbBranchStatus.PENDING_RESTART);
         assertStatus(retained.name(), PcbBranchStatus.FINISHED);
         mvc.perform(get("/tasks/{taskId}", TASK)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.statuses[*].status", org.hamcrest.Matchers.containsInAnyOrder(structureReturn ? "PENDING_RESTART" : "REVIEWING", "FINISHED")))
+                .andExpect(jsonPath("$.data.statuses[*].status", org.hamcrest.Matchers.containsInAnyOrder(restartStructure ? "PENDING_RESTART" : "REVIEWING", "FINISHED")))
                 .andExpect(jsonPath("$.data.statuses[*].branchStatus", org.hamcrest.Matchers.containsInAnyOrder("PENDING_RESTART", "FINISHED")));
         assertThat(todos.list(DESIGNER)).anySatisfy(task -> {
             assertThat(task.id()).isEqualTo(TASK);
@@ -661,13 +661,13 @@ class StructureWorkflowIntegrationTest {
         assertThatThrownBy(() -> workflow.transition(TASK, advance, DESIGNER)).isInstanceOf(BusinessException.class);
         upload(FileCategory.valueOf(restarted.name()), DESIGNER);
         var view = workflow.transition(TASK, advance, DESIGNER);
-        assertThat(view.assignedReviewerEmployeeNos()).containsExactlyElementsOf(structureReturn ? List.of(ENGINEER, DESIGNER) : List.of(PROCESS));
+        assertThat(view.assignedReviewerEmployeeNos()).containsExactlyElementsOf(restartStructure ? List.of(ENGINEER, DESIGNER) : List.of(PROCESS));
         assertStatus(retained.name(), PcbBranchStatus.FINISHED);
         assertThat(branches.find(TASK, retained.name()).getRoundNo()).isEqualTo(1);
         assertThat(branches.find(TASK, restarted.name()).getRoundNo()).isEqualTo(2);
         assertThat(opinionMapper.findSubmissionsByTaskId(TASK)).containsExactlyInAnyOrderElementsOf(before.stream()
                 .filter(s -> s.reviewRole() != restarted).toList());
-        if (structureReturn) {
+        if (restartStructure) {
             structureMutual();
             result(CheckScene.STRUCTURE, CHECKER, CheckResult.PASS);
             complete(CHECKER, ReviewRole.STRUCTURE);
@@ -685,10 +685,9 @@ class StructureWorkflowIntegrationTest {
     }
 
     @Test
-    void readsFinishedTaskWithoutBranchesAndStartsBranchesOnAdminReturn() throws Exception {
+    void readsFinishedTaskWithoutBranches() throws Exception {
         create(true, true);
         jdbc.update("UPDATE review_task SET task_status='FINISHED' WHERE id=?", TASK);
-        jdbc.update("UPDATE reviewer_whitelist SET roles='ADMIN' WHERE employee_no='BMS001'");
         jdbc.update("""
                 INSERT INTO task_flow_record (id,task_id,action_code,action_name,operate_employee_no,from_status,to_status)
                 VALUES (?,?,'FINISH','结束任务','BMS001','PENDING_FINISH','FINISHED')
@@ -701,15 +700,6 @@ class StructureWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.data.flowRecords[0].actionName").value("结束任务"));
         mvc.perform(get("/tasks/{id}/archive", TASK)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.flowNodes").isArray());
-
-        workflow.adminReturnTo(TASK, TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, "重新评审", "BMS001");
-
-        assertStatus("PROCESS", PcbBranchStatus.REVIEWING);
-        assertStatus("STRUCTURE", PcbBranchStatus.SELF_CHECK);
-        assertThat(branches.find(TASK, "STRUCTURE").getRoundNo()).isEqualTo(1);
-        assertThat(opinionMapper.findSubmissionsByTaskId(TASK))
-                .noneMatch(s -> s.matches(TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, ReviewRole.PROCESS, PROCESS));
-        assertThat(todos.list(ENGINEER)).anySatisfy(task -> assertThat(task.actions()).contains(MyTaskAction.REVIEW));
     }
 
     @Test void finishedTasksKeepStructureReviewerEvenWhenWhitelistProfileIsRemoved() throws Exception {
