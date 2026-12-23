@@ -54,21 +54,33 @@ public class StructureWorkflowApplicationService {
         return task.getReviewRoles()!=null && Arrays.asList(task.getReviewRoles().split(",")).contains(role.name());
     }
 
-    public ReviewRole restartingRole(ReviewTaskRecord task) {
-        if (!task.usesPcbBranches() || !TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus())) return null;
-        return branches.findByTaskId(task.getId()).stream().filter(b -> b.getStatus() == PENDING_RESTART)
-                .map(b -> ReviewRole.valueOf(b.getBranchType())).findFirst().orElse(null);
+    public boolean isRestarting(ReviewTaskRecord task) {
+        return task.usesPcbBranches() && TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus())
+                && branches.findByTaskId(task.getId()).stream().anyMatch(b -> b.getStatus() == PENDING_RESTART);
     }
 
-    /** 开启新轮次，仅清理选中分支的评审进度。 */
-    public String prepareSelectiveReturn(ReviewTaskRecord task, ReviewRole role) {
-        require(selected(task, role), "当前任务未选择该评审分支");
-        var branch = find(task.getId(), role.name());
-        require(branch != null, "对应评审分支尚未开启");
-        String current = branchNodeName(branch);
-        resetRound(branch, PENDING_RESTART);
-        opinions.deleteSubmissionsByStage(task.getId(), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING, role);
+    public List<String> restartExperts(ReviewTaskRecord task) {
+        return java.util.stream.Stream.of(ReviewRole.STRUCTURE, ReviewRole.PROCESS)
+                .filter(role -> selected(task, role))
+                .flatMap(role -> assigned(task, role).stream())
+                .distinct().toList();
+    }
+
+    public String prepareReturn(ReviewTaskRecord task, ReviewRole returnedBy) {
+        require(selected(task, returnedBy), "当前任务未选择该评审分支");
+        var source = find(task.getId(), returnedBy.name());
+        require(source != null, "对应评审分支尚未开启");
+        String current = branchNodeName(source);
+        for (var branch : branches.findByTaskId(task.getId())) {
+            if (selected(task, ReviewRole.valueOf(branch.getBranchType()))) resetForRestart(branch);
+        }
         return current;
+    }
+
+    private void resetForRestart(PcbBranchRecord branch) {
+        resetRound(branch, PENDING_RESTART);
+        opinions.deleteSubmissionsByStage(branch.getTaskId(), TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING,
+                ReviewRole.valueOf(branch.getBranchType()));
     }
 
     private void resetRound(PcbBranchRecord branch, PcbBranchStatus status) {
@@ -84,51 +96,41 @@ public class StructureWorkflowApplicationService {
         branches.update(branch);
     }
 
-    public boolean hasRestartFile(ReviewTaskRecord task, ReviewRole role) {
-        var branch = find(task.getId(), role.name());
-        return branch != null && hasCurrentFile(branch, FileCategory.valueOf(role.name()), PENDING_RESTART, task.getDesignerEmployeeNo());
+    public boolean hasRestartFile(ReviewTaskRecord task, FileCategory category) {
+        int round = restartRound(find(task.getId(), category.name()));
+        return files.findLatestByTaskIdAndCategory(task.getId(), category.name()).stream().anyMatch(file ->
+                file.getBranchRound() == round && PENDING_RESTART.name().equals(file.getBranchStep())
+                        && task.getDesignerEmployeeNo().equals(file.getUploadedByEmployeeNo()));
     }
 
-    public void requireStart(ReviewTaskRecord task, ReviewRole restarting) {
-        if (!task.usesPcbBranches()) return;
-        for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
-            if (!selected(task, role) || restarting != null && restarting != role) continue;
-            PcbBranchRecord branch = find(task.getId(), role.name());
-            require(branch == null || branch.getStatus() == NOT_STARTED || branch.getStatus() == PENDING_RESTART,
+    private int restartRound(PcbBranchRecord branch) {
+        if (branch == null) return 1;
+        return branch.getStatus() == PENDING_RESTART ? branch.getRoundNo() : branch.getRoundNo() + 1;
+    }
+
+    public void requireStart(ReviewTaskRecord task, boolean restarting) {
+        if (restarting) return;
+        for (var branch : branches.findByTaskId(task.getId())) {
+            require(!selected(task, ReviewRole.valueOf(branch.getBranchType())) || branch.getStatus() == NOT_STARTED,
                     "该评审分支已经开启，不能重复开启");
         }
     }
 
-    /** 在原主流程写入一次日志之后更新分支，开启两条分支不额外重复写日志。 */
-    public void afterTransition(ReviewTaskRecord task, WorkflowAction action, TaskStatus target) {
+    /** 同步主流程节点与工艺、结构分支。 */
+    public void afterTransition(ReviewTaskRecord task, WorkflowAction action, TaskStatus target, boolean restarting) {
         if (!task.usesPcbBranches()) return;
-        if (action==WorkflowAction.RETURN || action==WorkflowAction.WITHDRAW) {
-            if (action == WorkflowAction.RETURN && restartingRole(task) != null) return;
-            if (target==TaskStatus.PCB_EXPERT_REVIEWING || target==TaskStatus.PENDING_INITIATION
-                    || target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
-                var existing = branches.findByTaskId(task.getId());
-                for (PcbBranchRecord b : existing) {
-                    boolean enabled=selected(task,b.getBranchType().equals("PROCESS") ? ReviewRole.PROCESS : ReviewRole.STRUCTURE);
-                    resetRound(b, enabled && target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING
-                            ? (b.getBranchType().equals("PROCESS") ? REVIEWING : SELF_CHECK) : NOT_STARTED);
-                }
-                if (target == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
-                    for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
-                        if (selected(task, role) && existing.stream().noneMatch(branch -> role.name().equals(branch.getBranchType()))) {
-                            start(task, role.name());
-                        }
-                    }
-                }
-            }
+        if ((action == WorkflowAction.RETURN || action == WorkflowAction.WITHDRAW) && target == TaskStatus.PENDING_INITIATION) {
+            for (var branch : branches.findByTaskId(task.getId())) resetRound(branch, NOT_STARTED);
         } else if (action == WorkflowAction.START_PCB_PROCESS_STRUCTURE_REVIEW) {
-            var existing = branches.findByTaskId(task.getId());
-            boolean restarting = existing.stream().anyMatch(b -> b.getStatus() == PENDING_RESTART);
             for (ReviewRole role : List.of(ReviewRole.PROCESS, ReviewRole.STRUCTURE)) {
-                if (selected(task, role) && (!restarting || existing.stream().anyMatch(b -> b.getBranchType().equals(role.name())
-                        && (b.getStatus() == PENDING_RESTART || b.getStatus() == NOT_STARTED)))) start(task, role.name());
+                if (!selected(task, role)) continue;
+                var branch = find(task.getId(), role.name());
+                // 兼容之前只重置一个分支的退回记录。
+                if (restarting && branch != null && branch.getStatus() != PENDING_RESTART) resetForRestart(branch);
+                start(task, role.name());
             }
         }
-        if (target==TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) refreshActive(task);
+        if (target == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) refreshActive(task);
     }
 
     private void start(ReviewTaskRecord task, String type) {
@@ -408,13 +410,10 @@ public class StructureWorkflowApplicationService {
     }
 
     public void describeUpload(ReviewTaskRecord task, FileCategory category, ReviewFileRecord file) {
-        if (category == FileCategory.PROCESS || category == FileCategory.STRUCTURE) {
-            ReviewRole restarting = restartingRole(task);
-            if (restarting != null && category.name().equals(restarting.name())) {
-                file.setBranchRound(find(task.getId(), restarting.name()).getRoundNo());
-                file.setBranchStep(PENDING_RESTART.name());
-                return;
-            }
+        if ((category == FileCategory.PROCESS || category == FileCategory.STRUCTURE) && isRestarting(task)) {
+            file.setBranchRound(restartRound(find(task.getId(), category.name())));
+            file.setBranchStep(PENDING_RESTART.name());
+            return;
         }
         if (!handlesFile(task,category)) return;
         var b=requireBranch(task,"STRUCTURE");

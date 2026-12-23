@@ -342,7 +342,7 @@ public class OpinionApplicationService {
     }
 
     private void requireReviewActor(ReviewTaskRecord task, ReviewRole role, String operator, boolean completion) {
-        if (branches.restartingRole(task) != null)
+        if (branches.isRestarting(task))
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
         if (role == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评审角色不能为空");
         validateOpinionRoles(List.of(role));
@@ -363,7 +363,7 @@ public class OpinionApplicationService {
 
     /** 完成按阶段和角色记录，类型筛选只影响意见统计，不拆分完成次数。 */
     private List<OutstandingReviewerView> unsubmittedReviewers(ReviewTaskRecord task, List<ReviewRole> role, List<ReviewOpinionRecord> submitted) {
-        if (branches.restartingRole(task) != null) return List.of();
+        if (branches.isRestarting(task)) return List.of();
         TaskStatus currentStage = TaskStatus.valueOf(task.getStatus());
         java.util.Set<String> reviewers = new java.util.LinkedHashSet<>();
         TaskReviewerAssignmentCodec.decode(task.getReviewerAssignments()).forEach(a -> reviewers.addAll(a.reviewerEmployeeNos()));

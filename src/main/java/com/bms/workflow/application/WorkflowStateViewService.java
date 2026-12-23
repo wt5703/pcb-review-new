@@ -41,11 +41,17 @@ public class WorkflowStateViewService {
         List<ReviewRole> selected = task.getReviewRoles() == null || task.getReviewRoles().isBlank()
                 ? List.of() : Arrays.stream(task.getReviewRoles().split(","))
                 .map(String::trim).map(this::parseRole).filter(java.util.Objects::nonNull).toList();
-        if (task.usesPcbBranches() && (stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING || stage == TaskStatus.PCB_EXPERT_REVIEWING)) {
-            var records = branches.findByTaskId(task.getId());
-            if (stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING || records.stream().anyMatch(b -> b.getStatus() == PcbBranchStatus.PENDING_RESTART)) {
-                return branchStatuses(selected, records);
+        boolean restarting = false;
+        if (task.usesPcbBranches()) {
+            if (stage == TaskStatus.PCB_PROCESS_STRUCTURE_REVIEWING) {
+                return branchStatuses(selected, branches.findByTaskId(task.getId()));
             }
+            restarting = stage == TaskStatus.PCB_EXPERT_REVIEWING && branches.findByTaskId(task.getId()).stream()
+                    .anyMatch(branch -> branch.getStatus() == PcbBranchStatus.PENDING_RESTART);
+        }
+        if (restarting) {
+            return selected.stream().filter(role -> role == ReviewRole.HARDWARE || role == ReviewRole.EMC || role == ReviewRole.PCB)
+                    .map(role -> new TaskStatusView(role, role.displayName(), "FINISHED", "评审完成")).toList();
         }
         if (stage == TaskStatus.PCB_EXPERT_REVIEWING || stage == TaskStatus.SCHEMATIC_REVIEWING) {
             var submissions = opinions.findSubmissionsByTaskId(task.getId());

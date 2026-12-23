@@ -327,7 +327,7 @@ public class TaskCheckItemApplicationService {
 
     private void requireWriter(ReviewTaskRecord task, TaskCheckItemRecord item, String operator) {
         CheckScene storedScene = item.getCheckScene();
-        if (branches != null && branches.restartingRole(task) != null)
+        if (branches != null && branches.isRestarting(task))
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请等待设计者上传文件并重新提交退回的评审分支");
         if (storedScene == CheckScene.valueOf(task.workflowReviewType().name()) && !TaskStatus.PCB_EXPERT_REVIEWING.name().equals(task.getStatus()) && !TaskStatus.SCHEMATIC_REVIEWING.name().equals(task.getStatus())) {
             if (TaskStatus.SCHEMATIC_REVIEWING.name().equals(task.getStatus()) && operator.equals(task.getDesignerEmployeeNo())

@@ -80,9 +80,11 @@ public class MyTaskApplicationService {
                         .toList());
         for (ReviewTaskRecord task : unfinishedTasks) {
             EnumSet<MyTaskAction> taskActions = EnumSet.noneOf(MyTaskAction.class);
-            if (branches != null && branches.restartingRole(task) != null) {
+            if (branches != null && branches.isRestarting(task)) {
                 if (operatorEmployeeNo.equals(task.getDesignerEmployeeNo())) {
                     actions.put(task.getId(), EnumSet.of(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
+                } else if (branches.restartExperts(task).contains(operatorEmployeeNo)) {
+                    actions.put(task.getId(), EnumSet.of(MyTaskAction.WAIT_BRANCH));
                 }
                 continue;
             }

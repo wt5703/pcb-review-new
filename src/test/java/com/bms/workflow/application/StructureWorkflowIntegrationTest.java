@@ -628,7 +628,7 @@ class StructureWorkflowIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void selectivelyRestartsOnlyTheReturnedBranch(boolean restartStructure) throws Exception {
+    void restartsBothBranchesAfterReturn(boolean restartStructure) throws Exception {
         start(true, true);
         result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
         complete(PROCESS, ReviewRole.PROCESS);
@@ -647,37 +647,46 @@ class StructureWorkflowIntegrationTest {
                                 {"targetStatus":"PCB_EXPERT_REVIEWING","reason":"重新评审"}
                                 """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.assignedReviewerEmployeeNos").value(org.hamcrest.Matchers.contains(DESIGNER)));
+                .andExpect(jsonPath("$.data.assignedReviewerEmployeeNos").value(org.hamcrest.Matchers.containsInAnyOrder(DESIGNER, ENGINEER, PROCESS)));
         assertStatus(restarted.name(), PcbBranchStatus.PENDING_RESTART);
-        assertStatus(retained.name(), PcbBranchStatus.FINISHED);
+        assertStatus(retained.name(), PcbBranchStatus.PENDING_RESTART);
         mvc.perform(get("/tasks/{taskId}", TASK)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.statuses[*].status", org.hamcrest.Matchers.containsInAnyOrder(restartStructure ? "PENDING_RESTART" : "REVIEWING", "FINISHED")))
-                .andExpect(jsonPath("$.data.statuses[*].branchStatus", org.hamcrest.Matchers.containsInAnyOrder("PENDING_RESTART", "FINISHED")));
+                .andExpect(jsonPath("$.data.status").value("PCB_EXPERT_REVIEWING"))
+                .andExpect(jsonPath("$.data.statuses[*].reviewRole", org.hamcrest.Matchers.contains("PCB")))
+                .andExpect(jsonPath("$.data.statuses[*].status", org.hamcrest.Matchers.contains("FINISHED")));
         assertThat(todos.list(DESIGNER)).anySatisfy(task -> {
             assertThat(task.id()).isEqualTo(TASK);
             assertThat(task.actions()).containsExactlyInAnyOrder(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW);
         });
+        for (String expert : List.of(ENGINEER, PROCESS)) {
+            assertThat(todos.list(expert)).filteredOn(task -> task.id() == TASK)
+                    .singleElement().satisfies(task -> assertThat(task.actions()).containsExactly(MyTaskAction.WAIT_BRANCH));
+        }
         var advance = new WorkflowApplicationService.TransitionBatchCommand(List.of(), null, List.of());
         assertThatThrownBy(() -> workflow.transition(TASK, advance, DESIGNER)).isInstanceOf(BusinessException.class);
+        var skipReview = new WorkflowApplicationService.TransitionBatchCommand(
+                List.of(WorkflowAction.START_PCB_MATUAL_ASSIGNMENT), null, List.of(), List.of());
+        assertThatThrownBy(() -> workflow.transition(TASK, skipReview, DESIGNER))
+                .isInstanceOf(BusinessException.class);
         upload(FileCategory.valueOf(restarted.name()), DESIGNER);
+        assertThatThrownBy(() -> workflow.transition(TASK, advance, DESIGNER)).isInstanceOf(BusinessException.class);
+        upload(FileCategory.valueOf(retained.name()), DESIGNER);
         var view = workflow.transition(TASK, advance, DESIGNER);
-        assertThat(view.assignedReviewerEmployeeNos()).containsExactlyElementsOf(restartStructure ? List.of(ENGINEER, DESIGNER) : List.of(PROCESS));
-        assertStatus(retained.name(), PcbBranchStatus.FINISHED);
-        assertThat(branches.find(TASK, retained.name()).getRoundNo()).isEqualTo(1);
+        assertThat(view.assignedReviewerEmployeeNos()).containsExactlyInAnyOrder(ENGINEER, DESIGNER, PROCESS);
+        assertStatus("PROCESS", PcbBranchStatus.REVIEWING);
+        assertStatus("STRUCTURE", PcbBranchStatus.SELF_CHECK);
+        assertThat(branches.find(TASK, retained.name()).getRoundNo()).isEqualTo(2);
         assertThat(branches.find(TASK, restarted.name()).getRoundNo()).isEqualTo(2);
         assertThat(opinionMapper.findSubmissionsByTaskId(TASK)).containsExactlyInAnyOrderElementsOf(before.stream()
-                .filter(s -> s.reviewRole() != restarted).toList());
-        if (restartStructure) {
-            structureMutual();
-            result(CheckScene.STRUCTURE, CHECKER, CheckResult.PASS);
-            complete(CHECKER, ReviewRole.STRUCTURE);
-            upload(FileCategory.STRUCTURE, DESIGNER);
-            upload(FileCategory.STRUCTURE_EXPERT, ENGINEER);
-            completeStructureFinal();
-        } else {
-            result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
-            complete(PROCESS, ReviewRole.PROCESS);
-        }
+                .filter(submission -> submission.reviewRole() == ReviewRole.PCB).toList());
+        result(CheckScene.PROCESS, PROCESS, CheckResult.PASS);
+        complete(PROCESS, ReviewRole.PROCESS);
+        structureMutual();
+        result(CheckScene.STRUCTURE, CHECKER, CheckResult.PASS);
+        complete(CHECKER, ReviewRole.STRUCTURE);
+        upload(FileCategory.STRUCTURE, DESIGNER);
+        upload(FileCategory.STRUCTURE_EXPERT, ENGINEER);
+        completeStructureFinal();
         assertWaitingForDesigner();
         upload(FileCategory.PCB, DESIGNER);
         toMainMutual();

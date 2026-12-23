@@ -3,6 +3,7 @@ package com.bms.file.application;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.file.domain.FileCategory;
+import com.bms.review.domain.ReviewRole;
 import com.bms.file.infrastructure.ResourceServiceClient;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
@@ -235,10 +236,10 @@ public class FileApplicationService {
     public java.util.Map<FileCategory, Boolean> designerUploadStatus(long taskId) {
         ReviewTaskRecord task = requireTask(taskId);
         var result = new java.util.EnumMap<FileCategory, Boolean>(FileCategory.class);
-        var restarting = task.usesPcbBranches() ? branches.restartingRole(task) : null;
+        boolean restarting = branches.isRestarting(task);
         for (FileCategory category : List.of(FileCategory.STRUCTURE, FileCategory.PROCESS)) {
-            if (restarting != null && restarting.name().equals(category.name())) {
-                result.put(category, branches.hasRestartFile(task, restarting));
+            if (restarting && branches.selected(task, ReviewRole.valueOf(category.name()))) {
+                result.put(category, branches.hasRestartFile(task, category));
                 continue;
             }
             result.put(category, fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream()
@@ -377,12 +378,6 @@ public class FileApplicationService {
         }
         if (upload && TaskStatus.isClosed(task.getStatus())) {
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已结束任务不允许上传新文件");
-        }
-        if (upload && task.usesPcbBranches() && (category == FileCategory.PROCESS || category == FileCategory.STRUCTURE)) {
-            var restarting = branches.restartingRole(task);
-            if (restarting != null && !restarting.name().equals(category.name())) {
-                throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "请上传退回分支对应的评审文件");
-            }
         }
         if (upload && task.usesPcbBranches() && branches.handlesFile(task, category)) {
             branches.requireFileUpload(task, category, operatorEmployeeNo);
