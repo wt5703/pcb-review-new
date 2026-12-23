@@ -490,6 +490,10 @@ class StructureWorkflowIntegrationTest {
         assertThat(flows.findByTaskId(TASK)).hasSize(logs + 1);
         assertThat(todos.list(CHECKER)).noneSatisfy(t->assertThat(t.id()).isEqualTo(TASK));
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_DESIGNER_FILE);
+        assertThat(todos.list(DESIGNER)).filteredOn(task -> task.id() == TASK).singleElement()
+                .satisfies(task -> assertThat(task.actions()).containsExactlyInAnyOrder(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
+        assertThat(todos.list(ENGINEER)).noneMatch(task -> task.id() == TASK);
+        assertThat(tasks.findById(TASK).getAssignedReviewerEmployeeNos()).isEqualTo(DESIGNER);
         assertThatThrownBy(()->branches.transitionStructure(TASK, StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), DESIGNER)).hasMessageContaining("本轮");
         logs=flows.findByTaskId(TASK).size();
         files.uploadBatch(TASK,FileCategory.STRUCTURE,List.of(new MockMultipartFile("file","final.pdf","application/pdf",new byte[]{1})),DESIGNER);
@@ -498,6 +502,8 @@ class StructureWorkflowIntegrationTest {
         assertThatThrownBy(()->upload(FileCategory.STRUCTURE_EXPERT,ENGINEER)).isInstanceOf(BusinessException.class);
         branches.transitionStructure(TASK, StructureWorkflowAction.UPLOAD_STRUCTURE_DESIGNER_FILE, List.of(), DESIGNER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_ENGINEER_FILE);
+        assertThat(todos.list(ENGINEER)).filteredOn(task -> task.id() == TASK).singleElement()
+                .satisfies(task -> assertThat(task.actions()).containsExactlyInAnyOrder(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
         upload(FileCategory.STRUCTURE_EXPERT,ENGINEER);
         assertStatus("STRUCTURE",PcbBranchStatus.PENDING_ENGINEER_FILE);
         completeStructureFinal(); assertStatus("STRUCTURE",PcbBranchStatus.FINISHED);

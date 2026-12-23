@@ -446,6 +446,7 @@ public class StructureWorkflowApplicationService {
                         active.add(b.getEngineerEmployeeNo());
                         active.add(task.getDesignerEmployeeNo());
                     }
+                    case PENDING_DESIGNER_FILE -> active.add(task.getDesignerEmployeeNo());
                     case PENDING_ENGINEER_FILE -> active.add(b.getEngineerEmployeeNo());
                     case PENDING_ASSIGNMENT -> active.add(b.getLeaderEmployeeNo());
                     case MUTUAL_REVIEWING -> {
@@ -486,8 +487,6 @@ public class StructureWorkflowApplicationService {
                 case PENDING_DESIGNER_FILE -> {
                     if (Objects.equals(operator, task.getDesignerEmployeeNo())) {
                         result.addAll(EnumSet.of(MyTaskAction.UPLOAD_FILE, MyTaskAction.SUBMIT_WORKFLOW));
-                    } else if (Objects.equals(operator, b.getEngineerEmployeeNo())) {
-                        result.add(MyTaskAction.WAIT_BRANCH);
                     }
                 }
                 case PENDING_ENGINEER_FILE -> {
