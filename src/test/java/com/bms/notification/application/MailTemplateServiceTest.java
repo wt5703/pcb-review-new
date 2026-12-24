@@ -11,14 +11,14 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 使用实际环境配置验证邮件链接，并确保模板缓存不会复用上一任务的 ID。 */
+/** 使用实际环境配置验证邮件链接，并确保链接指向对应环境的页面。 */
 class MailTemplateServiceTest {
     @ParameterizedTest
     @CsvSource({
             "application-test.yml, http://10.195.135.149:31792",
             "application.yml, https://pcb-leapenergy.leapmotor.com"
     })
-    void shouldUseTaskDetailsForFinishedMailAndTodoForOtherMail(String configFile, String baseUrl) throws IOException {
+    void shouldUseTaskOverviewForFinishedMailAndTodoForOtherMail(String configFile, String baseUrl) throws IOException {
         var properties = new YamlPropertySourceLoader().load("mail-test", new ClassPathResource(configFile));
         new ApplicationContextRunner()
                 .withUserConfiguration(MailTemplateService.class)
@@ -31,11 +31,11 @@ class MailTemplateServiceTest {
                             String content = templates.render(type, Map.of("taskId", taskId, "recipientNames", "张工",
                                     "greeting", "您好", "projectName", "BMS", "reviewName", "工艺评审"));
                             if (type == ReviewMailType.PCB_TASK_FINISHED || type == ReviewMailType.SCHEMATIC_TASK_FINISHED) {
-                                assertThat(content).contains("请点击以下链接查看任务详情：")
-                                        .endsWith(baseUrl + "/task/detail?id=" + taskId)
+                                assertThat(content).contains("请点击以下链接查看任务：")
+                                        .endsWith(baseUrl + "/taskOverview")
                                         .doesNotContain("myTodo", "我的待办", "[[", "${");
                             } else {
-                                assertThat(content).contains(baseUrl + "/myTodo").doesNotContain("/task/detail");
+                                assertThat(content).contains(baseUrl + "/myTodo").doesNotContain("/taskOverview");
                             }
                         }
                     }

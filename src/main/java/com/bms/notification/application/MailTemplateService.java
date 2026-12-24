@@ -21,9 +21,9 @@ public class MailTemplateService {
     @Value("${review-mail.todo-url:http://10.195.135.149:31792/myTodo}")
     private String todoUrl = "http://10.195.135.149:31792/myTodo";
 
-    /** 任务详情地址前缀，结束邮件模板在其后追加上下文中的当前任务 ID。 */
-    @Value("${review-mail.task-detail-url:http://10.195.135.149:31792/task/detail?id=}")
-    private String taskDetailUrl = "http://10.195.135.149:31792/task/detail?id=";
+    /** 任务结束邮件使用的任务总览地址。 */
+    @Value("${review-mail.task-detail-url:http://10.195.135.149:31792/taskOverview}")
+    private String taskOverviewUrl = "http://10.195.135.149:31792/taskOverview";
 
     @Value("${review-mail.attachment-download-url:}")
     private String attachmentDownloadUrl = "";
@@ -42,7 +42,7 @@ public class MailTemplateService {
     public String render(ReviewMailType type, Map<String, String> variables) {
         Context context = new Context(java.util.Locale.CHINA);
         context.setVariable("todoUrl", todoUrl);
-        context.setVariable("taskDetailUrl", taskDetailUrl);
+        context.setVariable("taskOverviewUrl", taskOverviewUrl);
         context.setVariable("resubmissionNotice", "");
         variables.forEach(context::setVariable);
         return templateEngine.process(type.templateName(), context).trim();
@@ -50,7 +50,7 @@ public class MailTemplateService {
 
     public String renderAttachmentDownloads(String originalContent, long taskId, List<MailMessage.MailAttachment> attachments) {
         String downloadUrl = attachmentDownloadUrl.isBlank()
-                ? UriComponentsBuilder.fromUriString(taskDetailUrl)
+                ? UriComponentsBuilder.fromUriString(taskOverviewUrl)
                         .replacePath("/leapmotor/pcb_review/files/download").replaceQuery(null).fragment(null).toUriString()
                 : attachmentDownloadUrl;
         String links = attachments.stream().map(attachment -> {

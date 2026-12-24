@@ -50,4 +50,4 @@ user-center:
 review-mail:
   enabled: ${REVIEW_MAIL_ENABLED:true}
   todo-url: ${REVIEW_MAIL_TODO_URL:https://pcb-leapenergy.leapmotor.com/myTodo}
-  task-detail-url: ${REVIEW_MAIL_TASK_DETAIL_URL:https://pcb-leapenergy.leapmotor.com/task/detail?id=}
+  task-detail-url: ${REVIEW_MAIL_TASK_DETAIL_URL:https://pcb-leapenergy.leapmotor.com/taskOverview}

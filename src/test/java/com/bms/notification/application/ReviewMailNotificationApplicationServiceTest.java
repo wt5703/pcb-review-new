@@ -101,12 +101,20 @@ class ReviewMailNotificationApplicationServiceTest {
 
     @Test
     void shouldIncludeTodoLinkWhenSchematicTaskCreated() throws Exception {
-        when(whitelistMapper.findActiveByEmployeeNo("BMS001")).thenReturn(user(1L, "BMS001", "王鹏飞", "wang@bms.example.com"));
+        var first = user(1L, "M1", "经理一", "manager1@example.com");
+        first.setRoles("OTHER, HARDWARE-MANAGER");
+        var second = user(2L, "M2", "经理二", "manager2@example.com");
+        second.setRoles("HARDWARE-MANAGER");
+        var other = user(3L, "E1", "专家", "expert@example.com");
+        other.setRoles("HARDWARE-MANAGER-OTHER");
+        when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(first, second, other));
         ReviewTaskRecord task = task(11L, "SCHEMATIC", "VCU", "HARDWARE:BMS001");
 
         service.enqueueTaskCreated(task);
 
         MailMessage message = payload();
+        assertThat(message.recipients()).extracting(MailMessage.MailRecipient::email)
+                .containsExactlyInAnyOrder("manager1@example.com", "manager2@example.com");
         assertThat(message.notificationType()).isEqualTo("SCHEMATIC_TASK_CREATED");
         assertThat(message.content()).contains("附件为VCU原理图文件，请进行原理图评审。",
                 "http://10.195.135.149:31792/myTodo");
@@ -181,14 +189,18 @@ class ReviewMailNotificationApplicationServiceTest {
         for (com.bms.file.domain.FileCategory category : com.bms.file.domain.FileCategory.values()) {
             when(fileMapper.findLatestByTaskIdAndCategory(30L, category.name())).thenReturn(List.of(file(300L + category.ordinal(), category.name() + ".zip", category.name())));
         }
-        service.enqueueTaskFinished(task(30L, "SCHEMATIC", "VCU", "HARDWARE:BMS001;EMC:BMS002"));
+        when(whitelistMapper.findActiveByEmployeeNo("M1")).thenReturn(user(3L, "M1", "互检员", "mutual@example.com"));
+        var task = task(30L, "SCHEMATIC", "VCU", "HARDWARE:BMS001;EMC:BMS002");
+        task.setMutualCheckReviewerEmployeeNos("M1,BMS001");
+        service.enqueueTaskFinished(task);
 
         MailMessage message = payload();
         assertThat(message.notificationType()).isEqualTo("SCHEMATIC_TASK_FINISHED");
         assertThat(message.subject()).isEqualTo("评审任务-30");
-        assertThat(message.content()).contains("附件为VCU原理图终版文件。", "http://10.195.135.149:31792/task/detail?id=30")
+        assertThat(message.content()).contains("附件为VCU原理图终版文件。", "http://10.195.135.149:31792/taskOverview")
                 .doesNotContain("myTodo", "我的待办");
-        assertThat(message.recipients()).hasSize(2);
+        assertThat(message.recipients()).extracting(MailMessage.MailRecipient::email)
+                .containsExactlyInAnyOrder("wang@bms.example.com", "liu@bms.example.com", "mutual@example.com");
         assertThat(message.attachments()).hasSize(1);
     }
 
@@ -203,18 +215,20 @@ class ReviewMailNotificationApplicationServiceTest {
         when(fileMapper.findLatestByTaskIdAndCategory(31L, "STRUCTURE"))
                 .thenReturn(List.of(file(313L, "结构.zip", "STRUCTURE")));
 
-        service.enqueueTaskFinished(task(31L, "PCB", "BMS", "PCB:BMS003"));
+        when(whitelistMapper.findActiveByEmployeeNo("E1")).thenReturn(user(4L, "E1", "EMC 专家", "emc@example.com"));
+        service.enqueueTaskFinished(task(31L, "PCB", "BMS", "PCB:BMS003;EMC:E1"));
 
         MailMessage message = payload();
         assertThat(message.notificationType()).isEqualTo("PCB_TASK_FINISHED");
-        assertThat(message.content()).contains("http://10.195.135.149:31792/task/detail?id=31")
+        assertThat(message.recipients()).extracting(MailMessage.MailRecipient::email).containsExactly("pcb@bms.example.com", "emc@example.com");
+        assertThat(message.content()).contains("http://10.195.135.149:31792/taskOverview")
                 .doesNotContain("myTodo", "我的待办");
         assertThat(message.attachments()).extracting(MailMessage.MailAttachment::fileName).containsExactly("PCB.zip");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"created", "optional", "finished", "schematic"})
-    void shouldCopyEmcLeadersForEveryTaskMail(String stage) throws Exception {
+    void copiesEmcLeadersExceptForOptionalReview(String stage) throws Exception {
         ReviewerWhitelistRecord leader = user(1L, "L1", "EMC组长", "leader@example.com");
         leader.setRoles("OTHER, EMC-LEADER");
         ReviewerWhitelistRecord duplicate = user(2L, "L2", "重复邮箱", "LEADER@example.com");
@@ -223,6 +237,7 @@ class ReviewMailNotificationApplicationServiceTest {
         other.setRoles("EMC-LEADER-OTHER");
         when(whitelistMapper.findActiveWithSystemRoles()).thenReturn(List.of(leader, duplicate, other));
         ReviewTaskRecord task = task(1L, "PCB", "BMS", "PCB:P1;EMC:E1;PROCESS:T1");
+        task.setReviewRoles("PCB,EMC,PROCESS");
         switch (stage) {
             case "created" -> service.enqueueTaskCreated(task);
             case "optional" -> service.enqueuePcbStageReview(task, List.of(com.bms.file.domain.FileCategory.PROCESS));
@@ -230,7 +245,7 @@ class ReviewMailNotificationApplicationServiceTest {
             default -> { task.setReviewType("SCHEMATIC"); service.enqueueSchematicReviewStarted(task); }
         }
         assertThat(payload().carbonCopies()).extracting(MailMessage.MailRecipient::email)
-                .containsExactly("hardware@example.com", "leader@example.com");
+                .containsExactlyElementsOf(stage.equals("optional") ? List.of() : List.of("hardware@example.com", "leader@example.com"));
     }
 
     @Test
@@ -249,7 +264,7 @@ class ReviewMailNotificationApplicationServiceTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"domain", "created", "resubmitted", "optional", "pcbFinished", "schematicDomain", "schematicCreated", "schematicResubmitted", "schematicStarted", "schematicFinished"})
-    void shouldUseTaskNameAndSelectedCopiesForEveryTaskMail(String entry) throws Exception {
+    void usesManualCopiesOnlyForOpenedReviewCategories(String entry) throws Exception {
         var leader = user(201L, "L1", "结构领导", "structure@example.com");
         leader.setRoles("OTHER, STRUCTURE-LEADER ");
         var duplicate = user(202L, "L2", "重复", " STRUCTURE@example.com ");
@@ -260,12 +275,11 @@ class ReviewMailNotificationApplicationServiceTest {
         when(whitelistMapper.findActiveByEmployeeNo("P1")).thenReturn(user(204L, "P1", "专家", "expert@example.com"));
         var task = task(1L, entry.startsWith("schematic") ? "SCHEMATIC" : "PCB", "BMS",
                 "PCB:P1;PROCESS:P1;HARDWARE:P1");
-        // 人工选择的普通白名单人员参与全部邮件；未选中的 STRUCTURE-LEADER 不自动加入。
+        // 仅开启工艺时，手选的结构抄送人不加入。
         task.setReviewRoles("PCB,PROCESS,STRUCTURE");
         task.setCcEmployeeNos("PROCESS:CC1;STRUCTURE:CC2");
-        when(whitelistMapper.findActiveByEmployeeNos(List.of("CC1", "CC2"))).thenReturn(List.of(
-                user(205L, "CC1", "工艺抄送人", "process-copy@example.com"),
-                user(206L, "CC2", "结构抄送人", "structure-copy@example.com")));
+        when(whitelistMapper.findActiveByEmployeeNos(List.of("CC1"))).thenReturn(List.of(
+                user(205L, "CC1", "工艺抄送人", "process-copy@example.com")));
         switch (entry) {
             case "domain", "schematicDomain" -> service.enqueueTaskCreated(ReviewTask.draft(task.getId(), ReviewType.valueOf(task.getReviewType()), task.getTaskName(), "", "BMS", "D1", "设计者", "P1", "BMU", LocalDate.now(),
                     "P1", "专家", List.of(ReviewRole.PCB, ReviewRole.PROCESS, ReviewRole.STRUCTURE),
@@ -279,8 +293,7 @@ class ReviewMailNotificationApplicationServiceTest {
         var message = payload();
         assertThat(message.subject()).isEqualTo(task.getTaskName());
         assertThat(message.carbonCopies()).extracting(MailMessage.MailRecipient::email).containsExactlyElementsOf(
-                entry.equals("optional") ? List.of("process-copy@example.com", "structure-copy@example.com")
-                        : List.of("hardware@example.com", "process-copy@example.com", "structure-copy@example.com"));
+                entry.equals("optional") ? List.of("process-copy@example.com") : List.of("hardware@example.com"));
     }
 
     @Test
@@ -330,7 +343,8 @@ class ReviewMailNotificationApplicationServiceTest {
         ReviewTaskRecord task = new ReviewTaskRecord();
         task.setId(id); task.setReviewType(reviewType); task.setProjectName(projectName); task.setReviewerAssignments(reviewerAssignments);
         task.setTaskName("评审任务-" + id);
-        task.setReviewRoles(reviewerAssignments.substring(0, reviewerAssignments.indexOf(':'))); task.setExpertLeaderEmployeeNo("BMS009");
+        task.setReviewRoles(com.bms.task.infrastructure.TaskReviewerAssignmentCodec.decode(reviewerAssignments).stream()
+                .map(assignment -> assignment.reviewRole().name()).distinct().collect(java.util.stream.Collectors.joining(","))); task.setExpertLeaderEmployeeNo("BMS009");
         return task;
     }
 }

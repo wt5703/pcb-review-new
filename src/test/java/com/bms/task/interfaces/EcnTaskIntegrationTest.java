@@ -167,8 +167,8 @@ class EcnTaskIntegrationTest {
                 .andExpect(jsonPath("$.data.items[0].ccRecipients[0].reviewRole").value("PROCESS"))
                 .andExpect(jsonPath("$.data.items[0].ccRecipients[0].employeeNos").value(contains("BMS006", "BMS003")));
         assertThat(mail(taskId).carbonCopies()).extracting(MailMessage.MailRecipient::email)
-                .contains("li.shaocai@bms.example.com", "li.yang@bms.example.com", "guo.zhe@bms.example.com")
-                .doesNotContain("reviewer20@bms.example.com", "wang.tengfei@bms.example.com", "zhang.tengyu@bms.example.com");
+                .contains("guo.zhe@bms.example.com")
+                .doesNotContain("li.shaocai@bms.example.com", "li.yang@bms.example.com", "reviewer20@bms.example.com", "wang.tengfei@bms.example.com", "zhang.tengyu@bms.example.com");
         mvc.perform(post("/tasks/{id}/workflow/withdraw", taskId).header("userId", "BMS010")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"修改抄送名单\"}"))
                 .andExpect(status().isOk());
@@ -194,8 +194,7 @@ class EcnTaskIntegrationTest {
         var optionalMail = json.readValue(outbox.findByAggregate("REVIEW_TASK", taskId).stream()
                 .filter(event -> event.getPayload().contains("PCB_OPTIONAL_REVIEW")).findFirst().orElseThrow().getPayload(), MailMessage.class);
         assertThat(optionalMail.carbonCopies()).extracting(MailMessage.MailRecipient::email)
-                .contains("li.shaocai@bms.example.com", "li.yang@bms.example.com", "guo.zhe@bms.example.com")
-                .doesNotContain("reviewer20@bms.example.com");
+                .containsExactlyInAnyOrder("li.shaocai@bms.example.com", "li.yang@bms.example.com", "wang.tengfei@bms.example.com");
     }
 
     @ParameterizedTest
