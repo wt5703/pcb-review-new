@@ -2,6 +2,8 @@ package com.bms.notification.application;
 
 import com.bms.notification.domain.MailMessage;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
@@ -23,6 +25,9 @@ public class MailTemplateService {
     @Value("${review-mail.task-detail-url:http://10.195.135.149:31792/task/detail?id=}")
     private String taskDetailUrl = "http://10.195.135.149:31792/task/detail?id=";
 
+    @Value("${review-mail.attachment-download-url:}")
+    private String attachmentDownloadUrl = "";
+
     public MailTemplateService() {
         ClassLoaderTemplateResolver resolver = new ClassLoaderTemplateResolver();
         resolver.setPrefix("mail/");
@@ -43,16 +48,19 @@ public class MailTemplateService {
         return templateEngine.process(type.templateName(), context).trim();
     }
 
-    public String renderAttachmentDownloads(long taskId, List<MailMessage.MailAttachment> attachments) {
-        String fileNames = attachments.stream().map(MailMessage.MailAttachment::fileName)
-                .map(fileName -> "- " + fileName).collect(Collectors.joining("\n"));
-        return """
-                附件下载
-                邮件附件过大，请登录评审平台，在任务详情下载以下文件。
-
-                %s
-
-                %s
-                """.formatted(fileNames, taskDetailUrl + taskId);
+    public String renderAttachmentDownloads(String originalContent, long taskId, List<MailMessage.MailAttachment> attachments) {
+        String downloadUrl = attachmentDownloadUrl.isBlank()
+                ? UriComponentsBuilder.fromUriString(taskDetailUrl)
+                        .replacePath("/leapmotor/pcb_review/files/download").replaceQuery(null).fragment(null).toUriString()
+                : attachmentDownloadUrl;
+        String links = attachments.stream().map(attachment -> {
+            String url = UriComponentsBuilder.fromUriString(downloadUrl)
+                    .replaceQueryParam("fileId", "{fileId}").replaceQueryParam("taskId", "{taskId}")
+                    .encode().buildAndExpand(attachment.fileId(), taskId).toUriString();
+            return "<li><a href=\"" + HtmlUtils.htmlEscape(url) + "\">"
+                    + HtmlUtils.htmlEscape(attachment.fileName()) + "</a></li>";
+        }).collect(Collectors.joining());
+        return "<p>" + HtmlUtils.htmlEscape(originalContent).replace("\n", "<br>") + "</p>"
+                + "<p>附件下载<br>邮件附件过大，请点击以下文件名下载。</p><ul>" + links + "</ul>";
     }
 }

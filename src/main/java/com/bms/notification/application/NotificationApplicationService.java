@@ -92,15 +92,14 @@ public class NotificationApplicationService {
         if (failure instanceof MailGateway.MessageTooLargeException && message != null
                 && !message.attachments().isEmpty() && event.getAggregateId() != null) {
             try {
-                String content = message.content() + "\n\n"
-                        + mailTemplates.renderAttachmentDownloads(event.getAggregateId(), message.attachments());
+                String content = mailTemplates.renderAttachmentDownloads(message.content(), event.getAggregateId(), message.attachments());
                 var downloadMail = new MailMessage(message.notificationType(), message.subject(), content,
-                        message.recipients(), message.carbonCopies(), List.of());
+                        message.recipients(), message.carbonCopies(), List.of(), true);
                 if (outboxEventMapper.queueDownloadRetry(event.getId(), objectMapper.writeValueAsString(downloadMail)) == 1) {
-                    log.info("邮件附件超限，下次从任务详情下载：eventId={}", event.getId());
+                    log.info("邮件附件超限，已加入带附件下载链接的重试邮件：eventId={}", event.getId());
                     return;
                 }
-            } catch (JsonProcessingException exception) {
+            } catch (JsonProcessingException | RuntimeException exception) {
                 log.error("生成邮件附件下载载荷失败：eventId={}", event.getId(), exception);
             }
         }

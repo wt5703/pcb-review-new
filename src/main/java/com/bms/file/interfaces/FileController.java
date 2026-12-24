@@ -16,6 +16,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
@@ -93,7 +95,7 @@ public class FileController {
     record UploadFileGroupView(@Schema(description = "文件业务类型") FileCategory fileCategory,
                                @Schema(description = "该类型本次上传的所有文件") List<UploadFileView> files) { }
 
-    @PostMapping("/files/download")
+    @RequestMapping(path = "/files/download", method = {RequestMethod.GET, RequestMethod.POST})
     @Operation(summary = "下载文件", description = "fileId 传上传响应中的文件 UUID（fileId）。创建页上传后即可由上传人下载，无需 taskId。文件关联任务后，所有登录用户均可下载。")
     ResponseEntity<byte[]> downloadContent(@RequestParam @NotBlank String fileId,
                                            @NotBlank @RequestHeader("userId") String employeeNo) {

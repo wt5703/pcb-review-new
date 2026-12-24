@@ -44,7 +44,12 @@ class GroupedFileUploadIntegrationTest {
         mvc.perform(post("/files/download").param("fileId", id).header("userId", "BMS010"))
                 .andExpect(status().isOk()).andExpect(header().string("Content-Disposition",
                         org.hamcrest.Matchers.containsString("initial.pcb")));
-        mvc.perform(post("/files/download").param("fileId", id).header("userId", "BMS003"))
+        mvc.perform(get("/files/download").param("fileId", id).header("userId", "BMS010"))
+                .andExpect(status().isOk()).andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("initial.pcb")));
+        mvc.perform(get("/files/download").param("fileId", id))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/files/download").param("fileId", id).header("userId", "BMS003"))
                 .andExpect(status().isForbidden());
     }
 

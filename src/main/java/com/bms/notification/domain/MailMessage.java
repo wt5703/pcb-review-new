@@ -9,7 +9,15 @@ import java.util.List;
  */
 public record MailMessage(String notificationType, String subject, String content,
                           List<MailRecipient> recipients, List<MailRecipient> carbonCopies,
-                          List<MailAttachment> attachments) {
+                          List<MailAttachment> attachments,
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                          boolean html) {
+    public MailMessage(String notificationType, String subject, String content,
+                       List<MailRecipient> recipients, List<MailRecipient> carbonCopies,
+                       List<MailAttachment> attachments) {
+        this(notificationType, subject, content, recipients, carbonCopies, attachments, false);
+    }
+
     public MailMessage {
         recipients = recipients == null ? List.of() : List.copyOf(recipients);
         carbonCopies = carbonCopies == null ? List.of() : List.copyOf(carbonCopies);

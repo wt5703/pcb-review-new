@@ -46,7 +46,7 @@ public class JavaMailGateway implements MailGateway {
                 helper.setCc(carbonCopies);
             }
             helper.setSubject(message.subject());
-            helper.setText(message.content(), false);
+            helper.setText(message.content(), message.html());
             for (MailMessage.MailAttachment attachment : message.attachments()) {
                 byte[] content = resourceServiceClient.download(attachment.fileName(), attachment.resourcePath());
                 if (content == null || content.length == 0) {

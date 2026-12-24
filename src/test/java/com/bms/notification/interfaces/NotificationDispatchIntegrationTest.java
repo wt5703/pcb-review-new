@@ -76,11 +76,12 @@ class NotificationDispatchIntegrationTest {
     }
 
     @Test
-    void retriesOversizedMailWithTaskDownloadLinkOnTheNextDispatch() throws Exception {
+    void retriesOversizedMailWithDirectAttachmentLinksOnTheNextDispatch() throws Exception {
         long taskId = 9703L;
         var recipient = new MailMessage.MailRecipient("王工", "wang@bms.example.com");
-        var attachment = new MailMessage.MailAttachment("file-1", "PCB 文件.zip", "PCB", "/private/resource/1");
-        var original = new MailMessage("PCB_TASK_CREATED", "评审通知", "请评审", List.of(recipient), List.of(), List.of(attachment));
+        var attachment = new MailMessage.MailAttachment("11ea69c1-4e4a-4125-af71-04b0d18cccc8", "PCB 文件.zip", "PCB", "/private/resource/1");
+        var secondAttachment = new MailMessage.MailAttachment("bcf00eec-a200-478a-978d-ed270ff637db", "结构 & 工艺.zip", "STRUCTURE", "/private/resource/2");
+        var original = new MailMessage("PCB_TASK_CREATED", "评审通知", "请评审", List.of(recipient), List.of(), List.of(attachment, secondAttachment));
         outboxEventMapper.insert(new OutboxEventRecord("REVIEW_MAIL", "REVIEW_TASK", taskId,
                 objectMapper.writeValueAsString(original), "PENDING"));
         var gateway = mock(MailGateway.class);
@@ -96,8 +97,11 @@ class NotificationDispatchIntegrationTest {
         assertThat(outboxEventMapper.claimForDispatch(queued.getId(), 0)).isZero();
         var retry = objectMapper.readValue(queued.getPayload(), MailMessage.class);
         assertThat(retry.attachments()).isEmpty();
-        assertThat(retry.content()).contains("请评审", "附件下载", "PCB 文件.zip", "/task/detail?id=" + taskId)
-                .doesNotContain("/private/resource");
+        assertThat(retry.html()).isTrue();
+        assertThat(retry.content()).contains("请评审", "附件下载", "PCB 文件.zip", "结构 &amp; 工艺.zip",
+                        "/leapmotor/pcb_review/files/download?fileId=" + attachment.fileId() + "&amp;taskId=" + taskId,
+                        "/leapmotor/pcb_review/files/download?fileId=" + secondAttachment.fileId() + "&amp;taskId=" + taskId)
+                .doesNotContain("/private/resource", "/task/detail");
 
         assertThat(dispatcher.dispatch(1, 1).successCount()).isEqualTo(1);
         assertThat(outboxEventMapper.findByAggregate("REVIEW_TASK", taskId).get(0).getStatus()).isEqualTo("PUBLISHED");
