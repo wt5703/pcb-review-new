@@ -45,7 +45,7 @@ class MyTaskApplicationServiceTest {
         first.setProjectNo("P-1"); second.setProjectNo("P-2");
         first.setProjectName("项目"); second.setProjectName("项目");
         second.setHasReviewOpinions(true);
-        when(taskMapper.findAllUnfinished()).thenReturn(List.of(second, first));
+        when(taskMapper.findUnfinishedByStatuses(List.of("PCB_EXPERT_REVIEWING"))).thenReturn(List.of(second, first));
         var page = service.list("BMS010", new TaskApplicationService.TaskQuery("PCB", "P-", "项目", "BMS010", ReviewType.PCB, List.of(TaskStatus.PCB_EXPERT_REVIEWING), 1, 1, null));
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.items()).singleElement().satisfies(item -> {

@@ -175,6 +175,12 @@ public class ReviewMailNotificationApplicationService {
         enqueueMessage("REVIEW_TASK", taskId, message);
     }
 
+    public void enqueueScrapMail(long taskId, MailMessage message) {
+        if (mailEnabled) {
+            enqueueMessage("PCB_SCRAP", taskId, message);
+        }
+    }
+
     private void enqueueMessage(String aggregateType, long taskId, MailMessage message) {
         final String payload;
         try {

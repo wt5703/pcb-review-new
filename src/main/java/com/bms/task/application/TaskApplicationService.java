@@ -158,7 +158,7 @@ public class TaskApplicationService {
     /** 根据筛选条件分页返回任务列表；该列表是公共查询，不依赖当前登录用户。 */
     public TaskPage listTasks(TaskQuery query) {
         TaskQuery validQuery = (query == null ? TaskQuery.defaultQuery() : query).normalized();
-        List<String> statusNames = validQuery.statuses().stream().map(Enum::name).toList();
+        List<String> statusNames = validQuery.statusNames();
         String reviewTypeName = validQuery.reviewType() == null ? null : validQuery.reviewType().name();
         long total = taskMapper.countPage(validQuery.normalizedTaskName(), validQuery.normalizedProjectNo(), validQuery.normalizedProjectName(),
                 validQuery.normalizedDesignerEmployeeNo(), reviewTypeName, statusNames, validQuery.taskId());
@@ -852,6 +852,10 @@ public class TaskApplicationService {
                     .toList();
             return new TaskQuery(normalizedTaskName(), normalizedProjectNo(), normalizedProjectName(), normalizedDesignerEmployeeNo(), reviewType,
                     normalizedStatuses, normalizedPageNum, normalizedPageSize, taskId);
+        }
+
+        List<String> statusNames() {
+            return statuses.stream().map(Enum::name).toList();
         }
 
         String normalizedTaskName() {

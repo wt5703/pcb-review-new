@@ -32,6 +32,36 @@ class TaskControllerIntegrationTest {
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/tasks", "/tasks/my"})
+    void shouldFilterMultipleTaskStatusesBeforePagination(String endpoint) throws Exception {
+        String insert = """
+                INSERT INTO review_task (id, review_type, task_name, project_no, project_name,
+                    designer_employee_no, design_name, task_status, initial_file_ids, version)
+                VALUES (?, 'PCB', '状态筛选任务', 'STATUS-TEST', '筛选测试', ?, '测试PCB', ?, '', 0)
+                """;
+        jdbcTemplate.update(insert, 99101L, "BMS010", "PENDING_INITIATION");
+        jdbcTemplate.update(insert, 99102L, "BMS010", "PCB_EXPERT_REVIEWING");
+        jdbcTemplate.update(insert, 99103L, "BMS010", "FINISHED");
+        jdbcTemplate.update(insert, 99104L, "BMS099", "PENDING_INITIATION");
+
+        boolean myTasks = endpoint.endsWith("/my");
+        mockMvc.perform(get(endpoint).header("userId", "BMS010").param("projectNo", "STATUS-TEST")
+                        .param("statuses", "PENDING_INITIATION", "PCB_EXPERT_REVIEWING").param("pageSize", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(myTasks ? 2 : 3))
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(myTasks ? 99102 : 99104));
+
+        mockMvc.perform(get(endpoint).header("userId", "BMS010").param("projectNo", "STATUS-TEST")
+                        .param("statuses", "PENDING_INITIATION,PCB_EXPERT_REVIEWING").param("pageSize", "1")
+                        .param("pageNum", myTasks ? "2" : "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(myTasks ? 2 : 3))
+                .andExpect(jsonPath("$.data.items[0].id").value(99101))
+                .andExpect(jsonPath("$.data.items[0].status").value("PENDING_INITIATION"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void shouldPreserveLongHtmlDescriptionWhenCreatingEditingAndReadingTask(boolean edit) throws Exception {
         String fileId = "c778c14e-6f1a-4f4f-9f11-100000000099";

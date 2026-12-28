@@ -98,7 +98,7 @@ public class TaskController {
             @RequestParam(required = false) @Parameter(description = "项目名称，支持模糊匹配") String projectName,
             @RequestParam(name = "designerId", required = false) @Parameter(description = "设计者工号，精确匹配") String designerId,
             @RequestParam(required = false) @Parameter(description = "评审类型：PCB、SCHEMATIC 或 ECN；ECN 按变更任务筛选") ReviewType reviewType,
-            @RequestParam(required = false) @Parameter(description = "任务状态，可传多个同名参数；PENDING_FINISH 表示待结束，FINISHED 表示已结束") List<TaskStatus> statuses,
+            @RequestParam(required = false) @Parameter(description = "按任务主状态 TaskStatus 筛选，支持重复传 statuses 或用逗号分隔多个枚举值") List<TaskStatus> statuses,
             @RequestParam(name = "pageNum", defaultValue = "1") @Parameter(description = "页码，从 1 开始") Integer pageNum,
             @RequestParam(defaultValue = "20") @Parameter(description = "每页条数，最大 100") Integer pageSize,
             HttpServletRequest servletRequest) {
@@ -158,7 +158,7 @@ public class TaskController {
             @RequestParam(required = false) @Parameter(description = "项目名称，模糊查询") String projectName,
             @RequestParam(name = "designerId", required = false) @Parameter(description = "设计者工号，精确查询") String designerId,
             @RequestParam(required = false) @Parameter(description = "评审类型") ReviewType reviewType,
-            @RequestParam(required = false) @Parameter(description = "任务状态，可多选") List<TaskStatus> statuses,
+            @RequestParam(required = false) @Parameter(description = "按任务主状态 TaskStatus 筛选，支持重复传 statuses 或用逗号分隔多个枚举值") List<TaskStatus> statuses,
             @RequestParam(defaultValue = "1") @Parameter(description = "页码，从1开始") Integer pageNum,
             @RequestParam(defaultValue = "20") @Parameter(description = "每页数量，最大100") Integer pageSize,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {

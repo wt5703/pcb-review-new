@@ -64,10 +64,18 @@ public class MyTaskApplicationService {
     }
 
     public List<MyTaskView> list(String operatorEmployeeNo) {
+        return findMyTasks(operatorEmployeeNo, List.of());
+    }
+
+    private List<MyTaskView> findMyTasks(String operatorEmployeeNo, List<String> statuses) {
+        List<ReviewTaskRecord> unfinishedTasks = statuses.isEmpty()
+                ? taskMapper.findAllUnfinished() : taskMapper.findUnfinishedByStatuses(statuses);
+        if (unfinishedTasks.isEmpty()) {
+            return List.of();
+        }
         Set<Long> pendingReplyTaskIds = Set.copyOf(opinionMapper.findPendingReplyTaskIdsForDesignerEmployeeNo(operatorEmployeeNo));
         Set<Long> pendingConfirmationTaskIds = Set.copyOf(opinionMapper.findPendingConfirmationTaskIdsForRaiserEmployeeNo(operatorEmployeeNo));
         Map<Long, EnumSet<MyTaskAction>> actions = new HashMap<>();
-        List<ReviewTaskRecord> unfinishedTasks = taskMapper.findAllUnfinished();
         Map<Long, List<ReviewSubmissionRecord>> submissionsByTask = loadSubmissions(unfinishedTasks);
         Map<String, ReviewerWhitelistApplicationService.ReviewerProfile> reviewerProfiles = reviewerWhitelistApplicationService.findReviewerProfilesByEmployeeNos(
                 unfinishedTasks.stream()
@@ -141,15 +149,14 @@ public class MyTaskApplicationService {
                 Collectors.mapping(TaskSubmissionRecord::submission, Collectors.toList())));
     }
 
-    /** 先确定当前用户待办，再按与任务列表相同的条件过滤并分页，total 为过滤后的待办总数。 */
+    /** 按任务状态缩小待办候选范围，计算当前用户待办后再应用其他条件和分页。 */
     public MyTaskPage list(String operatorEmployeeNo, TaskApplicationService.TaskQuery query) {
         var filter = (query == null ? TaskApplicationService.TaskQuery.defaultQuery() : query).normalized();
-        List<MyTaskView> matching = list(operatorEmployeeNo).stream()
+        List<MyTaskView> matching = findMyTasks(operatorEmployeeNo, filter.statusNames()).stream()
                 .filter(task -> contains(task.taskName(), filter.taskName())
                         && contains(task.projectNo(), filter.projectNo()) && contains(task.projectName(), filter.projectName())
                         && (filter.designerEmployeeNo() == null || filter.designerEmployeeNo().equals(task.designerEmployeeNo()))
-                        && (filter.reviewType() == null || filter.reviewType() == task.reviewType())
-                        && (filter.statuses().isEmpty() || filter.statuses().contains(task.status())))
+                        && (filter.reviewType() == null || filter.reviewType() == task.reviewType()))
                 .toList();
         long offset = (long) (filter.pageNum() - 1) * filter.pageSize();
         return new MyTaskPage(matching.size(), filter.pageNum(), filter.pageSize(),
