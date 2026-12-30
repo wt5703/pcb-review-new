@@ -12,6 +12,10 @@ import org.apache.ibatis.annotations.Update;
  */
 @Mapper
 public interface ReviewFileMapper {
+    /** 文件类别同时区分所属任务类型，独立报废单与评审任务可以有相同的数字 ID。 */
+    String SCRAP_CATEGORIES = "('OA_SCRAP_PROCESS', 'MATERIAL_RETURN_SLIP')";
+    String REVIEW_FILES = "file_category NOT IN " + SCRAP_CATEGORIES;
+    String SCRAP_FILES = "file_category IN " + SCRAP_CATEGORIES;
     @Select("SELECT COALESCE(MAX(id), 0) + 1 FROM review_file")
     long nextId();
 
@@ -27,17 +31,24 @@ public interface ReviewFileMapper {
 
     @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
-            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND is_latest=TRUE ORDER BY id")
+            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND " + REVIEW_FILES + " AND is_latest=TRUE ORDER BY id")
     java.util.List<ReviewFileRecord> findLatestByTaskId(long taskId);
 
     @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
-            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} ORDER BY uploaded_at DESC, id DESC")
+            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND " + REVIEW_FILES + " ORDER BY uploaded_at DESC, id DESC")
     java.util.List<ReviewFileRecord> findByTaskId(long taskId);
+
+    /** 查询报废单全部有效附件，不混入相同任务 ID 的评审文件。 */
+    @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, "
+            + "file_id AS fileId, file_name AS fileName, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, "
+            + "is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
+            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND " + SCRAP_FILES + " AND is_latest=TRUE ORDER BY id")
+    java.util.List<ReviewFileRecord> findScrapFilesByTaskId(long taskId);
 
     @Select("<script>SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
             + "file_id AS fileId, file_format AS fileFormat, file_size AS fileSize, md5, resource_path AS resourcePath, is_latest AS latest, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt, uploaded_stage AS uploadedStage "
-            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> ORDER BY uploaded_at DESC, id DESC</script>")
+            + "FROM review_file WHERE delete_status=0 AND task_id=#{taskId} AND " + REVIEW_FILES + " AND id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> ORDER BY uploaded_at DESC, id DESC</script>")
     java.util.List<ReviewFileRecord> findRetainedFiles(long taskId, java.util.List<Long> ids);
 
     @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_name AS fileName, "
@@ -66,8 +77,13 @@ public interface ReviewFileMapper {
      * 取消上传只解除文件与任务的关联，不删除公司资源服务中的原始文件。
      */
     @Update("UPDATE review_file SET task_id=NULL, uploaded_stage=NULL, is_latest=FALSE "
-            + "WHERE delete_status=0 AND task_id=#{taskId} AND file_id=#{fileId}")
+            + "WHERE delete_status=0 AND task_id=#{taskId} AND " + REVIEW_FILES + " AND file_id=#{fileId}")
     int unbindFromTask(long taskId, String fileId);
+
+    /** 报废附件取消后不再用于仓库提交校验，原始公司资源保留。 */
+    @Update("UPDATE review_file SET delete_status=1, is_latest=FALSE WHERE delete_status=0 AND task_id=#{taskId} "
+            + "AND file_id=#{fileId} AND " + SCRAP_FILES)
+    int removeScrapFile(long taskId, String fileId);
 
     /** 取消最新版本后，用该类别最近的历史版本恢复为当前有效文件。 */
     @Select("SELECT branch_round AS branchRound, branch_step AS branchStep, id, task_id AS taskId, file_category AS fileCategory, file_id AS fileId, file_name AS fileName, "
@@ -77,7 +93,7 @@ public interface ReviewFileMapper {
             + "ORDER BY uploaded_at DESC, id DESC LIMIT 1")
     ReviewFileRecord findLatestHistoricalByTaskIdAndCategory(long taskId, String fileCategory);
 
-    @Update("UPDATE review_file SET is_latest=TRUE WHERE delete_status=0 AND id=#{id} AND task_id=#{taskId}")
+    @Update("UPDATE review_file SET is_latest=TRUE WHERE delete_status=0 AND id=#{id} AND task_id=#{taskId} AND " + REVIEW_FILES)
     int markAsLatest(long taskId, long id);
 
     @Insert("INSERT INTO review_file (branch_round, branch_step, id, task_id, file_category, file_name, file_format, file_size, md5, "

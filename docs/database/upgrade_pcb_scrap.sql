@@ -1,7 +1,9 @@
 -- PCB 报废模块独立建表脚本，适用于已有评审平台的新装报废模块。
 -- 不扩展 review_task。建表和索引放在同一条 CREATE TABLE 中。
 -- 如果曾将报废单保存到 review_task：停服备份后，先执行本文件，
--- 再执行 migrate_scrap_tasks_from_review_task.sql，完成存量数据及外键切换后启动新版应用。
+-- 再执行 migrate_scrap_tasks_from_review_task.sql 完成主表与流程日志迁移。
+-- 如果存在旧 scrap_task_attachment 表，最后执行 migrate_scrap_attachments_to_review_file.sql。
+-- 报废附件直接使用现有 review_file，类别为 OA_SCRAP_PROCESS 或 MATERIAL_RETURN_SLIP。
 
 CREATE TABLE IF NOT EXISTS scrap_task (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -45,18 +47,3 @@ CREATE TABLE IF NOT EXISTS scrap_task_flow_record (
     INDEX idx_scrap_task_flow_task (task_id, id),
     CONSTRAINT fk_scrap_task_flow_task FOREIGN KEY (task_id) REFERENCES scrap_task(id)
 ) COMMENT='PCB 报废流程日志';
-
-CREATE TABLE IF NOT EXISTS scrap_task_attachment (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    delete_status TINYINT NOT NULL DEFAULT 0,
-    task_id BIGINT NOT NULL,
-    file_category VARCHAR(32) NOT NULL,
-    file_id VARCHAR(64) NOT NULL UNIQUE,
-    file_name VARCHAR(512) NOT NULL,
-    file_size BIGINT NOT NULL,
-    resource_path VARCHAR(1024) NOT NULL,
-    uploaded_by_employee_no VARCHAR(64) NOT NULL,
-    uploaded_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX idx_scrap_task_attachment_task (task_id, id),
-    CONSTRAINT fk_scrap_task_attachment_task FOREIGN KEY (task_id) REFERENCES scrap_task(id)
-) COMMENT='PCB 报废任务附件';

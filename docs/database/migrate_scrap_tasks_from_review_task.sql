@@ -1,6 +1,7 @@
 -- 仅用于已部署旧版报废模块、review_task 中存在 PCB_SCRAP 记录的 MySQL 数据库。
 -- 新装报废模块不执行本文件。
--- 执行顺序：停服并备份 -> upgrade_pcb_scrap.sql -> 本文件（一次） -> 启动新版应用。
+-- 执行顺序：停服并备份 -> upgrade_pcb_scrap.sql -> 本文件（一次）
+-- -> migrate_scrap_attachments_to_review_file.sql（存在旧附件表时执行） -> 启动新版应用。
 -- MySQL DDL 会隐式提交，请逐段执行并检查结果；任一步报错就停止，不要跳过错误继续。
 -- 保留原 task_id，既有附件、流程日志、Outbox 和邮件发送记录无需改 ID。
 
@@ -21,14 +22,10 @@ FROM review_task
 WHERE review_type='PCB_SCRAP';
 COMMIT;
 
--- 2. 切换两个子表外键；外键建立时数据库会验证所有附件、日志均存在对应报废单。
+-- 2. 切换流程日志外键；附件在后续脚本中统一迁入 review_file。
 ALTER TABLE scrap_task_flow_record
     DROP FOREIGN KEY fk_scrap_task_flow_task,
     ADD CONSTRAINT fk_scrap_task_flow_task FOREIGN KEY (task_id) REFERENCES scrap_task(id);
-ALTER TABLE scrap_task_attachment
-    DROP FOREIGN KEY fk_scrap_task_attachment_task,
-    ADD CONSTRAINT fk_scrap_task_attachment_task FOREIGN KEY (task_id) REFERENCES scrap_task(id);
-
 -- 3. 仅将复制成功的旧报废记录逻辑删除，防止其混入评审任务查询；原始数据和旧字段保留备查。
 UPDATE review_task
 SET delete_status=1

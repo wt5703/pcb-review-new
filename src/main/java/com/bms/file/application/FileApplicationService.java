@@ -4,7 +4,8 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.file.domain.FileCategory;
 import com.bms.review.domain.ReviewRole;
-import com.bms.scrap.application.ScrapAttachmentApplicationService;
+import com.bms.scrap.application.ScrapFileAccessService;
+import com.bms.scrap.domain.ScrapStatus;
 import com.bms.file.infrastructure.ResourceServiceClient;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
@@ -35,7 +36,7 @@ public class FileApplicationService {
     private final ReviewFileMapper fileMapper;
     private final ReviewTaskMapper taskMapper;
     private final ResourceServiceClient resourceServiceClient;
-    private final ScrapAttachmentApplicationService scrapAttachments;
+    private final ScrapFileAccessService scrapFileAccess;
 
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
                                   ResourceServiceClient resourceServiceClient) {
@@ -52,12 +53,12 @@ public class FileApplicationService {
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
                                   ResourceServiceClient resourceServiceClient,
                                   com.bms.workflow.application.StructureWorkflowApplicationService branches,
-                                  ScrapAttachmentApplicationService scrapAttachments) {
+                                  ScrapFileAccessService scrapFileAccess) {
         this.fileMapper = fileMapper;
         this.taskMapper = taskMapper;
         this.resourceServiceClient = resourceServiceClient;
         this.branches = branches;
-        this.scrapAttachments = scrapAttachments;
+        this.scrapFileAccess = scrapFileAccess;
     }
 
     /**
@@ -204,6 +205,9 @@ public class FileApplicationService {
         ReviewTaskRecord task = requireTask(taskId);
         if (!operatorEmployeeNo.equals(task.getDesignerEmployeeNo()))
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅任务设计者可以上传工艺、结构评审文件");
+        if (groups.keySet().stream().anyMatch(category -> category != FileCategory.PROCESS && category != FileCategory.STRUCTURE)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分组上传仅支持 PROCESS 和 STRUCTURE，报废附件请通过普通上传接口提交");
+        }
         if (TaskStatus.isClosed(task.getStatus()))
             throw new BusinessException(ErrorCode.TASK_STATUS_CONFLICT, "已结束任务不允许上传新文件");
         var retained = new java.util.EnumMap<FileCategory, List<ReviewFileRecord>>(FileCategory.class);
@@ -268,7 +272,15 @@ public class FileApplicationService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件类型和上传文件不能为空");
         }
         if (category.isScrapAttachment()) {
-            return scrapAttachments.upload(taskId, category, files, operatorEmployeeNo).stream().map(FileView::from).toList();
+            scrapFileAccess.requireWarehouseOperator(taskId, operatorEmployeeNo);
+            if (files.stream().anyMatch(file -> file.getOriginalFilename().length() > 512
+                    || file.getOriginalFilename().chars().anyMatch(Character::isISOControl))) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请上传有效文件，文件名最多512字符");
+            }
+            // 报废单各份附件均保留有效，复用相同的文件上传和元数据存储过程。
+            var uploaded = files.stream().map(file -> uploadTaskFile(taskId, ScrapStatus.WAREHOUSE_PROCESSING.name(),
+                    category, file, operatorEmployeeNo)).toList();
+            return saveUploadedFiles(uploaded);
         }
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskAccess(taskId, operatorEmployeeNo, category, true);
@@ -279,25 +291,31 @@ public class FileApplicationService {
                                            List<MultipartFile> files, String operatorEmployeeNo) {
         long taskId = task.getId();
         List<ReviewFileRecord> uploaded = files.stream()
-                .map(file -> uploadTaskFile(task, category, file, operatorEmployeeNo)).toList();
+                .map(file -> uploadTaskFile(taskId, task.getStatus(), category, file, operatorEmployeeNo)).toList();
+        if (task.usesPcbBranches()) uploaded.forEach(record -> branches.describeUpload(task, category, record));
         fileMapper.markLatestAsHistorical(taskId, category.name());
+        var stored = saveUploadedFiles(uploaded);
+        if (task.usesPcbBranches()) branches.afterFileUploaded(task, category, operatorEmployeeNo);
+        return stored;
+    }
+
+    private List<FileView> saveUploadedFiles(List<ReviewFileRecord> uploaded) {
         for (ReviewFileRecord record : uploaded) {
             record.setId(nextId());
             if (fileMapper.insert(record) != 1) {
                 throw new BusinessException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "保存任务文件失败");
             }
         }
-        if (task.usesPcbBranches()) branches.afterFileUploaded(task, category, operatorEmployeeNo);
         return uploaded.stream().map(FileView::from).toList();
     }
 
-    private ReviewFileRecord uploadTaskFile(ReviewTaskRecord task, FileCategory category, MultipartFile file,
+    private ReviewFileRecord uploadTaskFile(long taskId, String stage, FileCategory category, MultipartFile file,
                                             String operatorEmployeeNo) {
         String md5 = md5(file);
         String fileId = UUID.randomUUID().toString();
         ResourceServiceClient.StoredResource resource = resourceServiceClient.upload(file, fileId);
         ReviewFileRecord record = new ReviewFileRecord();
-        record.setTaskId(task.getId());
+        record.setTaskId(taskId);
         record.setFileCategory(category.name());
         record.setFileName(file.getOriginalFilename());
         record.setFileFormat(fileFormat(file.getOriginalFilename()));
@@ -307,8 +325,7 @@ public class FileApplicationService {
         record.setResourcePath(resource.resourcePath());
         record.setLatest(true);
         record.setUploadedByEmployeeNo(operatorEmployeeNo);
-        record.setUploadedStage(task.getStatus());
-        if (task.usesPcbBranches()) branches.describeUpload(task, category, record);
+        record.setUploadedStage(stage);
         return record;
     }
 
@@ -317,14 +334,13 @@ public class FileApplicationService {
      */
     public DownloadContent downloadFile(String fileId, String operatorEmployeeNo) {
         ReviewFileRecord file = findFileReference(fileId);
-        if (file == null && scrapAttachments != null) {
-            file = scrapAttachments.findByUuid(fileId);
-        }
         if (file == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "文件不存在");
         }
-        if (file.getTaskId() != null && !FileCategory.valueOf(file.getFileCategory()).isScrapAttachment()) {
-            requireTaskAccess(file.getTaskId(), operatorEmployeeNo, FileCategory.valueOf(file.getFileCategory()), false);
+        if (file.getTaskId() != null) {
+            FileCategory category = FileCategory.valueOf(file.getFileCategory());
+            if (category.isScrapAttachment()) scrapFileAccess.requireTask(file.getTaskId());
+            else requireTaskAccess(file.getTaskId(), operatorEmployeeNo, category, false);
         } else if (file.getTaskId() == null && (operatorEmployeeNo == null || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo()))) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅上传人可下载尚未关联任务的文件");
         }
@@ -334,9 +350,8 @@ public class FileApplicationService {
 
     public List<FileView> listLatestByCategory(long taskId, FileCategory category, String operatorEmployeeNo) {
         if (category.isScrapAttachment()) {
-            return scrapAttachments.list(taskId, category).stream().map(FileView::from).toList();
-        }
-        requireTaskAccess(taskId, operatorEmployeeNo, category, false);
+            scrapFileAccess.requireTask(taskId);
+        } else requireTaskAccess(taskId, operatorEmployeeNo, category, false);
         return fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream().map(FileView::from).toList();
     }
 
@@ -354,14 +369,17 @@ public class FileApplicationService {
     public void unbindFile(long taskId, String fileId, String operatorEmployeeNo) {
         String normalizedFileId = requireFileUuid(fileId);
         ReviewFileRecord file = fileMapper.findByFileId(normalizedFileId);
-        if (file == null && scrapAttachments != null && scrapAttachments.findByUuid(normalizedFileId) != null) {
-            scrapAttachments.unbind(taskId, normalizedFileId, operatorEmployeeNo);
-            return;
-        }
-        taskMapper.lockById(taskId);
         if (file == null || !Long.valueOf(taskId).equals(file.getTaskId())) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "当前任务不存在该文件");
         }
+        if (FileCategory.valueOf(file.getFileCategory()).isScrapAttachment()) {
+            scrapFileAccess.requireWarehouseOperator(taskId, operatorEmployeeNo);
+            if (fileMapper.removeScrapFile(taskId, normalizedFileId) != 1) {
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "当前任务不存在该报废附件");
+            }
+            return;
+        }
+        taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskAccess(taskId, operatorEmployeeNo,
                 FileCategory.valueOf(file.getFileCategory()), false);
         if (TaskStatus.isClosed(task.getStatus())) {

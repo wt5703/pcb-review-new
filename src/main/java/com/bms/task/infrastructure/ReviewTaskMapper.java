@@ -175,7 +175,8 @@ public interface ReviewTaskMapper {
     @Update("UPDATE task_check_item SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId}")
     int deleteTaskCheckItems(long taskId);
 
-    @Update("UPDATE review_file SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId}")
+    @Update("UPDATE review_file SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId} AND "
+            + com.bms.file.infrastructure.ReviewFileMapper.REVIEW_FILES)
     int deleteTaskFileRecords(long taskId);
 
     @Update("UPDATE task_flow_record SET delete_status=1 WHERE delete_status=0 AND task_id=#{taskId}")

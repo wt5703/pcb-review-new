@@ -3,6 +3,8 @@ package com.bms.scrap.application;
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.file.domain.FileCategory;
+import com.bms.file.infrastructure.ReviewFileMapper;
+import com.bms.file.infrastructure.ReviewFileRecord;
 import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.scrap.domain.ScrapModels.Action;
 import com.bms.scrap.domain.ScrapModels.Advance;
@@ -17,7 +19,6 @@ import com.bms.scrap.domain.ScrapModels.TaskDetail;
 import com.bms.scrap.domain.ScrapModels.TaskSummary;
 import com.bms.scrap.domain.ScrapStatus;
 import com.bms.scrap.infrastructure.ScrapTaskMapper;
-import com.bms.scrap.infrastructure.ScrapTaskMapper.Attachment;
 import com.bms.scrap.infrastructure.ScrapTaskMapper.Task;
 import com.bms.scrap.infrastructure.ScrapTaskRecord;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,17 +33,19 @@ import java.util.List;
 @Service
 public class ScrapTaskApplicationService {
     private final ScrapTaskMapper mapper;
+    private final ReviewFileMapper files;
     private final ScrapTaskDirectory directory;
     private final UserCenterDictionaryClient dictionary;
     private final String statusDictionary;
     private final String processingMethodDictionary;
 
-    public ScrapTaskApplicationService(ScrapTaskMapper mapper,
+    public ScrapTaskApplicationService(ScrapTaskMapper mapper, ReviewFileMapper files,
                                        ScrapTaskDirectory directory, UserCenterDictionaryClient dictionary,
                                        @Value("${scrap.dictionary.status:PCB-SCRAP-STATUS}") String statusDictionary,
                                        @Value("${scrap.dictionary.processing-method:PCB-SCRAP-PROCESSING-METHOD}")
                                        String processingMethodDictionary) {
         this.mapper = mapper;
+        this.files = files;
         this.directory = directory;
         this.dictionary = dictionary;
         this.statusDictionary = statusDictionary;
@@ -102,7 +105,8 @@ public class ScrapTaskApplicationService {
             if (request.result() == null) {
                 throw validation("请选择仓库处理结果");
             }
-            var types = mapper.files(id).stream().map(Attachment::type).collect(java.util.stream.Collectors.toSet());
+            var types = files.findScrapFilesByTaskId(id).stream().map(file -> FileCategory.valueOf(file.getFileCategory()))
+                    .collect(java.util.stream.Collectors.toSet());
             if (!types.containsAll(List.of(FileCategory.OA_SCRAP_PROCESS, FileCategory.MATERIAL_RETURN_SLIP))) {
                 throw validation("请上传 OA 报废流程和退料单");
             }
@@ -165,7 +169,7 @@ public class ScrapTaskApplicationService {
                 new DictionaryValue(task.processingMethodCode(),
                         dictionary.findName(processingMethodDictionary, task.processingMethodCode())),
                 task.pcbType(), task.warehouseResult(), task.creatorEmployeeNo(), task.creatorName(),
-                task.createdAt(), task.updatedAt(), task.version(), mapper.files(id).stream().map(this::attachmentView).toList(),
+                task.createdAt(), task.updatedAt(), task.version(), files.findScrapFilesByTaskId(id).stream().map(this::attachmentView).toList(),
                 logs);
     }
 
@@ -189,9 +193,9 @@ public class ScrapTaskApplicationService {
         return new DictionaryValue(status.name(), name == null ? status.displayName() : name);
     }
 
-    private AttachmentView attachmentView(Attachment file) {
-        return new AttachmentView(file.id(), file.type(), file.fileName(), file.fileSize(),
-                file.uploadedByEmployeeNo(), file.uploadedAt(), file.fileId());
+    private AttachmentView attachmentView(ReviewFileRecord file) {
+        return new AttachmentView(file.getId(), FileCategory.valueOf(file.getFileCategory()), file.getFileName(), file.getFileSize(),
+                file.getUploadedByEmployeeNo(), file.getUploadedAt(), file.getFileId());
     }
 
     private static Task requireTask(Task task) {

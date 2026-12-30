@@ -112,6 +112,8 @@ class ScrapTaskIntegrationTest {
         assertThat(finished.at("/flowLogs/5/actionCode").asText()).isEqualTo("FINISH");
         assertThat(finished.get("attachments").size()).isEqualTo(2);
         assertThat(finished.at("/attachments/0/fileId").asText()).isEqualTo(attachment);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_file WHERE task_id=? AND file_category IN ('OA_SCRAP_PROCESS','MATERIAL_RETURN_SLIP')", Integer.class, id)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT md5 FROM review_file WHERE file_id=?", String.class, attachment)).hasSize(32);
         advance(id, "PLAN", null).andExpect(status().isConflict());
 
         var mails = outbox.findByAggregate("PCB_SCRAP", id);
@@ -221,12 +223,41 @@ class ScrapTaskIntegrationTest {
         assertThat(detail(id).path("pcbName").asText()).isEqualTo("控制板");
         advance(id, "RND", null).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT task_status FROM review_task WHERE id=?", String.class, id)).isEqualTo("DRAFT");
+        advance(id, "MANAGER", null).andExpect(status().isOk());
+        advance(id, "PROCESS", null).andExpect(status().isOk());
+        String scrapFile = upload(id, "OA_SCRAP_PROCESS");
+        var reviewUpload = mvc.perform(multipart("/files/upload")
+                        .file(new MockMultipartFile("file", "评审文件.pcb", "application/octet-stream", new byte[]{7, 8}))
+                        .param("taskId", "" + id).param("fileCategory", "PCB").header("userId", "PLAN"))
+                .andExpect(status().isOk()).andReturn();
+        String reviewFile = json.readTree(reviewUpload.getResponse().getContentAsByteArray()).at("/data/fileId").asText();
+        mvc.perform(multipart("/files/upload/grouped")
+                        .file(new MockMultipartFile("OA_SCRAP_PROCESS", "绕过权限.pdf", "application/pdf", new byte[]{1}))
+                        .param("taskId", "" + id).param("fileCategories", "OA_SCRAP_PROCESS").header("userId", "PLAN"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_file WHERE task_id=? AND delete_status=0", Integer.class, id)).isEqualTo(2);
+        assertThat(detail(id).get("attachments")).hasSize(1);
+        assertThat(detail(id).at("/attachments/0/fileId").asText()).isEqualTo(scrapFile);
+        mvc.perform(get("/tasks/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.files.length()").value(1))
+                .andExpect(jsonPath("$.data.files[0].fileId").value(reviewFile));
+        mvc.perform(get("/tasks/{id}/files/latest", id).header("userId", "PLAN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.PCB.length()").value(1))
+                .andExpect(jsonPath("$.data.OA_SCRAP_PROCESS").doesNotExist());
+        mvc.perform(delete("/files").param("taskId", "" + id).param("fileId", scrapFile).header("userId", "PLAN"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/files").param("taskId", "" + id).param("fileId", reviewFile).header("userId", "WAREHOUSE"))
+                .andExpect(status().isForbidden());
 
         mvc.perform(delete("/tasks/{id}", id).header("userId", "PLAN")).andExpect(status().isOk());
-        assertThat(detail(id).at("/status/code").asText()).isEqualTo("HARDWARE_MANAGER_REVIEWING");
-        assertThat(outbox.findByAggregate("PCB_SCRAP", id)).hasSize(2);
+        assertThat(detail(id).at("/status/code").asText()).isEqualTo("WAREHOUSE_PROCESSING");
+        assertThat(outbox.findByAggregate("PCB_SCRAP", id)).hasSize(4);
         assertThat(jdbc.queryForObject("SELECT delete_status FROM notification_send_record WHERE outbox_event_id=?", Integer.class, scrapMail.getId())).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task_flow_record WHERE task_id=?", Integer.class, id)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task_flow_record WHERE task_id=?", Integer.class, id)).isEqualTo(4);
+        mvc.perform(get("/files/download").param("fileId", scrapFile).header("userId", "PLAN"))
+                .andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1, 2, 3}));
+        assertThat(jdbc.queryForObject("SELECT delete_status FROM review_file WHERE file_id=?", Integer.class, scrapFile)).isZero();
+        assertThat(jdbc.queryForObject("SELECT delete_status FROM review_file WHERE file_id=?", Integer.class, reviewFile)).isEqualTo(1);
     }
 
     private void person(String id, String systemRoles, String role) {

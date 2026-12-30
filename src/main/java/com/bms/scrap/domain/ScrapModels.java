@@ -147,7 +147,7 @@ public final class ScrapModels {
             @Schema(description = "每页条数，1至100") int pageSize) { }
 
     public record AttachmentView(
-            @Schema(description = "报废附件记录主键，下载请使用fileId") long id,
+            @Schema(description = "review_file文件记录主键，下载请使用fileId") long id,
             @Schema(description = "文件类型：OA_SCRAP_PROCESS为OA报废流程；MATERIAL_RETURN_SLIP为退料单") FileCategory type,
             @Schema(description = "文件名称") String fileName,
             @Schema(description = "文件大小，单位字节") long fileSize,

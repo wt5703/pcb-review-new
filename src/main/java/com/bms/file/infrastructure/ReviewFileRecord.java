@@ -5,7 +5,7 @@ import java.time.LocalDateTime;
 /**
  * @author 王涛
  * @date 2026-09-16
- * @description 与 review_file 表对应的文件持久化记录，保存 PCB 文件标识、资源路径和文件元数据，不保存文件二进制内容。
+ * @description 评审文件与报废附件共用的持久化记录，以文件类别确定所属任务类型，保存资源路径和元数据。
  */
 public class ReviewFileRecord {
     private int branchRound;

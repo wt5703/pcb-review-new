@@ -14,17 +14,15 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** 验证旧报废单迁移后保留原 ID、历史附件和日志，且子表外键真正切换到新主表。 */
+/** 验证旧报废单迁移后保留原 ID、历史日志，且流程外键真正切换到新主表。 */
 class ScrapTaskMigrationTest {
     @Test
-    void preservesLegacyDataAndSwitchesBothForeignKeysToIndependentTasks() throws Exception {
+    void preservesLegacyDataAndSwitchesFlowForeignKeyToIndependentTasks() throws Exception {
         var source = legacyDatabase();
         var jdbc = new JdbcTemplate(source);
         insertLegacy(jdbc, 7, 0);
         insertLegacy(jdbc, 9, 1);
         jdbc.update("INSERT INTO review_task (id,review_type,task_name,delete_status) VALUES (50,'PCB','普通评审',0)");
-        jdbc.update("INSERT INTO scrap_task_attachment (task_id,file_category,file_id,file_name,file_size,resource_path,uploaded_by_employee_no) "
-                + "VALUES (7,'OA_SCRAP_PROCESS','legacy-uuid','原流程.pdf',3,'/old/file','WAREHOUSE')");
         jdbc.update("INSERT INTO scrap_task_flow_record (task_id,action_code,operate_employee_no,from_status,to_status,next_operator_employee_nos) "
                 + "VALUES (7,'APPROVE','PROCESS','PROCESS_REVIEWING','WAREHOUSE_PROCESSING','WAREHOUSE')");
 
@@ -47,13 +45,9 @@ class ScrapTaskMigrationTest {
         assertThat(row.get("updated_at").toString()).isEqualTo("2026-11-02 11:00:00.0");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task WHERE review_type='PCB_SCRAP' AND delete_status=0", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT delete_status FROM review_task WHERE id=50", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT file_id FROM scrap_task_attachment WHERE task_id=7", String.class)).isEqualTo("legacy-uuid");
         assertThat(jdbc.queryForObject("SELECT to_status FROM scrap_task_flow_record WHERE task_id=7", String.class)).isEqualTo("WAREHOUSE_PROCESSING");
 
-        // 只有 review_task 中存在的 ID，不能再被当作报废单挂接附件或流程日志。
-        assertThatThrownBy(() -> jdbc.update("INSERT INTO scrap_task_attachment (task_id,file_category,file_id,file_name,file_size,resource_path,uploaded_by_employee_no) "
-                + "VALUES (50,'OA_SCRAP_PROCESS','bad-uuid','bad.pdf',1,'/bad','WAREHOUSE')"))
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // 只有 review_task 中存在的 ID，不能再被当作报废单挂接流程日志。
         assertThatThrownBy(() -> jdbc.update("INSERT INTO scrap_task_flow_record (task_id,action_code,operate_employee_no,to_status,next_operator_employee_nos) "
                 + "VALUES (50,'CREATE','PLAN','RND_REVIEWING','RND')"))
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
@@ -89,7 +83,7 @@ class ScrapTaskMigrationTest {
                     version BIGINT, created_at TIMESTAMP, updated_at TIMESTAMP
                 )
                 """);
-        // 模拟旧模块的两个子表外键；其余定义使用当前安装脚本，避免重复维护字段。
+        // 模拟旧模块的流程日志外键；其余定义使用当前安装脚本，避免重复维护字段。
         String setup = new FileSystemResource("docs/database/upgrade_pcb_scrap.sql").getContentAsString(StandardCharsets.UTF_8);
         execute(source, setup.replace("REFERENCES scrap_task(id)", "REFERENCES review_task(id)"));
         return source;
