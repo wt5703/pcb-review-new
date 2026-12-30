@@ -43,15 +43,27 @@ class ScrapTaskDirectory {
     void requireOperator(ScrapStatus status, String creator, String employeeNo) {
         boolean allowed = switch (status) {
             case PENDING_INITIATION, CREATOR_CONFIRMING -> creator.equals(employeeNo);
-            case RND_REVIEWING -> hasRole(employeeNo, ReviewRole.RND);
-            case HARDWARE_MANAGER_REVIEWING -> whitelistService.hasSystemRole(employeeNo, SystemRole.HARDWARE_MANAGER);
-            case PROCESS_REVIEWING -> hasRole(employeeNo, ReviewRole.SCRAP_PROCESS);
-            case WAREHOUSE_PROCESSING -> hasRole(employeeNo, ReviewRole.WAREHOUSE);
-            case FINISHED -> false;
+            default -> canHandleRoleStage(status, employeeNo);
         };
         if (!allowed) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "当前用户无权处理此报废节点");
         }
+    }
+
+    /** 与流程操作共用当前有效角色判断，每个请求计算一次，不按任务逐条查询角色。 */
+    List<ScrapStatus> roleOperableStatuses(String employeeNo) {
+        return java.util.Arrays.stream(ScrapStatus.values())
+                .filter(status -> canHandleRoleStage(status, employeeNo)).toList();
+    }
+
+    private boolean canHandleRoleStage(ScrapStatus status, String employeeNo) {
+        return switch (status) {
+            case RND_REVIEWING -> hasRole(employeeNo, ReviewRole.RND);
+            case HARDWARE_MANAGER_REVIEWING -> whitelistService.hasSystemRole(employeeNo, SystemRole.HARDWARE_MANAGER);
+            case PROCESS_REVIEWING -> hasRole(employeeNo, ReviewRole.SCRAP_PROCESS);
+            case WAREHOUSE_PROCESSING -> hasRole(employeeNo, ReviewRole.WAREHOUSE);
+            default -> false;
+        };
     }
 
     List<String> operators(ScrapStatus status, String creator) {

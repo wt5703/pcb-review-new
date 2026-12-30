@@ -145,12 +145,27 @@ public class ScrapTaskApplicationService {
 
     @Transactional(readOnly = true)
     public Page page(List<ScrapStatus> statuses, String projectNo, String projectName, int pageNum, int pageSize) {
+        return toPage(mapper.page(statuses, projectNo, projectName, pageSize, (pageNum - 1L) * pageSize),
+                mapper.count(statuses, projectNo, projectName), pageNum, pageSize);
+    }
+
+    /** 仅查询当前用户在当前节点可处理的报废单，筛选、排序和分页均由数据库执行。 */
+    @Transactional(readOnly = true)
+    public Page myTasks(String employeeNo, List<ScrapStatus> statuses, String projectNo, String projectName,
+                        int pageNum, int pageSize) {
+        List<ScrapStatus> roleStatuses = directory.roleOperableStatuses(employeeNo);
+        long total = mapper.countMyTasks(employeeNo, roleStatuses, statuses, projectNo, projectName);
+        var rows = total == 0 ? List.<ScrapTaskMapper.Summary>of()
+                : mapper.pageMyTasks(employeeNo, roleStatuses, statuses, projectNo, projectName, pageSize, (pageNum - 1L) * pageSize);
+        return toPage(rows, total, pageNum, pageSize);
+    }
+
+    private Page toPage(List<ScrapTaskMapper.Summary> rows, long total, int pageNum, int pageSize) {
         var names = new EnumMap<ScrapStatus, DictionaryValue>(ScrapStatus.class);
-        List<TaskSummary> items = mapper.page(statuses, projectNo, projectName, pageSize, (pageNum - 1L) * pageSize)
-                .stream().map(row -> new TaskSummary(row.id(), row.pcbName(), row.boardPosition(), row.projectNo(),
+        List<TaskSummary> items = rows.stream().map(row -> new TaskSummary(row.id(), row.pcbName(), row.boardPosition(), row.projectNo(),
                         row.projectName(), names.computeIfAbsent(row.status(), this::status), row.creatorEmployeeNo(),
                         row.creatorName(), row.createdAt(), row.version())).toList();
-        return new Page(items, mapper.count(statuses, projectNo, projectName), pageNum, pageSize);
+        return new Page(items, total, pageNum, pageSize);
     }
 
     @Transactional(readOnly = true)

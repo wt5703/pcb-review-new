@@ -192,6 +192,118 @@ class ScrapTaskIntegrationTest {
     }
 
     @Test
+    void myTasksFollowCurrentWorkflowStageAndDisappearAfterFinishing() throws Exception {
+        person("PLAN2", "", "PLANNING");
+        long id = create();
+        myTasks("RND").andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(id))
+                .andExpect(jsonPath("$.data.items[0].status.name").value("研发待审"));
+        myTasks("PLAN").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("MANAGER").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("PROCESS").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("WAREHOUSE").andExpect(jsonPath("$.data.total").value(0));
+
+        advance(id, "RND", null).andExpect(status().isOk());
+        myTasks("RND").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("MANAGER").andExpect(jsonPath("$.data.items[0].id").value(id));
+        advance(id, "MANAGER", null).andExpect(status().isOk());
+        myTasks("MANAGER").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("PROCESS").andExpect(jsonPath("$.data.items[0].id").value(id));
+        advance(id, "PROCESS", null).andExpect(status().isOk());
+        myTasks("PROCESS").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("WAREHOUSE").andExpect(jsonPath("$.data.items[0].id").value(id));
+        myTasks("QUALITY").andExpect(jsonPath("$.data.total").value(0));
+
+        upload(id, "OA_SCRAP_PROCESS");
+        upload(id, "MATERIAL_RETURN_SLIP");
+        advance(id, "WAREHOUSE", "SCRAPPED").andExpect(status().isOk());
+        myTasks("WAREHOUSE").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("PLAN").andExpect(jsonPath("$.data.items[0].id").value(id));
+        myTasks("PLAN2").andExpect(jsonPath("$.data.total").value(0));
+        advance(id, "PLAN", null).andExpect(status().isOk());
+        myTasks("PLAN").andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get(ROOT + "/my").header("userId", "PLAN").param("statuses", "FINISHED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+    }
+
+    @Test
+    void returnedTasksBelongOnlyToTheCreatorUntilResubmitted() throws Exception {
+        person("PLAN2", "", "PLANNING");
+        long id = create();
+        returnTo(id, "RND", "PENDING_INITIATION").andExpect(status().isOk());
+
+        myTasks("PLAN").andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].status.code").value("PENDING_INITIATION"));
+        myTasks("PLAN2").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("RND").andExpect(jsonPath("$.data.total").value(0));
+        advance(id, "PLAN", null).andExpect(status().isOk());
+        myTasks("PLAN").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("RND").andExpect(jsonPath("$.data.items[0].id").value(id));
+    }
+
+    @Test
+    void myTasksUseDatabaseFilteringSortingAndPaginationAndExcludeDeletedRows() throws Exception {
+        long first = create();
+        long second = create();
+        long third = create();
+        long deleted = create();
+        long finished = create();
+        jdbc.update("UPDATE scrap_task SET project_no='P-001',project_name='项目甲' WHERE id=?", first);
+        jdbc.update("UPDATE scrap_task SET project_no='P-002',project_name='项目甲' WHERE id=?", second);
+        jdbc.update("UPDATE scrap_task SET project_no='P-003',project_name='项目乙' WHERE id=?", third);
+        jdbc.update("UPDATE scrap_task SET delete_status=1 WHERE id=?", deleted);
+        jdbc.update("UPDATE scrap_task SET task_status='FINISHED' WHERE id=?", finished);
+
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("pageSize", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.total").value(3)).andExpect(jsonPath("$.data.pageNum").value(1))
+                .andExpect(jsonPath("$.data.pageSize").value(2)).andExpect(jsonPath("$.data.items.length()").value(2))
+                .andExpect(jsonPath("$.data.items[0].id").value(third)).andExpect(jsonPath("$.data.items[1].id").value(second));
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("pageNum", "2").param("pageSize", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.items.length()").value(1)).andExpect(jsonPath("$.data.items[0].id").value(first));
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("pageNum", "3").param("pageSize", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(3)).andExpect(jsonPath("$.data.items").isEmpty());
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("projectNo", "P-00").param("projectName", "甲")
+                        .param("statuses", "RND_REVIEWING", "PROCESS_REVIEWING").param("pageSize", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.items.length()").value(1)).andExpect(jsonPath("$.data.items[0].id").value(second));
+        myTasks("UNKNOWN").andExpect(jsonPath("$.data.total").value(0)).andExpect(jsonPath("$.data.items").isEmpty());
+        myTasks("RND").andExpect(jsonPath("$.data.pageSize").value(20));
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("pageNum", "0")).andExpect(status().isBadRequest());
+        mvc.perform(get(ROOT + "/my").header("userId", "RND").param("pageSize", "101")).andExpect(status().isBadRequest());
+        mvc.perform(get(ROOT + "/my").header("userId", " ")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void myTasksUseCurrentValidRolesAndReturnAUnionWithoutDuplicates() throws Exception {
+        person("MULTI", "HARDWARE-MANAGER", "RND");
+        jdbc.update("INSERT INTO reviewer_whitelist_role (employee_no,review_role,created_by_employee_no) VALUES "
+                + "('MULTI','SCRAP_PROCESS','MULTI'),('MULTI','WAREHOUSE','MULTI')");
+        long rnd = create();
+        long manager = create();
+        advance(manager, "RND", null).andExpect(status().isOk());
+        long process = create();
+        advance(process, "RND", null).andExpect(status().isOk());
+        advance(process, "MANAGER", null).andExpect(status().isOk());
+        long warehouse = create();
+        advance(warehouse, "RND", null).andExpect(status().isOk());
+        advance(warehouse, "MANAGER", null).andExpect(status().isOk());
+        advance(warehouse, "PROCESS", null).andExpect(status().isOk());
+        // 处理人快照过时不影响当前有效角色；待办与实际节点操作权限保持一致。
+        jdbc.update("UPDATE scrap_task SET assigned_employee_nos='OLD_EMPLOYEE' WHERE id=?", rnd);
+        myTasks("MULTI").andExpect(jsonPath("$.data.total").value(4))
+                .andExpect(jsonPath("$.data.items[*].id").value(org.hamcrest.Matchers.contains(
+                        (int) warehouse, (int) process, (int) manager, (int) rnd)));
+        jdbc.update("UPDATE reviewer_whitelist_role SET delete_status=1 WHERE employee_no='MULTI' AND review_role='RND'");
+        myTasks("MULTI").andExpect(jsonPath("$.data.total").value(3));
+        jdbc.update("UPDATE reviewer_whitelist SET roles='' WHERE employee_no='MULTI'");
+        myTasks("MULTI").andExpect(jsonPath("$.data.total").value(2));
+        jdbc.update("UPDATE reviewer_whitelist SET delete_status=1 WHERE employee_no='MULTI'");
+        myTasks("MULTI").andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test
     void documentsScrapFieldsAndRemovesStateVersionAndDedicatedFileRoutes() throws Exception {
         JsonNode api = json.readTree(mvc.perform(get("/openapi.json")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray());
@@ -207,6 +319,7 @@ class ScrapTaskIntegrationTest {
         assertThat(schemas.at("/FileCategory/enum").toString()).contains("OA_SCRAP_PROCESS", "MATERIAL_RETURN_SLIP");
         assertThat(api.at("/paths").path(ROOT).at("/get/description").asText())
                 .contains("PENDING_INITIATION", "待发起", "FINISHED", "已结束", "<br/>");
+        assertThat(api.at("/paths").path(ROOT + "/my").path("get").path("summary").asText()).isEqualTo("分页查询我的报废待办任务");
     }
 
     @Test
@@ -287,6 +400,10 @@ class ScrapTaskIntegrationTest {
     private ResultActions targets(long id, String user) throws Exception {
         return mvc.perform(get(ROOT + "/{id}/workflow/return-targets", id).header("userId", user))
                 .andExpect(status().isOk());
+    }
+
+    private ResultActions myTasks(String user) throws Exception {
+        return mvc.perform(get(ROOT + "/my").header("userId", user)).andExpect(status().isOk());
     }
 
     private ResultActions advance(long id, String user, String result) throws Exception {

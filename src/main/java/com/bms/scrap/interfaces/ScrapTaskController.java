@@ -78,6 +78,25 @@ public class ScrapTaskController {
         return ok(service.page(statuses, projectNo, projectName, pageNum, pageSize), request);
     }
 
+    @GetMapping("/my")
+    @Operation(summary = "分页查询我的报废待办任务", description = "根据请求头userId返回当前用户需要处理的报废单，按任务ID倒序排列。<br/>"
+            + "PENDING_INITIATION（待发起）、CREATOR_CONFIRMING（待发起人确认）：仅该报废单发起人可见。<br/>"
+            + "RND_REVIEWING（研发审核）：研发角色RND；HARDWARE_MANAGER_REVIEWING（经理审核）：系统角色HARDWARE-MANAGER。<br/>"
+            + "PROCESS_REVIEWING（工艺审核）：SCRAP_PROCESS角色；WAREHOUSE_PROCESSING（仓库处理）：WAREHOUSE角色。<br/>"
+            + "按当前有效角色判断，多角色用户返回各节点待办的并集；仅收到抄送通知的人员不因此获得待办。<br/>"
+            + "已结束、已删除以及当前无需该用户处理的任务不返回；项目编号、项目名称支持包含匹配，状态支持多选。<br/>"
+            + "响应结构与报废单列表一致：items、total、pageNum、pageSize。<br/>" + ScrapStatus.DESCRIPTION)
+    ApiResponse<Page> myTasks(
+            @Parameter(description = ScrapStatus.DESCRIPTION + "<br/>仅筛选我的当前待办，选择FINISHED返回空列表。") @RequestParam(required = false) List<ScrapStatus> statuses,
+            @Parameter(description = "项目编号，支持包含匹配") @RequestParam(required = false) String projectNo,
+            @Parameter(description = "项目名称，支持包含匹配") @RequestParam(required = false) String projectName,
+            @Parameter(description = "页码，从1开始，默认1") @RequestParam(defaultValue = "1") @Min(1) int pageNum,
+            @Parameter(description = "每页条数，1至100，默认20") @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize,
+            @Parameter(description = "当前登录人员工工号，必填；不需要userName") @NotBlank @RequestHeader("userId") String employeeNo,
+            HttpServletRequest request) {
+        return ok(service.myTasks(employeeNo, statuses, projectNo, projectName, pageNum, pageSize), request);
+    }
+
     @GetMapping("/{taskId}")
     @Operation(summary = "查询报废单详情", description = "返回报废业务信息、当前状态、仓库附件及流程日志。<br/>"
             + "附件使用fileId通过/files/download下载；version仅用于修改表单。")

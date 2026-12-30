@@ -31,6 +31,11 @@ public interface ScrapTaskMapper {
             + "<if test='projectNo != null and !projectNo.isBlank()'>AND LOCATE(#{projectNo}, project_no) &gt; 0 </if>"
             + "<if test='projectName != null and !projectName.isBlank()'>AND LOCATE(#{projectName}, project_name) &gt; 0 </if>"
             + "</where>";
+    /** 发起人只处理自己的重提/确认节点，角色人员只处理当前角色对应的节点。 */
+    String MY_TASK_FILTER = " AND ((creator_employee_no=#{employeeNo} "
+            + "AND task_status IN ('PENDING_INITIATION', 'CREATOR_CONFIRMING')) "
+            + "<if test='roleStatuses != null and !roleStatuses.isEmpty()'>OR task_status IN "
+            + "<foreach collection='roleStatuses' item='status' open='(' separator=',' close=')'>#{status}</foreach></if>) ";
 
     @Insert("INSERT INTO scrap_task (pcb_name, board_position, scrap_reason, inventory_quantity, storage_location, "
             + "project_no, project_name, substrate_version, substrate_supplier, processing_method_code, pcb_type, "
@@ -69,6 +74,17 @@ public interface ScrapTaskMapper {
     @Select("<script>SELECT COUNT(*) FROM scrap_task " + FILTER + "</script>")
     long count(@Param("statuses") List<ScrapStatus> statuses, @Param("projectNo") String projectNo,
                @Param("projectName") String projectName);
+
+    @Select("<script>SELECT " + SUMMARY_COLUMNS + "FROM scrap_task " + FILTER + MY_TASK_FILTER
+            + "ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<Summary> pageMyTasks(@Param("employeeNo") String employeeNo, @Param("roleStatuses") List<ScrapStatus> roleStatuses,
+                              @Param("statuses") List<ScrapStatus> statuses, @Param("projectNo") String projectNo,
+                              @Param("projectName") String projectName, @Param("limit") int limit, @Param("offset") long offset);
+
+    @Select("<script>SELECT COUNT(*) FROM scrap_task " + FILTER + MY_TASK_FILTER + "</script>")
+    long countMyTasks(@Param("employeeNo") String employeeNo, @Param("roleStatuses") List<ScrapStatus> roleStatuses,
+                      @Param("statuses") List<ScrapStatus> statuses, @Param("projectNo") String projectNo,
+                      @Param("projectName") String projectName);
 
     @Insert("INSERT INTO scrap_task_flow_record (task_id, action_code, operate_employee_no, flow_comment, "
             + "from_status, to_status, next_operator_employee_nos, warehouse_result) VALUES "
