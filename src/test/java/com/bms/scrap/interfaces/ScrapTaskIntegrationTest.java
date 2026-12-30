@@ -57,7 +57,7 @@ class ScrapTaskIntegrationTest {
     }
 
     @Test
-    void completesWorkflowWithVersionChecksBothAttachmentsAndStageEmails() throws Exception {
+    void completesWorkflowUsingServerStateAndUnifiedFileEndpoints() throws Exception {
         mvc.perform(post(ROOT).header("userId", "QUALITY").contentType("application/json").content(FORM))
                 .andExpect(status().isForbidden());
 
@@ -81,24 +81,27 @@ class ScrapTaskIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(get("/tasks/{id}", id).header("userId", "PLAN")).andExpect(status().isNotFound());
 
-        long rndVersion = detail.get("version").asLong();
-        advance(id, "QUALITY", "RND_REVIEWING", rndVersion, null).andExpect(status().isForbidden());
-        advance(id, "RND", "RND_REVIEWING", rndVersion, null).andExpect(status().isOk());
-        advance(id, "RND", "RND_REVIEWING", rndVersion, null).andExpect(status().isConflict());
-        advance(id, "MANAGER", "HARDWARE_MANAGER_REVIEWING", version(id), null).andExpect(status().isOk());
-        advance(id, "PROCESS", "PROCESS_REVIEWING", version(id), null).andExpect(status().isOk());
+        advance(id, "QUALITY", null).andExpect(status().isForbidden());
+        advance(id, "RND", null).andExpect(status().isOk());
+        // 重复操作按数据库最新节点重新校验身份，不能沿用前一节点的权限继续推进。
+        advance(id, "RND", null).andExpect(status().isForbidden());
+        advance(id, "MANAGER", null).andExpect(status().isOk());
+        advance(id, "PROCESS", null).andExpect(status().isOk());
 
         targets(id, "WAREHOUSE").andExpect(jsonPath("$.data.length()").value(0));
-        advance(id, "WAREHOUSE", "WAREHOUSE_PROCESSING", version(id), "SCRAPPED").andExpect(status().isBadRequest());
-        long attachment = upload(id, "OA_SCRAP_PROCESS");
-        advance(id, "WAREHOUSE", "WAREHOUSE_PROCESSING", version(id), "SCRAPPED").andExpect(status().isBadRequest());
+        advance(id, "WAREHOUSE", "SCRAPPED").andExpect(status().isBadRequest());
+        String attachment = upload(id, "OA_SCRAP_PROCESS");
+        advance(id, "WAREHOUSE", "SCRAPPED").andExpect(status().isBadRequest());
         upload(id, "MATERIAL_RETURN_SLIP");
-        mvc.perform(get(ROOT + "/{id}/attachments/{attachmentId}", id, attachment).header("userId", "PLAN"))
+        mvc.perform(get("/files/download").param("fileId", attachment).header("userId", "PLAN"))
                 .andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1, 2, 3}));
-        advance(id, "WAREHOUSE", "WAREHOUSE_PROCESSING", version(id), "ISOLATED").andExpect(status().isOk());
+        mvc.perform(get("/files/latest").param("taskId", "" + id).param("fileCategory", "OA_SCRAP_PROCESS")
+                        .header("userId", "PLAN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].fileId").value(attachment));
+        advance(id, "WAREHOUSE", "ISOLATED").andExpect(status().isOk());
         targets(id, "PLAN").andExpect(jsonPath("$.data.length()").value(0));
-        advance(id, "QUALITY", "CREATOR_CONFIRMING", version(id), null).andExpect(status().isForbidden());
-        advance(id, "PLAN", "CREATOR_CONFIRMING", version(id), null).andExpect(status().isOk());
+        advance(id, "QUALITY", null).andExpect(status().isForbidden());
+        advance(id, "PLAN", null).andExpect(status().isOk());
 
         JsonNode finished = detail(id);
         assertThat(finished.at("/status/code").asText()).isEqualTo("FINISHED");
@@ -106,6 +109,8 @@ class ScrapTaskIntegrationTest {
         assertThat(finished.at("/flowLogs/4/actionCode").asText()).isEqualTo("WAREHOUSE_SUBMIT");
         assertThat(finished.at("/flowLogs/5/actionCode").asText()).isEqualTo("FINISH");
         assertThat(finished.get("attachments").size()).isEqualTo(2);
+        assertThat(finished.at("/attachments/0/fileId").asText()).isEqualTo(attachment);
+        advance(id, "PLAN", null).andExpect(status().isConflict());
 
         var mails = outbox.findByAggregate("PCB_SCRAP", id);
         assertThat(mails).hasSize(6);
@@ -126,25 +131,78 @@ class ScrapTaskIntegrationTest {
     void returnsOnlyToAllowedNodesAndPreservesLogsWhenCreatorEditsAndResubmits() throws Exception {
         long id = create();
         targets(id, "RND").andExpect(jsonPath("$.data[*].code").value(org.hamcrest.Matchers.contains("PENDING_INITIATION")));
-        advance(id, "RND", "RND_REVIEWING", version(id), null).andExpect(status().isOk());
+        advance(id, "RND", null).andExpect(status().isOk());
         targets(id, "MANAGER").andExpect(jsonPath("$.data[*].code")
                 .value(org.hamcrest.Matchers.contains("RND_REVIEWING", "PENDING_INITIATION")));
-        advance(id, "MANAGER", "HARDWARE_MANAGER_REVIEWING", version(id), null).andExpect(status().isOk());
+        advance(id, "MANAGER", null).andExpect(status().isOk());
         targets(id, "PROCESS").andExpect(jsonPath("$.data[*].code")
                 .value(org.hamcrest.Matchers.contains("HARDWARE_MANAGER_REVIEWING", "RND_REVIEWING", "PENDING_INITIATION")));
-        returnTo(id, "PROCESS", "PROCESS_REVIEWING", "CREATOR_CONFIRMING").andExpect(status().isConflict());
-        returnTo(id, "PROCESS", "PROCESS_REVIEWING", "RND_REVIEWING").andExpect(status().isOk());
-        returnTo(id, "RND", "RND_REVIEWING", "PENDING_INITIATION").andExpect(status().isOk());
+        returnTo(id, "PROCESS", "CREATOR_CONFIRMING").andExpect(status().isConflict());
+        returnTo(id, "QUALITY", "RND_REVIEWING").andExpect(status().isForbidden());
+        returnTo(id, "PROCESS", "RND_REVIEWING").andExpect(status().isOk());
+        returnTo(id, "RND", "PENDING_INITIATION").andExpect(status().isOk());
 
         mvc.perform(put(ROOT + "/{id}", id).header("userId", "PLAN").param("version", "" + version(id))
                         .contentType("application/json").content(FORM.replace("A-11", "A-12")))
                 .andExpect(status().isOk());
-        advance(id, "PLAN", "PENDING_INITIATION", version(id), null).andExpect(status().isOk());
+        advance(id, "PLAN", null).andExpect(status().isOk());
         JsonNode detail = detail(id);
         assertThat(detail.get("boardPosition").asText()).isEqualTo("A-12");
         assertThat(detail.at("/status/code").asText()).isEqualTo("RND_REVIEWING");
         assertThat(detail.at("/flowLogs/3/comment").asText()).isEqualTo("补充信息");
         assertThat(detail.at("/flowLogs/5/actionCode").asText()).isEqualTo("RESUBMIT");
+    }
+
+    @Test
+    void enforcesWarehouseUploadRulesAndRechecksCancelledAttachments() throws Exception {
+        long id = create();
+        MockMultipartFile file = new MockMultipartFile("file", "OA流程.pdf", "application/pdf", new byte[]{1, 2, 3});
+        mvc.perform(multipart("/files/upload").file(file).param("taskId", "" + id)
+                        .param("fileCategory", "OA_SCRAP_PROCESS").header("userId", "WAREHOUSE"))
+                .andExpect(status().isConflict());
+        mvc.perform(multipart("/files/upload").file(file).param("fileCategory", "OA_SCRAP_PROCESS")
+                        .header("userId", "WAREHOUSE"))
+                .andExpect(status().isBadRequest());
+        advance(id, "RND", "SCRAPPED").andExpect(status().isBadRequest());
+        advance(id, "RND", null).andExpect(status().isOk());
+        advance(id, "MANAGER", null).andExpect(status().isOk());
+        advance(id, "PROCESS", null).andExpect(status().isOk());
+        mvc.perform(multipart("/files/upload").file(file).param("taskId", "" + id)
+                        .param("fileCategory", "OA_SCRAP_PROCESS").header("userId", "PLAN"))
+                .andExpect(status().isForbidden());
+
+        String oa = upload(id, "OA_SCRAP_PROCESS");
+        MockMultipartFile slip = new MockMultipartFile("files", "退料单.pdf", "application/pdf", new byte[]{4, 5});
+        mvc.perform(multipart("/files/upload/batch").file(slip).param("taskId", "" + id)
+                        .param("fileCategory", "MATERIAL_RETURN_SLIP").header("userId", "WAREHOUSE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].fileId").isNotEmpty());
+        advance(id, "WAREHOUSE", null).andExpect(status().isBadRequest());
+        mvc.perform(delete("/files").param("taskId", "" + id).param("fileId", oa).header("userId", "WAREHOUSE"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/files/download").param("fileId", oa).header("userId", "PLAN"))
+                .andExpect(status().isNotFound());
+        assertThat(detail(id).get("attachments").size()).isEqualTo(1);
+        advance(id, "WAREHOUSE", "NORMAL_USE").andExpect(status().isBadRequest());
+        upload(id, "OA_SCRAP_PROCESS");
+        advance(id, "WAREHOUSE", "NORMAL_USE").andExpect(status().isOk());
+    }
+
+    @Test
+    void documentsScrapFieldsAndRemovesStateVersionAndDedicatedFileRoutes() throws Exception {
+        JsonNode api = json.readTree(mvc.perform(get("/openapi.json")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        JsonNode schemas = api.at("/components/schemas");
+        assertThat(schemas.at("/Advance/properties").has("expectedStatus")).isFalse();
+        assertThat(schemas.at("/Advance/properties").has("version")).isFalse();
+        assertThat(schemas.at("/ReturnRequest/properties").has("expectedStatus")).isFalse();
+        assertThat(schemas.at("/ReturnRequest/properties").has("version")).isFalse();
+        assertThat(schemas.at("/ReturnRequest/properties/targetStatus").isMissingNode()).isFalse();
+        schemas.at("/Form/properties").forEach(field -> assertThat(field.path("description").asText()).isNotBlank());
+        assertThat(api.at("/paths").has(ROOT + "/{taskId}/attachments")).isFalse();
+        assertThat(api.at("/paths").has(ROOT + "/{taskId}/attachments/{attachmentId}")).isFalse();
+        assertThat(schemas.at("/FileCategory/enum").toString()).contains("OA_SCRAP_PROCESS", "MATERIAL_RETURN_SLIP");
+        assertThat(api.at("/paths").path(ROOT).at("/get/description").asText())
+                .contains("PENDING_INITIATION", "待发起", "FINISHED", "已结束", "<br/>");
     }
 
     private void person(String id, String systemRoles, String role) {
@@ -176,8 +234,8 @@ class ScrapTaskIntegrationTest {
                 .andExpect(status().isOk());
     }
 
-    private ResultActions advance(long id, String user, String state, long version, String result) throws Exception {
-        var command = new java.util.HashMap<String, Object>(Map.of("expectedStatus", state, "version", version));
+    private ResultActions advance(long id, String user, String result) throws Exception {
+        var command = new java.util.HashMap<String, Object>();
         if (result != null) {
             command.put("result", result);
         }
@@ -185,16 +243,16 @@ class ScrapTaskIntegrationTest {
                 .contentType("application/json").content(json.writeValueAsBytes(command)));
     }
 
-    private ResultActions returnTo(long id, String user, String state, String target) throws Exception {
-        var command = Map.of("expectedStatus", state, "targetStatus", target, "version", version(id), "comment", "补充信息");
+    private ResultActions returnTo(long id, String user, String target) throws Exception {
+        var command = Map.of("targetStatus", target, "comment", "补充信息");
         return mvc.perform(post(ROOT + "/{id}/workflow/return", id).header("userId", user)
                 .contentType("application/json").content(json.writeValueAsBytes(command)));
     }
 
-    private long upload(long id, String type) throws Exception {
+    private String upload(long id, String type) throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", type + ".pdf", "application/pdf", new byte[]{1, 2, 3});
-        return json.readTree(mvc.perform(multipart(ROOT + "/{id}/attachments", id).file(file).param("type", type)
+        return json.readTree(mvc.perform(multipart("/files/upload").file(file).param("taskId", "" + id).param("fileCategory", type)
                 .header("userId", "WAREHOUSE")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray())
-                .at("/data/id").asLong();
+                .at("/data/fileId").asText();
     }
 }

@@ -26,17 +26,19 @@ public class TaskLatestFileService {
      * 按文件类别分组返回任务各评审阶段当前最新版本文件；即使某个类别没有文件，也会以空列表返回，方便前端按类别渲染。
      */
     public Map<FileCategory, List<TaskFileView>> list(long taskId, String employeeNo) {
+        // 此入口只汇总评审任务；报废附件通过统一文件接口按其类别查询。
+        var reviewCategories = java.util.Arrays.stream(FileCategory.values()).filter(category -> !category.isScrapAttachment()).toList();
         Map<FileCategory, List<FileApplicationService.FileView>> latestByCategory = new EnumMap<>(FileCategory.class);
         List<FileApplicationService.FileView> latest = new ArrayList<>();
         // 复用文件查询权限与版本规则；一个类别最新批次中的多个文件全部保留。
-        for (FileCategory category : FileCategory.values()) {
+        for (FileCategory category : reviewCategories) {
             List<FileApplicationService.FileView> filesOfCategory = files.listLatestByCategory(taskId, category, employeeNo);
             latestByCategory.put(category, filesOfCategory);
             latest.addAll(filesOfCategory);
         }
         var profiles = users.getByEmployeeNos(latest.stream().map(FileApplicationService.FileView::uploadedByEmployeeNo).toList());
         Map<FileCategory, List<TaskFileView>> grouped = new EnumMap<>(FileCategory.class);
-        for (FileCategory category : FileCategory.values()) {
+        for (FileCategory category : reviewCategories) {
             grouped.put(category, latestByCategory.get(category).stream().map(file -> {
                 var profile = profiles.get(file.uploadedByEmployeeNo());
                 return new TaskFileView(file.id(), file.fileId(), file.fileName(), file.category(), file.uploadedAt(),

@@ -8,8 +8,6 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.datasource.init.ScriptStatementFailedException;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -109,7 +107,8 @@ class TaskCheckTypeMigrationTest {
     }
 
     private void migrate(DriverManagerDataSource source, String layout, boolean dropVersion) throws Exception {
-        String script = Files.readString(Path.of("docs/database/upgrade_task_checklist.sql"));
+        String script = new org.springframework.core.io.ClassPathResource("db/migrations/upgrade_task_checklist.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
         String[] sections = script.split("(?m)^-- \\[[ABC]\\].*\\R");
         String sql = sections[0] + sections["A".equals(layout) ? 1 : 2] + (dropVersion ? sections[3] : "");
         // H2 中使用等效的索引语法。

@@ -1,8 +1,10 @@
 package com.bms.scrap.domain;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /** 定义报废流程状态、下一节点和各审核节点的合法退回目标。 */
+@Schema(description = ScrapStatus.DESCRIPTION)
 public enum ScrapStatus {
     PENDING_INITIATION("待发起"),
     RND_REVIEWING("研发审核"),
@@ -11,6 +13,15 @@ public enum ScrapStatus {
     WAREHOUSE_PROCESSING("仓库处理"),
     CREATOR_CONFIRMING("待发起人确认"),
     FINISHED("已结束");
+
+    public static final String DESCRIPTION = "报废单状态：<br/>"
+            + "PENDING_INITIATION：待发起（退回发起人后可修改并重新发起）；<br/>"
+            + "RND_REVIEWING：研发审核；<br/>"
+            + "HARDWARE_MANAGER_REVIEWING：硬件部开发经理审核；<br/>"
+            + "PROCESS_REVIEWING：工艺审核；<br/>"
+            + "WAREHOUSE_PROCESSING：仓库处理；<br/>"
+            + "CREATOR_CONFIRMING：待发起人确认；<br/>"
+            + "FINISHED：已结束。";
 
     private final String displayName;
 

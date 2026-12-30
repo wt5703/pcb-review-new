@@ -5,6 +5,7 @@ import com.bms.common.TraceIdFilter;
 import com.bms.file.application.FileApplicationService;
 import com.bms.file.domain.FileCategory;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 
 /**
  * @author 王涛
@@ -44,10 +46,14 @@ public class FileController {
     }
 
     @PostMapping(value = "/files/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "上传文件", description = "上传文件统一调用该接口 创建任务的时候上传文件，此时taskId可不传")
-    ApiResponse<UploadFileView> upload(@RequestPart("file") MultipartFile multipartFile,
-                                       @RequestParam(required = false) Long taskId,
-                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB，PCB工艺评审=PROCESS，结构工程师结构文件=STRUCTURE_EXPERT，PCB设计者结构文件=STRUCTURE，原理图评审=HARDWARE", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
+    @Operation(summary = "上传文件", description = "评审文件及报废附件统一通过本接口上传。<br/>"
+            + "创建评审任务前上传主设计文件可不传taskId。<br/>"
+            + "报废附件必须传报废任务taskId，且仅WAREHOUSE_PROCESSING（仓库处理）节点的仓库人员可上传。<br/>"
+            + "OA报废流程传OA_SCRAP_PROCESS；退料单传MATERIAL_RETURN_SLIP。<br/>"
+            + "响应fileId为文件UUID，用于/files/download下载。")
+    ApiResponse<UploadFileView> upload(@Parameter(description = "上传的文件内容") @RequestPart("file") MultipartFile multipartFile,
+                                       @Parameter(description = "所属任务ID，报废附件必填") @RequestParam(required = false) Long taskId,
+                                       @RequestParam @NotNull @Schema(description = "PCB评审=PCB；PCB工艺评审=PROCESS；<br/>结构工程师结构文件=STRUCTURE_EXPERT；PCB设计者结构文件=STRUCTURE；原理图评审=HARDWARE；<br/>OA报废流程=OA_SCRAP_PROCESS；退料单=MATERIAL_RETURN_SLIP", requiredMode = Schema.RequiredMode.REQUIRED) FileCategory fileCategory,
                                        @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         if (taskId == null) {
             FileApplicationService.UploadedFileView uploaded = fileApplicationService.uploadPendingInitialFile(multipartFile, fileCategory, employeeNo);
@@ -58,7 +64,9 @@ public class FileController {
     }
 
     @PostMapping(value = "/files/upload/batch", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "批量上传任务文件", description = "传 taskId、fileCategory 及多个同名 files 文件字段。整批上传成功后绑定任务，同类型原有最新文件转为历史，本批文件均为最新。")
+    @Operation(summary = "批量上传任务文件", description = "传taskId、fileCategory及多个同名files文件字段。<br/>"
+            + "评审文件整批上传成功后，同类型原有最新文件转为历史。<br/>"
+            + "报废附件支持OA_SCRAP_PROCESS和MATERIAL_RETURN_SLIP，仅仓库处理节点可上传；已上传附件继续保留。")
     ApiResponse<List<UploadFileView>> uploadBatch(@RequestParam long taskId,
             @RequestPart("files") @NotEmpty List<MultipartFile> files, @RequestParam FileCategory fileCategory,
             @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
@@ -96,16 +104,19 @@ public class FileController {
                                @Schema(description = "该类型本次上传的所有文件") List<UploadFileView> files) { }
 
     @RequestMapping(path = "/files/download", method = {RequestMethod.GET, RequestMethod.POST})
-    @Operation(summary = "下载文件", description = "fileId 传上传响应中的文件 UUID（fileId）。创建页上传后即可由上传人下载，无需 taskId。文件关联任务后，所有登录用户均可下载。")
-    ResponseEntity<byte[]> downloadContent(@RequestParam @NotBlank String fileId,
+    @Operation(summary = "下载文件", description = "评审文件及报废附件统一通过本接口下载。<br/>"
+            + "fileId传上传响应或报废详情attachments中的文件UUID，不需要传taskId。<br/>"
+            + "创建页未绑定任务的文件仅上传人可下载；已关联任务的文件允许所有登录用户下载。")
+    ResponseEntity<byte[]> downloadContent(@Parameter(description = "文件UUID，即上传响应中的fileId") @RequestParam @NotBlank String fileId,
                                            @NotBlank @RequestHeader("userId") String employeeNo) {
         FileApplicationService.DownloadContent content = fileApplicationService.downloadFile(fileId, employeeNo);
-        return ResponseEntity.ok().header("Content-Disposition", ContentDisposition.attachment().filename(content.fileName()).build().toString())
+        return ResponseEntity.ok().header("Content-Disposition", ContentDisposition.attachment().filename(content.fileName(), StandardCharsets.UTF_8).build().toString())
                 .contentType(MediaType.APPLICATION_OCTET_STREAM).body(content.content());
     }
 
     @DeleteMapping("/files")
-    @Operation(summary = "取消上传文件", description = "fileId 为上传接口返回的文件 UUID，不是 review_file 主键。仅解除该文件与 taskId 的绑定关系，不删除公司资源服务中的原始文件。")
+    @Operation(summary = "取消上传文件", description = "fileId为上传接口返回的文件UUID。<br/>"
+            + "评审文件解除任务绑定；报废附件由仓库人员在仓库处理节点取消后不再计入附件校验。<br/>保留公司资源服务中的原始文件。")
     ApiResponse<Void> unbind(@RequestParam long taskId,
                              @RequestParam @NotBlank @Schema(description = "文件 UUID，即上传接口返回的 fileId", requiredMode = Schema.RequiredMode.REQUIRED) String fileId,
                              @NotBlank @RequestHeader("userId") String employeeNo,
@@ -115,7 +126,8 @@ public class FileController {
     }
 
     @GetMapping("/files/latest")
-    @Operation(summary = "查询任务当前节点的最新文件", description = "fileCategory 支持文件类别及 EMC。EMC 返回当前评审流程的最新主设计文件。")
+    @Operation(summary = "查询任务当前节点的最新文件", description = "fileCategory支持文件类别及EMC。EMC返回当前评审流程的最新主设计文件。<br/>"
+            + "报废任务传OA_SCRAP_PROCESS或MATERIAL_RETURN_SLIP，返回该类别未取消的全部附件。")
     ApiResponse<java.util.List<FileApplicationService.FileView>> latest(@RequestParam long taskId,
                                                                         @RequestParam String fileCategory, @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest servletRequest) {
         String category = fileCategory.trim();
@@ -125,5 +137,9 @@ public class FileController {
 
     private String traceId(HttpServletRequest request) { return request.getAttribute(TraceIdFilter.TRACE_ID_ATTRIBUTE).toString(); }
 
-    record UploadFileView(String fileId, Long taskFileId, String fileName, long fileSize, FileCategory fileCategory) { }
+    record UploadFileView(@Schema(description = "文件UUID，下载时传fileId") String fileId,
+                          @Schema(description = "文件元数据记录主键") Long taskFileId,
+                          @Schema(description = "文件名称") String fileName,
+                          @Schema(description = "文件大小，单位字节") long fileSize,
+                          @Schema(description = "文件业务类别") FileCategory fileCategory) { }
 }

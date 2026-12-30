@@ -178,7 +178,8 @@ class OpinionClassificationIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.OpinionType.enum", org.hamcrest.Matchers.containsInAnyOrder("REVIEW", "MUTUAL_CHECK_ITEM", "EXTRA")))
                 .andExpect(jsonPath("$.components.schemas.ReviewRole.enum", org.hamcrest.Matchers.containsInAnyOrder(
                         "PCB", "HARDWARE", "EMC", "PROCESS", "STRUCTURE", "PLANNING", "RND", "SCRAP_PROCESS", "QUALITY", "WAREHOUSE")))
-                .andExpect(jsonPath("$.components.schemas.FileCategory.enum", org.hamcrest.Matchers.containsInAnyOrder("PCB", "HARDWARE", "PROCESS", "STRUCTURE", "STRUCTURE_EXPERT")))
+                .andExpect(jsonPath("$.components.schemas.FileCategory.enum", org.hamcrest.Matchers.containsInAnyOrder(
+                        "PCB", "HARDWARE", "PROCESS", "STRUCTURE", "STRUCTURE_EXPERT", "OA_SCRAP_PROCESS", "MATERIAL_RETURN_SLIP")))
                 .andExpect(jsonPath("$.components.schemas.TransitionRequest.properties.actions").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.StructureTransitionRequest.properties.action").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.StructureTransitionRequest.properties.reviewerEmployeeNos.type").value("array"))

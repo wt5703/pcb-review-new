@@ -2,14 +2,12 @@ package com.bms.scrap.application;
 
 import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
-import com.bms.file.infrastructure.ResourceServiceClient;
+import com.bms.file.domain.FileCategory;
 import com.bms.identity.infrastructure.UserCenterDictionaryClient;
 import com.bms.scrap.domain.ScrapModels.Action;
 import com.bms.scrap.domain.ScrapModels.Advance;
-import com.bms.scrap.domain.ScrapModels.AttachmentType;
 import com.bms.scrap.domain.ScrapModels.AttachmentView;
 import com.bms.scrap.domain.ScrapModels.DictionaryValue;
-import com.bms.scrap.domain.ScrapModels.Download;
 import com.bms.scrap.domain.ScrapModels.FlowView;
 import com.bms.scrap.domain.ScrapModels.Form;
 import com.bms.scrap.domain.ScrapModels.Page;
@@ -26,13 +24,10 @@ import com.bms.task.infrastructure.ReviewTaskRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.UUID;
 
 /** 编排报废任务、附件和审批操作，将状态变更、流程日志及通知纳入同一事务。 */
 @Service
@@ -41,13 +36,11 @@ public class ScrapTaskApplicationService {
     private final ReviewTaskMapper reviewTaskMapper;
     private final ScrapTaskDirectory directory;
     private final UserCenterDictionaryClient dictionary;
-    private final ResourceServiceClient resources;
     private final String statusDictionary;
     private final String processingMethodDictionary;
 
     public ScrapTaskApplicationService(ScrapTaskMapper mapper, ReviewTaskMapper reviewTaskMapper,
                                        ScrapTaskDirectory directory, UserCenterDictionaryClient dictionary,
-                                       ResourceServiceClient resources,
                                        @Value("${scrap.dictionary.status:PCB-SCRAP-STATUS}") String statusDictionary,
                                        @Value("${scrap.dictionary.processing-method:PCB-SCRAP-PROCESSING-METHOD}")
                                        String processingMethodDictionary) {
@@ -55,7 +48,6 @@ public class ScrapTaskApplicationService {
         this.reviewTaskMapper = reviewTaskMapper;
         this.directory = directory;
         this.dictionary = dictionary;
-        this.resources = resources;
         this.statusDictionary = statusDictionary;
         this.processingMethodDictionary = processingMethodDictionary;
     }
@@ -99,7 +91,9 @@ public class ScrapTaskApplicationService {
             throw conflict("仅待发起任务可以修改报废信息");
         }
         directory.requireOperator(task.status(), task.creatorEmployeeNo(), employeeNo);
-        requireCurrent(task, ScrapStatus.PENDING_INITIATION, version);
+        if (task.version() != version) {
+            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "任务已更新，请刷新后重试");
+        }
         if (form.statusCode() != null && form.statusCode() != task.status()) {
             throw validation("请通过流程接口修改任务状态");
         }
@@ -110,7 +104,7 @@ public class ScrapTaskApplicationService {
     @Transactional
     public void advance(long id, Advance request, String employeeNo) {
         Task task = requireTask(mapper.lock(id));
-        requireCurrent(task, request.expectedStatus(), request.version());
+        // 锁定后使用数据库中的当前节点推进，不依赖前端回传状态和版本。
         ScrapStatus next = task.status().next();
         if (next == null) {
             throw conflict("报废任务已结束");
@@ -123,7 +117,7 @@ public class ScrapTaskApplicationService {
                 throw validation("请选择仓库处理结果");
             }
             var types = mapper.files(id).stream().map(Attachment::type).collect(java.util.stream.Collectors.toSet());
-            if (!types.containsAll(Arrays.asList(AttachmentType.values()))) {
+            if (!types.containsAll(List.of(FileCategory.OA_SCRAP_PROCESS, FileCategory.MATERIAL_RETURN_SLIP))) {
                 throw validation("请上传 OA 报废流程和退料单");
             }
             result = request.result();
@@ -143,7 +137,6 @@ public class ScrapTaskApplicationService {
     @Transactional
     public void returnTo(long id, ReturnRequest request, String employeeNo) {
         Task task = requireTask(mapper.lock(id));
-        requireCurrent(task, request.expectedStatus(), request.version());
         if (!task.status().returnTargets().contains(request.targetStatus())) {
             throw conflict("当前节点不能退回到所选节点");
         }
@@ -190,32 +183,6 @@ public class ScrapTaskApplicationService {
                 logs);
     }
 
-    @Transactional
-    public AttachmentView upload(long id, AttachmentType type, MultipartFile file, String employeeNo) {
-        Task task = requireTask(mapper.lock(id));
-        if (task.status() != ScrapStatus.WAREHOUSE_PROCESSING) {
-            throw conflict("仅仓库处理节点可以上传报废附件");
-        }
-        directory.requireOperator(task.status(), task.creatorEmployeeNo(), employeeNo);
-        String originalName = file.getOriginalFilename();
-        if (file.isEmpty() || originalName == null || originalName.isBlank() || originalName.length() > 512
-                || originalName.chars().anyMatch(Character::isISOControl)) {
-            throw validation("请上传有效文件，文件名最多 512 字符");
-        }
-        var resource = resources.upload(file, UUID.randomUUID().toString());
-        mapper.insertFile(id, type, resource.resourceId(), originalName, file.getSize(), resource.resourcePath(), employeeNo);
-        return attachmentView(mapper.fileByUuid(resource.resourceId()));
-    }
-
-    public Download download(long id, long attachmentId) {
-        requireTask(mapper.find(id));
-        Attachment file = mapper.file(id, attachmentId);
-        if (file == null) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "报废附件不存在");
-        }
-        return new Download(file.fileName(), resources.download(file.fileName(), file.resourcePath()));
-    }
-
     private void transition(Task task, ScrapStatus next, Action action, String employeeNo, String comment, Result result) {
         List<String> operators = directory.operators(next, task.creatorEmployeeNo());
         mapper.transition(task.id(), next, result, String.join(",", operators));
@@ -231,12 +198,6 @@ public class ScrapTaskApplicationService {
         mapper.insertFlow(id, action, operator, comment, from, to, String.join(",", operators), result);
     }
 
-    private void requireCurrent(Task task, ScrapStatus expectedStatus, long version) {
-        if (task.status() != expectedStatus || task.version() != version) {
-            throw new BusinessException(ErrorCode.VERSION_CONFLICT, "任务已更新，请刷新后重试");
-        }
-    }
-
     private DictionaryValue status(ScrapStatus status) {
         String name = dictionary.findName(statusDictionary, status.name());
         return new DictionaryValue(status.name(), name == null ? status.displayName() : name);
@@ -244,7 +205,7 @@ public class ScrapTaskApplicationService {
 
     private AttachmentView attachmentView(Attachment file) {
         return new AttachmentView(file.id(), file.type(), file.fileName(), file.fileSize(),
-                file.uploadedByEmployeeNo(), file.uploadedAt());
+                file.uploadedByEmployeeNo(), file.uploadedAt(), file.fileId());
     }
 
     private static Task requireTask(Task task) {

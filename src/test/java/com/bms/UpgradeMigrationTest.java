@@ -153,7 +153,8 @@ class UpgradeMigrationTest {
     }
 
     private String migrationSql() {
-        try { return java.nio.file.Files.readString(java.nio.file.Path.of("docs/database/upgrade_after_2026-11-20.sql")); }
+        try { return new org.springframework.core.io.ClassPathResource("db/migrations/upgrade_after_2026-11-20.sql")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8); }
         catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }
 

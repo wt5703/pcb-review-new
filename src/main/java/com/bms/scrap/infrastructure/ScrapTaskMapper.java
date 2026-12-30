@@ -1,7 +1,7 @@
 package com.bms.scrap.infrastructure;
 
 import com.bms.scrap.domain.ScrapModels.Action;
-import com.bms.scrap.domain.ScrapModels.AttachmentType;
+import com.bms.file.domain.FileCategory;
 import com.bms.scrap.domain.ScrapModels.Form;
 import com.bms.scrap.domain.ScrapModels.Result;
 import com.bms.scrap.domain.ScrapStatus;
@@ -79,21 +79,21 @@ public interface ScrapTaskMapper {
 
     @Insert("INSERT INTO scrap_task_attachment (task_id, file_category, file_id, file_name, file_size, resource_path, uploaded_by_employee_no) "
             + "VALUES (#{taskId}, #{type}, #{fileId}, #{fileName}, #{fileSize}, #{resourcePath}, #{operator})")
-    int insertFile(@Param("taskId") long taskId, @Param("type") AttachmentType type, @Param("fileId") String fileId,
+    int insertFile(@Param("taskId") long taskId, @Param("type") FileCategory type, @Param("fileId") String fileId,
                    @Param("fileName") String fileName, @Param("fileSize") long fileSize, @Param("resourcePath") String resourcePath,
                    @Param("operator") String operator);
 
-    String ATTACHMENT_COLUMNS = "id, file_category AS type, file_name AS fileName, file_size AS fileSize, "
+    String ATTACHMENT_COLUMNS = "id, task_id AS taskId, file_id AS fileId, file_category AS type, file_name AS fileName, file_size AS fileSize, "
             + "resource_path AS resourcePath, uploaded_by_employee_no AS uploadedByEmployeeNo, uploaded_at AS uploadedAt ";
 
     @Select("SELECT " + ATTACHMENT_COLUMNS + "FROM scrap_task_attachment WHERE delete_status=0 AND task_id=#{taskId} ORDER BY id")
     List<Attachment> files(long taskId);
 
-    @Select("SELECT " + ATTACHMENT_COLUMNS + "FROM scrap_task_attachment WHERE delete_status=0 AND task_id=#{taskId} AND id=#{id}")
-    Attachment file(@Param("taskId") long taskId, @Param("id") long id);
-
     @Select("SELECT " + ATTACHMENT_COLUMNS + "FROM scrap_task_attachment WHERE delete_status=0 AND file_id=#{fileId}")
     Attachment fileByUuid(String fileId);
+
+    @Update("UPDATE scrap_task_attachment SET delete_status=1 WHERE task_id=#{taskId} AND file_id=#{fileId} AND delete_status=0")
+    int removeFile(@Param("taskId") long taskId, @Param("fileId") String fileId);
 
     record Summary(long id, String pcbName, String boardPosition, String projectNo, String projectName,
                    ScrapStatus status, String creatorEmployeeNo, String creatorName, LocalDateTime createdAt, long version) { }
@@ -106,6 +106,6 @@ public interface ScrapTaskMapper {
     record Flow(Action action, String operator, String comment, ScrapStatus fromStatus, ScrapStatus toStatus,
                 String nextOperators, Result warehouseResult, LocalDateTime operatedAt) { }
 
-    record Attachment(long id, AttachmentType type, String fileName, long fileSize, String resourcePath,
+    record Attachment(long id, long taskId, String fileId, FileCategory type, String fileName, long fileSize, String resourcePath,
                       String uploadedByEmployeeNo, LocalDateTime uploadedAt) { }
 }

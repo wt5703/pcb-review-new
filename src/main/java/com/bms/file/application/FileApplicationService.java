@@ -4,6 +4,7 @@ import com.bms.common.BusinessException;
 import com.bms.common.ErrorCode;
 import com.bms.file.domain.FileCategory;
 import com.bms.review.domain.ReviewRole;
+import com.bms.scrap.application.ScrapAttachmentApplicationService;
 import com.bms.file.infrastructure.ResourceServiceClient;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
@@ -34,20 +35,29 @@ public class FileApplicationService {
     private final ReviewFileMapper fileMapper;
     private final ReviewTaskMapper taskMapper;
     private final ResourceServiceClient resourceServiceClient;
+    private final ScrapAttachmentApplicationService scrapAttachments;
 
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
                                   ResourceServiceClient resourceServiceClient) {
-        this(fileMapper, taskMapper, resourceServiceClient, null);
+        this(fileMapper, taskMapper, resourceServiceClient, null, null);
+    }
+
+    public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
+                                  ResourceServiceClient resourceServiceClient,
+                                  com.bms.workflow.application.StructureWorkflowApplicationService branches) {
+        this(fileMapper, taskMapper, resourceServiceClient, branches, null);
     }
 
     @Autowired
     public FileApplicationService(ReviewFileMapper fileMapper, ReviewTaskMapper taskMapper,
                                   ResourceServiceClient resourceServiceClient,
-                                  com.bms.workflow.application.StructureWorkflowApplicationService branches) {
+                                  com.bms.workflow.application.StructureWorkflowApplicationService branches,
+                                  ScrapAttachmentApplicationService scrapAttachments) {
         this.fileMapper = fileMapper;
         this.taskMapper = taskMapper;
         this.resourceServiceClient = resourceServiceClient;
         this.branches = branches;
+        this.scrapAttachments = scrapAttachments;
     }
 
     /**
@@ -257,6 +267,9 @@ public class FileApplicationService {
                 || file.getOriginalFilename() == null || file.getOriginalFilename().isBlank())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件类型和上传文件不能为空");
         }
+        if (category.isScrapAttachment()) {
+            return scrapAttachments.upload(taskId, category, files, operatorEmployeeNo).stream().map(FileView::from).toList();
+        }
         taskMapper.lockById(taskId);
         ReviewTaskRecord task = requireTaskAccess(taskId, operatorEmployeeNo, category, true);
         return storeLatestBatch(task, category, files, operatorEmployeeNo);
@@ -304,12 +317,15 @@ public class FileApplicationService {
      */
     public DownloadContent downloadFile(String fileId, String operatorEmployeeNo) {
         ReviewFileRecord file = findFileReference(fileId);
+        if (file == null && scrapAttachments != null) {
+            file = scrapAttachments.findByUuid(fileId);
+        }
         if (file == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "文件不存在");
         }
-        if (file.getTaskId() != null) {
+        if (file.getTaskId() != null && !FileCategory.valueOf(file.getFileCategory()).isScrapAttachment()) {
             requireTaskAccess(file.getTaskId(), operatorEmployeeNo, FileCategory.valueOf(file.getFileCategory()), false);
-        } else if (operatorEmployeeNo == null || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo())) {
+        } else if (file.getTaskId() == null && (operatorEmployeeNo == null || !operatorEmployeeNo.equals(file.getUploadedByEmployeeNo()))) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅上传人可下载尚未关联任务的文件");
         }
         byte[] content = resourceServiceClient.download(file.getFileName(), file.getResourcePath());
@@ -317,6 +333,9 @@ public class FileApplicationService {
     }
 
     public List<FileView> listLatestByCategory(long taskId, FileCategory category, String operatorEmployeeNo) {
+        if (category.isScrapAttachment()) {
+            return scrapAttachments.list(taskId, category).stream().map(FileView::from).toList();
+        }
         requireTaskAccess(taskId, operatorEmployeeNo, category, false);
         return fileMapper.findLatestByTaskIdAndCategory(taskId, category.name()).stream().map(FileView::from).toList();
     }
@@ -333,9 +352,13 @@ public class FileApplicationService {
      */
     @Transactional
     public void unbindFile(long taskId, String fileId, String operatorEmployeeNo) {
-        taskMapper.lockById(taskId);
         String normalizedFileId = requireFileUuid(fileId);
         ReviewFileRecord file = fileMapper.findByFileId(normalizedFileId);
+        if (file == null && scrapAttachments != null && scrapAttachments.findByUuid(normalizedFileId) != null) {
+            scrapAttachments.unbind(taskId, normalizedFileId, operatorEmployeeNo);
+            return;
+        }
+        taskMapper.lockById(taskId);
         if (file == null || !Long.valueOf(taskId).equals(file.getTaskId())) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "当前任务不存在该文件");
         }
