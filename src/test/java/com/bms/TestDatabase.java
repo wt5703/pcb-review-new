@@ -13,7 +13,7 @@ import java.lang.annotation.Target;
 /** 每个集成测试方法重建独立测试数据，确保重复执行和测试顺序不会相互影响。 */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@Sql(scripts = {"classpath:db/reset.sql", "classpath:db/schema.sql", "classpath:db/seed.sql"},
+@Sql(scripts = {"classpath:db/reset.sql", "classpath:db/schema.sql", "file:docs/database/upgrade_pcb_scrap.sql", "classpath:db/seed.sql"},
         config = @SqlConfig(encoding = "UTF-8"))
 @Import(TestIdentityConfiguration.class)
 @TestPropertySource(properties = {

@@ -19,8 +19,7 @@ import com.bms.scrap.domain.ScrapStatus;
 import com.bms.scrap.infrastructure.ScrapTaskMapper;
 import com.bms.scrap.infrastructure.ScrapTaskMapper.Attachment;
 import com.bms.scrap.infrastructure.ScrapTaskMapper.Task;
-import com.bms.task.infrastructure.ReviewTaskMapper;
-import com.bms.task.infrastructure.ReviewTaskRecord;
+import com.bms.scrap.infrastructure.ScrapTaskRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,19 +32,17 @@ import java.util.List;
 @Service
 public class ScrapTaskApplicationService {
     private final ScrapTaskMapper mapper;
-    private final ReviewTaskMapper reviewTaskMapper;
     private final ScrapTaskDirectory directory;
     private final UserCenterDictionaryClient dictionary;
     private final String statusDictionary;
     private final String processingMethodDictionary;
 
-    public ScrapTaskApplicationService(ScrapTaskMapper mapper, ReviewTaskMapper reviewTaskMapper,
+    public ScrapTaskApplicationService(ScrapTaskMapper mapper,
                                        ScrapTaskDirectory directory, UserCenterDictionaryClient dictionary,
                                        @Value("${scrap.dictionary.status:PCB-SCRAP-STATUS}") String statusDictionary,
                                        @Value("${scrap.dictionary.processing-method:PCB-SCRAP-PROCESSING-METHOD}")
                                        String processingMethodDictionary) {
         this.mapper = mapper;
-        this.reviewTaskMapper = reviewTaskMapper;
         this.directory = directory;
         this.dictionary = dictionary;
         this.statusDictionary = statusDictionary;
@@ -63,22 +60,11 @@ public class ScrapTaskApplicationService {
 
         ScrapStatus status = ScrapStatus.RND_REVIEWING;
         List<String> recipients = directory.operators(status, employeeNo);
-        ReviewTaskRecord parent = new ReviewTaskRecord();
-        parent.setReviewType(ScrapTaskMapper.TYPE);
-        parent.setTaskName(form.pcbName());
-        parent.setDesignName(form.pcbName());
-        parent.setProjectNo(form.projectNo());
-        parent.setProjectName(form.projectName());
-        parent.setPcbType(form.pcbType());
-        parent.setDesignerEmployeeNo(employeeNo);
-        parent.setDesignerName(creator.getDisplayName());
-        parent.setStatus(status.name());
-        parent.setAssignedReviewerEmployeeNos(String.join(",", recipients));
-        parent.setInitialFileIds("");
-        parent.setVersion(0L);
-        reviewTaskMapper.insert(parent);
-        long id = parent.getId();
-        mapper.updateForm(id, form);
+        ScrapTaskRecord task = new ScrapTaskRecord(form, status, employeeNo, creator.getDisplayName(), String.join(",", recipients));
+        if (mapper.insert(task) != 1 || task.getId() == null) {
+            throw new BusinessException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "保存报废单失败");
+        }
+        long id = task.getId();
         log(id, Action.CREATE, employeeNo, null, null, status, recipients, null);
         directory.notifyTransition(id, form.pcbName(), employeeNo, status, recipients);
         return id;

@@ -66,6 +66,8 @@ class ScrapTaskIntegrationTest {
                 .andExpect(status().isBadRequest());
 
         long id = create();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task WHERE id=?", Integer.class, id)).isEqualTo(1);
         JsonNode detail = detail(id);
         assertThat(detail.at("/status/name").asText()).isEqualTo("研发待审");
         assertThat(detail.at("/processingMethod/code").asText()).isEqualTo("METHOD");
@@ -203,6 +205,28 @@ class ScrapTaskIntegrationTest {
         assertThat(schemas.at("/FileCategory/enum").toString()).contains("OA_SCRAP_PROCESS", "MATERIAL_RETURN_SLIP");
         assertThat(api.at("/paths").path(ROOT).at("/get/description").asText())
                 .contains("PENDING_INITIATION", "待发起", "FINISHED", "已结束", "<br/>");
+    }
+
+    @Test
+    void reviewAndScrapTasksWithTheSameIdKeepTheirDataAndNotificationsIndependent() throws Exception {
+        long id = create();
+        jdbc.update("INSERT INTO review_task (id,review_type,task_name,project_name,designer_employee_no,design_name,task_status,initial_file_ids,version) "
+                + "VALUES (?,'PCB','评审任务','评审项目','PLAN','PCB','DRAFT','',0)", id);
+        var scrapMail = outbox.findByAggregate("PCB_SCRAP", id).get(0);
+        jdbc.update("INSERT INTO notification_send_record (outbox_event_id,task_id,event_type,template_code,delivery_status) "
+                + "VALUES (?,?,'PCB_SCRAP_RND_REVIEWING','PCB_SCRAP_RND_REVIEWING','SUCCESS')", scrapMail.getId(), id);
+
+        mvc.perform(get("/tasks/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.taskName").value("评审任务"));
+        assertThat(detail(id).path("pcbName").asText()).isEqualTo("控制板");
+        advance(id, "RND", null).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT task_status FROM review_task WHERE id=?", String.class, id)).isEqualTo("DRAFT");
+
+        mvc.perform(delete("/tasks/{id}", id).header("userId", "PLAN")).andExpect(status().isOk());
+        assertThat(detail(id).at("/status/code").asText()).isEqualTo("HARDWARE_MANAGER_REVIEWING");
+        assertThat(outbox.findByAggregate("PCB_SCRAP", id)).hasSize(2);
+        assertThat(jdbc.queryForObject("SELECT delete_status FROM notification_send_record WHERE outbox_event_id=?", Integer.class, scrapMail.getId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task_flow_record WHERE task_id=?", Integer.class, id)).isEqualTo(2);
     }
 
     private void person(String id, String systemRoles, String role) {

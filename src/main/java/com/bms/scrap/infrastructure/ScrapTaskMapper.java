@@ -7,6 +7,7 @@ import com.bms.scrap.domain.ScrapModels.Result;
 import com.bms.scrap.domain.ScrapStatus;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -14,18 +15,17 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** 读取和锁定任务主表中的报废任务，并维护报废附件和追加式流转日志。 */
+/** 独立维护 scrap_task 报废单、仓库附件和追加式流转日志。 */
 @Mapper
 public interface ScrapTaskMapper {
-    String TYPE = "PCB_SCRAP";
-    String ACTIVE = "delete_status=0 AND review_type='" + TYPE + "' ";
-    String SUMMARY_COLUMNS = "id, task_name AS pcbName, scrap_board_position AS boardPosition, project_no AS projectNo, "
-            + "project_name AS projectName, task_status AS status, designer_employee_no AS creatorEmployeeNo, "
-            + "designer_name AS creatorName, created_at AS createdAt, version ";
-    String DETAILS = ", scrap_reason AS scrapReason, scrap_inventory_quantity AS inventoryQuantity, "
-            + "scrap_storage_location AS storageLocation, scrap_substrate_version AS substrateVersion, "
-            + "scrap_substrate_supplier AS substrateSupplier, scrap_processing_method AS processingMethodCode, "
-            + "pcb_type AS pcbType, scrap_warehouse_result AS warehouseResult, updated_at AS updatedAt ";
+    String ACTIVE = "delete_status=0 ";
+    String SUMMARY_COLUMNS = "id, pcb_name AS pcbName, board_position AS boardPosition, project_no AS projectNo, "
+            + "project_name AS projectName, task_status AS status, creator_employee_no AS creatorEmployeeNo, "
+            + "creator_name AS creatorName, created_at AS createdAt, version ";
+    String DETAILS = ", scrap_reason AS scrapReason, inventory_quantity AS inventoryQuantity, "
+            + "storage_location AS storageLocation, substrate_version AS substrateVersion, "
+            + "substrate_supplier AS substrateSupplier, processing_method_code AS processingMethodCode, "
+            + "pcb_type AS pcbType, warehouse_result AS warehouseResult, updated_at AS updatedAt ";
     String FILTER = "<where>" + ACTIVE
             + "<if test='statuses != null and !statuses.isEmpty()'>AND task_status IN "
             + "<foreach collection='statuses' item='status' open='(' separator=',' close=')'>#{status}</foreach></if>"
@@ -33,32 +33,41 @@ public interface ScrapTaskMapper {
             + "<if test='projectName != null and !projectName.isBlank()'>AND LOCATE(#{projectName}, project_name) &gt; 0 </if>"
             + "</where>";
 
-    @Update("UPDATE review_task SET task_name=#{form.pcbName}, design_name=#{form.pcbName}, project_no=#{form.projectNo}, "
-            + "project_name=#{form.projectName}, pcb_type=#{form.pcbType}, scrap_board_position=#{form.boardPosition}, "
-            + "scrap_reason=#{form.scrapReason}, scrap_inventory_quantity=#{form.inventoryQuantity}, "
-            + "scrap_storage_location=#{form.storageLocation}, scrap_substrate_version=#{form.substrateVersion}, "
-            + "scrap_substrate_supplier=#{form.substrateSupplier}, scrap_processing_method=#{form.processingMethodCode}, "
+    @Insert("INSERT INTO scrap_task (pcb_name, board_position, scrap_reason, inventory_quantity, storage_location, "
+            + "project_no, project_name, substrate_version, substrate_supplier, processing_method_code, pcb_type, "
+            + "task_status, creator_employee_no, creator_name, assigned_employee_nos) VALUES "
+            + "(#{form.pcbName}, #{form.boardPosition}, #{form.scrapReason}, #{form.inventoryQuantity}, #{form.storageLocation}, "
+            + "#{form.projectNo}, #{form.projectName}, #{form.substrateVersion}, #{form.substrateSupplier}, "
+            + "#{form.processingMethodCode}, #{form.pcbType}, #{status}, #{creatorEmployeeNo}, #{creatorName}, #{assignedEmployeeNos})")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insert(ScrapTaskRecord record);
+
+    @Update("UPDATE scrap_task SET pcb_name=#{form.pcbName}, project_no=#{form.projectNo}, "
+            + "project_name=#{form.projectName}, pcb_type=#{form.pcbType}, board_position=#{form.boardPosition}, "
+            + "scrap_reason=#{form.scrapReason}, inventory_quantity=#{form.inventoryQuantity}, "
+            + "storage_location=#{form.storageLocation}, substrate_version=#{form.substrateVersion}, "
+            + "substrate_supplier=#{form.substrateSupplier}, processing_method_code=#{form.processingMethodCode}, "
             + "version=version+1, updated_at=CURRENT_TIMESTAMP WHERE " + ACTIVE + "AND id=#{id}")
     int updateForm(@Param("id") long id, @Param("form") Form form);
 
-    @Update("UPDATE review_task SET task_status=#{status}, scrap_warehouse_result=#{result,jdbcType=VARCHAR}, "
-            + "assigned_reviewer_employee_nos=#{nextOperators}, version=version+1, updated_at=CURRENT_TIMESTAMP "
+    @Update("UPDATE scrap_task SET task_status=#{status}, warehouse_result=#{result,jdbcType=VARCHAR}, "
+            + "assigned_employee_nos=#{nextOperators}, version=version+1, updated_at=CURRENT_TIMESTAMP "
             + "WHERE " + ACTIVE + "AND id=#{id}")
     int transition(@Param("id") long id, @Param("status") ScrapStatus status, @Param("result") Result result,
                    @Param("nextOperators") String nextOperators);
 
-    @Select("SELECT " + SUMMARY_COLUMNS + DETAILS + "FROM review_task WHERE " + ACTIVE + "AND id=#{id}")
+    @Select("SELECT " + SUMMARY_COLUMNS + DETAILS + "FROM scrap_task WHERE " + ACTIVE + "AND id=#{id}")
     Task find(long id);
 
-    @Select("SELECT " + SUMMARY_COLUMNS + DETAILS + "FROM review_task WHERE " + ACTIVE + "AND id=#{id} FOR UPDATE")
+    @Select("SELECT " + SUMMARY_COLUMNS + DETAILS + "FROM scrap_task WHERE " + ACTIVE + "AND id=#{id} FOR UPDATE")
     Task lock(long id);
 
-    @Select("<script>SELECT " + SUMMARY_COLUMNS + "FROM review_task " + FILTER
+    @Select("<script>SELECT " + SUMMARY_COLUMNS + "FROM scrap_task " + FILTER
             + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<Summary> page(@Param("statuses") List<ScrapStatus> statuses, @Param("projectNo") String projectNo,
                        @Param("projectName") String projectName, @Param("limit") int limit, @Param("offset") long offset);
 
-    @Select("<script>SELECT COUNT(*) FROM review_task " + FILTER + "</script>")
+    @Select("<script>SELECT COUNT(*) FROM scrap_task " + FILTER + "</script>")
     long count(@Param("statuses") List<ScrapStatus> statuses, @Param("projectNo") String projectNo,
                @Param("projectName") String projectName);
 

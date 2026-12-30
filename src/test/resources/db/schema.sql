@@ -1,4 +1,4 @@
--- 仅供 H2 集成测试使用，结构取自提交 1e0c918 的既有 DDL。
+-- 仅供 H2 集成测试使用的评审表结构；报废模块单独加载 upgrade_pcb_scrap.sql。
 -- PCB / 原理图评审平台 DDL。请先执行本文件，再执行 init.sql。
 -- 每张表的索引均内嵌在对应 CREATE TABLE 语句中，避免将建表和索引拆成独立 SQL 块。
 
@@ -26,14 +26,6 @@ CREATE TABLE review_task (
     assigned_reviewer_employee_nos VARCHAR(2000) NOT NULL DEFAULT '',
     mutual_check_reviewer_employee_nos VARCHAR(2000) NOT NULL DEFAULT '',
     review_description MEDIUMTEXT COMMENT '评审描述，可为空；保存 HTML 富文本字符串',
-    scrap_board_position VARCHAR(128),
-    scrap_reason TEXT,
-    scrap_inventory_quantity INT,
-    scrap_storage_location VARCHAR(128),
-    scrap_substrate_version VARCHAR(128),
-    scrap_substrate_supplier VARCHAR(200),
-    scrap_processing_method VARCHAR(64),
-    scrap_warehouse_result VARCHAR(32),
     version BIGINT NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -264,34 +256,3 @@ CREATE TABLE pcb_review_branch (
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_pcb_review_branch(task_id, branch_type)
 ) COMMENT='PCB工艺结构分支当前进度';
-
-CREATE TABLE scrap_task_flow_record (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    delete_status TINYINT NOT NULL DEFAULT 0,
-    task_id BIGINT NOT NULL,
-    action_code VARCHAR(64) NOT NULL,
-    operate_employee_no VARCHAR(64) NOT NULL,
-    flow_comment VARCHAR(2000),
-    from_status VARCHAR(64),
-    to_status VARCHAR(64) NOT NULL,
-    next_operator_employee_nos TEXT NOT NULL,
-    warehouse_result VARCHAR(32),
-    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX idx_scrap_task_flow_task (task_id, id),
-    CONSTRAINT fk_scrap_task_flow_task FOREIGN KEY (task_id) REFERENCES review_task(id)
-) COMMENT='PCB 报废流程日志';
-
-CREATE TABLE scrap_task_attachment (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    delete_status TINYINT NOT NULL DEFAULT 0,
-    task_id BIGINT NOT NULL,
-    file_category VARCHAR(32) NOT NULL,
-    file_id VARCHAR(64) NOT NULL UNIQUE,
-    file_name VARCHAR(512) NOT NULL,
-    file_size BIGINT NOT NULL,
-    resource_path VARCHAR(1024) NOT NULL,
-    uploaded_by_employee_no VARCHAR(64) NOT NULL,
-    uploaded_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    INDEX idx_scrap_task_attachment_task (task_id, id),
-    CONSTRAINT fk_scrap_task_attachment_task FOREIGN KEY (task_id) REFERENCES review_task(id)
-) COMMENT='PCB 报废任务附件';
