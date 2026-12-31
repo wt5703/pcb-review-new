@@ -40,4 +40,9 @@ public interface OutboxEventMapper {
     @Select("SELECT id, event_type AS eventType, aggregate_type AS aggregateType, aggregate_id AS aggregateId, payload, event_status AS status, retry_count AS retryCount "
             + "FROM outbox_event WHERE delete_status=0 AND aggregate_type=#{aggregateType} AND aggregate_id=#{aggregateId} ORDER BY id")
     List<OutboxEventEntity> findByAggregate(String aggregateType, long aggregateId);
+
+    /** 撤回后取消尚未投递的流程通知，保留已投递与正在投递的历史。 */
+    @Update("UPDATE outbox_event SET delete_status=1 WHERE delete_status=0 AND aggregate_type=#{aggregateType} "
+            + "AND aggregate_id=#{aggregateId} AND event_type='REVIEW_MAIL' AND event_status IN ('PENDING','FAILED')")
+    int cancelPendingMail(String aggregateType, long aggregateId);
 }

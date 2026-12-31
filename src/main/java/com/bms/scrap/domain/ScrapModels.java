@@ -24,12 +24,13 @@ public final class ScrapModels {
     @Schema(description = "仓库处理结果：<br/>SCRAPPED：报废；<br/>ISOLATED：隔离；<br/>NORMAL_USE：正常使用。")
     public enum Result { SCRAPPED, ISOLATED, NORMAL_USE }
 
-    @Schema(description = "流程动作：CREATE 发起报废任务；RESUBMIT 重新发起；APPROVE 审核通过；<br/>RETURN 退回；WAREHOUSE_SUBMIT 提交仓库处理结果；FINISH 确认结束。")
+    @Schema(description = "流程动作：CREATE 发起报废任务；RESUBMIT 重新发起；APPROVE 审核通过；<br/>RETURN 退回；WITHDRAW 撤回；WAREHOUSE_SUBMIT 提交仓库处理结果；FINISH 确认结束。")
     public enum Action {
         CREATE("发起报废任务"),
         RESUBMIT("重新发起"),
         APPROVE("通过"),
         RETURN("退回"),
+        WITHDRAW("撤回"),
         WAREHOUSE_SUBMIT("提交仓库处理结果"),
         FINISH("确认结束");
 
@@ -58,12 +59,12 @@ public final class ScrapModels {
             @NotBlank @Size(max = 128) String storageLocation,
             @Schema(description = "项目编号，最多100字符", example = "PRJ-001")
             @NotBlank @Size(max = 100) String projectNo,
-            @Schema(description = "项目名称，最多200字符", example = "电池项目")
-            @NotBlank @Size(max = 200) String projectName,
+            @Schema(description = "项目名称，非必填，最多200字符", example = "电池项目")
+            @Size(max = 200) String projectName,
             @Schema(description = "基板版本，最多128字符", example = "V2")
             @NotBlank @Size(max = 128) String substrateVersion,
-            @Schema(description = "兼容字段，可不传。<br/>新增时仅接受PENDING_INITIATION或RND_REVIEWING，实际均进入研发审核；<br/>修改时只能传当前状态PENDING_INITIATION，不能通过表单变更流程状态。")
-            ScrapStatus statusCode,
+            @Schema(description = "状态字典编码，必填字符串，来源于PCB-SCRAP-STATUS（可通过scrap.dictionary.status配置）。<br/>这是基板版本后的业务状态，不是报废流程状态；流程状态由后端维护。", example = "STATUS_A")
+            @NotBlank @Size(max = 64) String statusCode,
             @Schema(description = "基板供应商，最多200字符", example = "PCB供应商")
             @NotBlank @Size(max = 200) String substrateSupplier,
             @Schema(description = "处理方式字典编码，来源于报废处理方式字典；详情返回编码与字典中文名称", example = "METHOD")
@@ -99,6 +100,11 @@ public final class ScrapModels {
             @Schema(description = "退回备注，可不传，最多2000字符", example = "请补充报废原因")
             @Size(max = 2000) String comment) { }
 
+    @Schema(description = "撤回报废单。请求体可不传；不需要当前状态或version。")
+    public record WithdrawRequest(
+            @Schema(description = "撤回备注，可不传，最多2000字符", example = "需要补充报废信息")
+            @Size(max = 2000) String comment) { }
+
     public record DictionaryValue(
             @Schema(description = "状态或字典项编码") String code,
             @Schema(description = "状态或字典项中文名称") String name) { }
@@ -109,7 +115,7 @@ public final class ScrapModels {
             @Schema(description = "PCB名称") String pcbName,
             @Schema(description = "板位") String boardPosition,
             @Schema(description = "项目编号") String projectNo,
-            @Schema(description = "项目名称") String projectName,
+            @Schema(description = "项目名称，可为空") String projectName,
             @Schema(description = ScrapStatus.DESCRIPTION) DictionaryValue status,
             @Schema(description = "发起人员工工号") String creatorEmployeeNo,
             @Schema(description = "发起人姓名") String creatorName,
@@ -125,8 +131,10 @@ public final class ScrapModels {
             @Schema(description = "库存数量，非负整数") Integer inventoryQuantity,
             @Schema(description = "存放库位") String storageLocation,
             @Schema(description = "项目编号") String projectNo,
-            @Schema(description = "项目名称") String projectName,
+            @Schema(description = "项目名称，可为空") String projectName,
             @Schema(description = "基板版本") String substrateVersion,
+            @Schema(description = "状态字典编码，与新增、修改表单的statusCode对应；历史未维护的记录可为空") String statusCode,
+            @Schema(description = "状态字典中文名称，通过状态字典查询；不代表流程状态") String statusName,
             @Schema(description = ScrapStatus.DESCRIPTION) DictionaryValue status,
             @Schema(description = "基板供应商") String substrateSupplier,
             @Schema(description = "处理方式的字典编码和中文名称") DictionaryValue processingMethod,

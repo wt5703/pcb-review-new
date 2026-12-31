@@ -10,17 +10,18 @@
 START TRANSACTION;
 INSERT INTO scrap_task (
     id, delete_status, pcb_name, board_position, scrap_reason, inventory_quantity, storage_location,
-    project_no, project_name, substrate_version, substrate_supplier, processing_method_code, pcb_type,
+    project_no, project_name, substrate_version, status_code, substrate_supplier, processing_method_code, pcb_type,
     task_status, warehouse_result, creator_employee_no, creator_name, assigned_employee_nos,
     version, created_at, updated_at
 )
 SELECT id, delete_status, task_name, scrap_board_position, scrap_reason, scrap_inventory_quantity,
-       scrap_storage_location, project_no, project_name, scrap_substrate_version, scrap_substrate_supplier,
+       scrap_storage_location, project_no, project_name, scrap_substrate_version, NULL, scrap_substrate_supplier,
        scrap_processing_method, pcb_type, task_status, scrap_warehouse_result, designer_employee_no,
        designer_name, assigned_reviewer_employee_nos, version, created_at, updated_at
 FROM review_task
 WHERE review_type='PCB_SCRAP';
 COMMIT;
+-- 旧版未保存独立的业务状态字典编码，status_code保持NULL，不把流程状态当作字典值回填。
 
 -- 2. 切换流程日志外键；附件在后续脚本中统一迁入 review_file。
 ALTER TABLE scrap_task_flow_record

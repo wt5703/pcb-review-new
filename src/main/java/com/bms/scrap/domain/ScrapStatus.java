@@ -14,8 +14,8 @@ public enum ScrapStatus {
     CREATOR_CONFIRMING("待发起人确认"),
     FINISHED("已结束");
 
-    public static final String DESCRIPTION = "报废单状态：<br/>"
-            + "PENDING_INITIATION：待发起（退回发起人后可修改并重新发起）；<br/>"
+    public static final String DESCRIPTION = "报废流程状态（与表单状态字典statusCode独立）：<br/>"
+            + "PENDING_INITIATION：待发起（退回或撤回后可修改并重新发起）；<br/>"
             + "RND_REVIEWING：研发审核；<br/>"
             + "HARDWARE_MANAGER_REVIEWING：硬件部开发经理审核；<br/>"
             + "PROCESS_REVIEWING：工艺审核；<br/>"

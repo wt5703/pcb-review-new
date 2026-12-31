@@ -22,7 +22,7 @@ public interface ScrapTaskMapper {
             + "project_name AS projectName, task_status AS status, creator_employee_no AS creatorEmployeeNo, "
             + "creator_name AS creatorName, created_at AS createdAt, version ";
     String DETAILS = ", scrap_reason AS scrapReason, inventory_quantity AS inventoryQuantity, "
-            + "storage_location AS storageLocation, substrate_version AS substrateVersion, "
+            + "storage_location AS storageLocation, substrate_version AS substrateVersion, status_code AS statusCode, "
             + "substrate_supplier AS substrateSupplier, processing_method_code AS processingMethodCode, "
             + "pcb_type AS pcbType, warehouse_result AS warehouseResult, updated_at AS updatedAt ";
     String FILTER = "<where>" + ACTIVE
@@ -38,18 +38,18 @@ public interface ScrapTaskMapper {
             + "<foreach collection='roleStatuses' item='status' open='(' separator=',' close=')'>#{status}</foreach></if>) ";
 
     @Insert("INSERT INTO scrap_task (pcb_name, board_position, scrap_reason, inventory_quantity, storage_location, "
-            + "project_no, project_name, substrate_version, substrate_supplier, processing_method_code, pcb_type, "
+            + "project_no, project_name, substrate_version, status_code, substrate_supplier, processing_method_code, pcb_type, "
             + "task_status, creator_employee_no, creator_name, assigned_employee_nos) VALUES "
             + "(#{form.pcbName}, #{form.boardPosition}, #{form.scrapReason}, #{form.inventoryQuantity}, #{form.storageLocation}, "
-            + "#{form.projectNo}, #{form.projectName}, #{form.substrateVersion}, #{form.substrateSupplier}, "
+            + "#{form.projectNo}, #{form.projectName,jdbcType=VARCHAR}, #{form.substrateVersion}, #{form.statusCode}, #{form.substrateSupplier}, "
             + "#{form.processingMethodCode}, #{form.pcbType}, #{status}, #{creatorEmployeeNo}, #{creatorName}, #{assignedEmployeeNos})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(ScrapTaskRecord record);
 
     @Update("UPDATE scrap_task SET pcb_name=#{form.pcbName}, project_no=#{form.projectNo}, "
-            + "project_name=#{form.projectName}, pcb_type=#{form.pcbType}, board_position=#{form.boardPosition}, "
+            + "project_name=#{form.projectName,jdbcType=VARCHAR}, pcb_type=#{form.pcbType}, board_position=#{form.boardPosition}, "
             + "scrap_reason=#{form.scrapReason}, inventory_quantity=#{form.inventoryQuantity}, "
-            + "storage_location=#{form.storageLocation}, substrate_version=#{form.substrateVersion}, "
+            + "storage_location=#{form.storageLocation}, substrate_version=#{form.substrateVersion}, status_code=#{form.statusCode}, "
             + "substrate_supplier=#{form.substrateSupplier}, processing_method_code=#{form.processingMethodCode}, "
             + "version=version+1, updated_at=CURRENT_TIMESTAMP WHERE " + ACTIVE + "AND id=#{id}")
     int updateForm(@Param("id") long id, @Param("form") Form form);
@@ -106,7 +106,7 @@ public interface ScrapTaskMapper {
 
     record Task(long id, String pcbName, String boardPosition, String projectNo, String projectName, ScrapStatus status,
                 String creatorEmployeeNo, String creatorName, LocalDateTime createdAt, long version, String scrapReason,
-                Integer inventoryQuantity, String storageLocation, String substrateVersion, String substrateSupplier,
+                Integer inventoryQuantity, String storageLocation, String substrateVersion, String statusCode, String substrateSupplier,
                 String processingMethodCode, String pcbType, Result warehouseResult, LocalDateTime updatedAt) { }
 
     record Flow(Action action, String operator, String comment, ScrapStatus fromStatus, ScrapStatus toStatus,

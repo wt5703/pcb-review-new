@@ -43,6 +43,7 @@ class ScrapTaskMigrationTest {
                 .containsEntry("version", 4L);
         assertThat(row.get("created_at").toString()).isEqualTo("2026-11-01 10:00:00.0");
         assertThat(row.get("updated_at").toString()).isEqualTo("2026-11-02 11:00:00.0");
+        assertThat(row.get("status_code")).isNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task WHERE review_type='PCB_SCRAP' AND delete_status=0", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT delete_status FROM review_task WHERE id=50", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT to_status FROM scrap_task_flow_record WHERE task_id=7", String.class)).isEqualTo("WAREHOUSE_PROCESSING");
@@ -66,6 +67,30 @@ class ScrapTaskMigrationTest {
 
         assertThat(jdbc.queryForObject("SELECT delete_status FROM review_task WHERE id=7", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void upgradesOptionalProjectNameAndPlacesDictionaryStatusAfterSubstrateVersion() throws Exception {
+        var source = legacyDatabase();
+        var jdbc = new JdbcTemplate(source);
+        insertLegacy(jdbc, 7, 0);
+        migrate(source);
+        // 模拟已经部署的旧 scrap_task：项目名称必填，且没有独立字典状态列。
+        jdbc.execute("ALTER TABLE scrap_task DROP COLUMN status_code");
+        jdbc.execute("ALTER TABLE scrap_task MODIFY COLUMN project_name VARCHAR(200) NOT NULL");
+        String sql = new FileSystemResource("docs/database/upgrade_scrap_form_status.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        // H2 不支持 MySQL 一条 ALTER 中的多个动作，仅拆分为等效 ALTER。
+        execute(source, sql.replace(",\n    ADD COLUMN", ";\nALTER TABLE scrap_task ADD COLUMN"));
+
+        var columns = jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='scrap_task' ORDER BY ordinal_position", String.class);
+        assertThat(columns.indexOf("status_code")).isEqualTo(columns.indexOf("substrate_version") + 1);
+        assertThat(jdbc.queryForObject("SELECT status_code FROM scrap_task WHERE id=7", String.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT task_status FROM scrap_task WHERE id=7", String.class)).isEqualTo("WAREHOUSE_PROCESSING");
+        assertThat(jdbc.queryForObject("SELECT warehouse_result FROM scrap_task WHERE id=7", String.class)).isEqualTo("ISOLATED");
+        jdbc.update("UPDATE scrap_task SET project_name=NULL, status_code='DICT_VALUE' WHERE id=7");
+        assertThat(jdbc.queryForObject("SELECT project_name FROM scrap_task WHERE id=7", String.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status_code FROM scrap_task WHERE id=7", String.class)).isEqualTo("DICT_VALUE");
     }
 
     private DriverManagerDataSource legacyDatabase() throws Exception {

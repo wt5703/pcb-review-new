@@ -8,6 +8,7 @@ import com.bms.scrap.domain.ScrapModels.DictionaryValue;
 import com.bms.scrap.domain.ScrapModels.Form;
 import com.bms.scrap.domain.ScrapModels.Page;
 import com.bms.scrap.domain.ScrapModels.ReturnRequest;
+import com.bms.scrap.domain.ScrapModels.WithdrawRequest;
 import com.bms.scrap.domain.ScrapModels.TaskDetail;
 import com.bms.scrap.domain.ScrapStatus;
 import io.swagger.v3.oas.annotations.Operation;
@@ -46,6 +47,7 @@ public class ScrapTaskController {
     @PostMapping
     @Operation(summary = "新增并发起报废单", description = "仅计划或研发人员可新增。<br/>"
             + "提交表单后自动进入RND_REVIEWING（研发审核），并通知下一节点处理人。<br/>"
+            + "项目名称projectName非必填。statusCode为基板版本后的状态字典编码，与processingMethodCode一样传字符串编码，不传流程状态。<br/>"
             + "表单字段含义见请求模型；OA报废流程和退料单由仓库在仓库处理节点上传。")
     ApiResponse<Created> create(@Valid @RequestBody Form form,
                                 @Parameter(description = "当前操作人员工工号") @NotBlank @RequestHeader("userId") String employeeNo,
@@ -55,7 +57,7 @@ public class ScrapTaskController {
 
     @PutMapping("/{taskId}")
     @Operation(summary = "修改待发起的报废单", description = "仅报废单发起人可修改，且当前状态必须为PENDING_INITIATION（待发起）。<br/>"
-            + "version使用详情返回的数据版本号，防止覆盖他人修改。<br/>"
+            + "version使用详情返回的数据版本号，防止覆盖他人修改；projectName非必填，statusCode为业务状态字典编码。<br/>"
             + "本接口只保存表单；保存后需调用推进流程接口重新发起，进入研发审核。")
     ApiResponse<Void> update(@Parameter(description = "报废任务ID") @PathVariable long taskId,
                              @Parameter(description = "详情返回的数据版本号，仅修改表单需要", example = "1") @RequestParam long version,
@@ -67,7 +69,7 @@ public class ScrapTaskController {
 
     @GetMapping
     @Operation(summary = "分页查询报废单", description = "按任务ID倒序分页返回，不按当前用户做数据隔离。<br/>"
-            + "项目编号、项目名称支持包含匹配；状态支持多选，不传状态则查询全部。<br/>"
+            + "项目编号、项目名称支持包含匹配；流程状态支持多选，不传则查询全部，不能使用表单字典statusCode筛选流程状态。<br/>"
             + "多选示例：statuses=RND_REVIEWING&statuses=FINISHED。<br/>" + ScrapStatus.DESCRIPTION)
     ApiResponse<Page> page(@Parameter(description = ScrapStatus.DESCRIPTION) @RequestParam(required = false) List<ScrapStatus> statuses,
                            @Parameter(description = "项目编号，支持包含匹配") @RequestParam(required = false) String projectNo,
@@ -98,7 +100,8 @@ public class ScrapTaskController {
     }
 
     @GetMapping("/{taskId}")
-    @Operation(summary = "查询报废单详情", description = "返回报废业务信息、当前状态、仓库附件及流程日志。<br/>"
+    @Operation(summary = "查询报废单详情", description = "返回报废业务信息、当前流程状态、仓库附件及流程日志。<br/>"
+            + "基板版本后的statusCode/statusName为表单状态字典编码和名称；status仍为流程状态，不要混用。<br/>"
             + "附件使用fileId通过/files/download下载；version仅用于修改表单。")
     ApiResponse<TaskDetail> detail(@Parameter(description = "报废任务ID") @PathVariable long taskId,
                                    @Parameter(description = "当前登录人员工工号") @NotBlank @RequestHeader("userId") String employeeNo,
@@ -125,6 +128,19 @@ public class ScrapTaskController {
     ApiResponse<Void> returnTo(@Parameter(description = "报废任务ID") @PathVariable long taskId, @Valid @RequestBody ReturnRequest command,
                                @Parameter(description = "当前操作人员工工号") @NotBlank @RequestHeader("userId") String employeeNo, HttpServletRequest request) {
         service.returnTo(taskId, command, employeeNo);
+        return ok(null, request);
+    }
+
+    @PostMapping("/{taskId}/workflow/withdraw")
+    @Operation(summary = "撤回报废单", description = "仅该报废单的发起人可以撤回，其他审核人员或管理员不因角色获得撤回权限。<br/>"
+            + "后端读取并锁定当前任务，不需要前端传当前状态或version，请求体可不传。<br/>"
+            + "进行中的任务撤回后进入PENDING_INITIATION（待发起），由发起人修改后调用推进流程接口重新发起。<br/>"
+            + "已结束或已待发起的任务不可撤回。表单、附件、历史日志保留；清空当前仓库处理结果，取消尚未投递的旧流程邮件。")
+    ApiResponse<Void> withdraw(@Parameter(description = "报废任务ID") @PathVariable long taskId,
+                               @Valid @RequestBody(required = false) WithdrawRequest command,
+                               @Parameter(description = "当前登录人员工工号，必须为报废单发起人") @NotBlank @RequestHeader("userId") String employeeNo,
+                               HttpServletRequest request) {
+        service.withdraw(taskId, command == null ? null : command.comment(), employeeNo);
         return ok(null, request);
     }
 

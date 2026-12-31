@@ -33,7 +33,7 @@ class ScrapTaskIntegrationTest {
     private static final String FORM = """
             {"pcbName":"控制板","boardPosition":"A-11","scrapReason":"<p>损坏</p>","inventoryQuantity":3,
              "storageLocation":"W01","projectNo":"SCRAP-001","projectName":"电池项目","substrateVersion":"V2",
-             "statusCode":"PENDING_INITIATION","substrateSupplier":"PCB供应商","processingMethodCode":"METHOD",
+             "statusCode":"STATUS_A","substrateSupplier":"PCB供应商","processingMethodCode":"METHOD",
              "pcbType":"BMU"}
             """;
 
@@ -52,7 +52,8 @@ class ScrapTaskIntegrationTest {
         person("WAREHOUSE", "", "WAREHOUSE");
         person("QUALITY", "", "QUALITY");
         person("LEADER", "PLAIN-USER, SCRAP-BUSINESS-LEADER", null);
-        when(dictionary.findName("PCB-SCRAP-STATUS", "RND_REVIEWING")).thenReturn("研发待审");
+        when(dictionary.findName("PCB-SCRAP-STATUS", "STATUS_A")).thenReturn("状态甲");
+        when(dictionary.findName("PCB-SCRAP-STATUS", "STATUS_B")).thenReturn("状态乙");
         when(dictionary.findName("PCB-SCRAP-PROCESSING-METHOD", "METHOD")).thenReturn("线下处理");
     }
 
@@ -69,7 +70,9 @@ class ScrapTaskIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_task", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM scrap_task WHERE id=?", Integer.class, id)).isEqualTo(1);
         JsonNode detail = detail(id);
-        assertThat(detail.at("/status/name").asText()).isEqualTo("研发待审");
+        assertThat(detail.at("/status/name").asText()).isEqualTo("研发审核");
+        assertThat(detail.path("statusCode").asText()).isEqualTo("STATUS_A");
+        assertThat(detail.path("statusName").asText()).isEqualTo("状态甲");
         assertThat(detail.at("/processingMethod/code").asText()).isEqualTo("METHOD");
         assertThat(detail.at("/processingMethod/name").asText()).isEqualTo("线下处理");
         assertThat(detail.at("/scrapReason").asText()).isEqualTo("<p>损坏</p>");
@@ -197,7 +200,7 @@ class ScrapTaskIntegrationTest {
         long id = create();
         myTasks("RND").andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.items[0].id").value(id))
-                .andExpect(jsonPath("$.data.items[0].status.name").value("研发待审"));
+                .andExpect(jsonPath("$.data.items[0].status.name").value("研发审核"));
         myTasks("PLAN").andExpect(jsonPath("$.data.total").value(0));
         myTasks("MANAGER").andExpect(jsonPath("$.data.total").value(0));
         myTasks("PROCESS").andExpect(jsonPath("$.data.total").value(0));
@@ -304,6 +307,113 @@ class ScrapTaskIntegrationTest {
     }
 
     @Test
+    void projectNameIsOptionalAndDictionaryStatusIsStoredIndependentlyOfWorkflow() throws Exception {
+        for (int mode = 0; mode < 3; mode++) {
+            var form = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(FORM);
+            if (mode == 0) form.remove("projectName");
+            else if (mode == 1) form.putNull("projectName");
+            else form.put("projectName", "");
+            long id = json.readTree(mvc.perform(post(ROOT).header("userId", "PLAN").contentType("application/json")
+                            .content(json.writeValueAsBytes(form))).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray()).at("/data/id").asLong();
+            assertThat(detail(id).path("statusCode").asText()).isEqualTo("STATUS_A");
+            assertThat(detail(id).path("statusName").asText()).isEqualTo("状态甲");
+            assertThat(detail(id).at("/status/code").asText()).isEqualTo("RND_REVIEWING");
+            assertThat(jdbc.queryForObject("SELECT project_name FROM scrap_task WHERE id=?", String.class, id))
+                    .isEqualTo(mode == 2 ? "" : null);
+            assertThat(jdbc.queryForObject("SELECT status_code FROM scrap_task WHERE id=?", String.class, id)).isEqualTo("STATUS_A");
+        }
+        var columns = jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name='scrap_task' ORDER BY ordinal_position", String.class);
+        assertThat(columns.indexOf("status_code")).isEqualTo(columns.indexOf("substrate_version") + 1);
+        var missingStatus = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(FORM);
+        missingStatus.remove("statusCode");
+        mvc.perform(post(ROOT).header("userId", "PLAN").contentType("application/json").content(json.writeValueAsBytes(missingStatus)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void onlyCreatorCanWithdrawAndThenEditAndResubmit() throws Exception {
+        long id = create();
+        long initialVersion = version(id);
+        for (String other : List.of("RND", "MANAGER", "BMS001")) {
+            mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", other)).andExpect(status().isForbidden());
+        }
+        assertThat(version(id)).isEqualTo(initialVersion);
+        assertThat(detail(id).path("flowLogs")).hasSize(1);
+        jdbc.update("INSERT INTO outbox_event (event_type,aggregate_type,aggregate_id,payload,event_status) "
+                + "VALUES ('REVIEW_MAIL','REVIEW_TASK',?,'{}','PENDING')", id);
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", "PLAN")
+                        .contentType("application/json").content("{\"comment\":\"补充资料\"}"))
+                .andExpect(status().isOk());
+        JsonNode pending = detail(id);
+        assertThat(pending.at("/status/code").asText()).isEqualTo("PENDING_INITIATION");
+        assertThat(pending.path("statusCode").asText()).isEqualTo("STATUS_A");
+        assertThat(pending.path("version").asLong()).isEqualTo(initialVersion + 1);
+        assertThat(pending.at("/flowLogs/1/actionCode").asText()).isEqualTo("WITHDRAW");
+        assertThat(pending.at("/flowLogs/1/actionName").asText()).isEqualTo("撤回");
+        assertThat(pending.at("/flowLogs/1/comment").asText()).isEqualTo("补充资料");
+        assertThat(pending.at("/flowLogs/1/fromStatus/code").asText()).isEqualTo("RND_REVIEWING");
+        assertThat(jdbc.queryForObject("SELECT assigned_employee_nos FROM scrap_task WHERE id=?", String.class, id)).isEqualTo("PLAN");
+        myTasks("PLAN").andExpect(jsonPath("$.data.items[0].id").value(id));
+        myTasks("RND").andExpect(jsonPath("$.data.total").value(0));
+        assertThat(outbox.findByAggregate("PCB_SCRAP", id)).isEmpty();
+        assertThat(outbox.findByAggregate("REVIEW_TASK", id)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outbox_event WHERE aggregate_type='PCB_SCRAP' AND aggregate_id=? AND delete_status=1", Integer.class, id)).isEqualTo(1);
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", "PLAN")).andExpect(status().isConflict());
+        assertThat(detail(id).path("flowLogs")).hasSize(2);
+
+        var updated = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(FORM);
+        updated.remove("projectName");
+        updated.put("statusCode", "STATUS_B");
+        mvc.perform(put(ROOT + "/{id}", id).header("userId", "PLAN").param("version", "" + version(id))
+                        .contentType("application/json").content(json.writeValueAsBytes(updated)))
+                .andExpect(status().isOk());
+        assertThat(detail(id).path("statusCode").asText()).isEqualTo("STATUS_B");
+        assertThat(detail(id).path("statusName").asText()).isEqualTo("状态乙");
+        assertThat(detail(id).at("/status/code").asText()).isEqualTo("PENDING_INITIATION");
+        assertThat(jdbc.queryForObject("SELECT project_name FROM scrap_task WHERE id=?", String.class, id)).isNull();
+        advance(id, "PLAN", null).andExpect(status().isOk());
+        myTasks("PLAN").andExpect(jsonPath("$.data.total").value(0));
+        myTasks("RND").andExpect(jsonPath("$.data.items[0].id").value(id));
+        assertThat(outbox.findByAggregate("PCB_SCRAP", id)).hasSize(1);
+    }
+
+    @Test
+    void withdrawingAfterWarehouseProcessingClearsResultButPreservesAttachmentsAndHistory() throws Exception {
+        long id = create();
+        advance(id, "RND", null).andExpect(status().isOk());
+        advance(id, "MANAGER", null).andExpect(status().isOk());
+        advance(id, "PROCESS", null).andExpect(status().isOk());
+        String file = upload(id, "OA_SCRAP_PROCESS");
+        upload(id, "MATERIAL_RETURN_SLIP");
+        advance(id, "WAREHOUSE", "ISOLATED").andExpect(status().isOk());
+        assertThat(detail(id).path("warehouseResult").asText()).isEqualTo("ISOLATED");
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", "PLAN")).andExpect(status().isOk());
+        JsonNode pending = detail(id);
+        assertThat(pending.at("/status/code").asText()).isEqualTo("PENDING_INITIATION");
+        assertThat(jdbc.queryForObject("SELECT warehouse_result FROM scrap_task WHERE id=?", String.class, id)).isNull();
+        assertThat(pending.path("attachments")).hasSize(2);
+        assertThat(pending.at("/flowLogs/4/warehouseResult").asText()).isEqualTo("ISOLATED");
+        assertThat(pending.at("/flowLogs/5/actionCode").asText()).isEqualTo("WITHDRAW");
+        myTasks("PLAN").andExpect(jsonPath("$.data.items[0].id").value(id));
+        myTasks("WAREHOUSE").andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get("/files/download").param("fileId", file).header("userId", "PLAN"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void finishedDeletedOrMissingScrapTasksCannotBeWithdrawn() throws Exception {
+        long id = create();
+        jdbc.update("UPDATE scrap_task SET task_status='FINISHED' WHERE id=?", id);
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", "PLAN")).andExpect(status().isConflict());
+        assertThat(detail(id).at("/status/code").asText()).isEqualTo("FINISHED");
+        assertThat(detail(id).path("flowLogs")).hasSize(1);
+        jdbc.update("UPDATE scrap_task SET delete_status=1 WHERE id=?", id);
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id).header("userId", "PLAN")).andExpect(status().isNotFound());
+        mvc.perform(post(ROOT + "/{id}/workflow/withdraw", id + 1000).header("userId", "PLAN")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void documentsScrapFieldsAndRemovesStateVersionAndDedicatedFileRoutes() throws Exception {
         JsonNode api = json.readTree(mvc.perform(get("/openapi.json")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray());
@@ -320,6 +430,10 @@ class ScrapTaskIntegrationTest {
         assertThat(api.at("/paths").path(ROOT).at("/get/description").asText())
                 .contains("PENDING_INITIATION", "待发起", "FINISHED", "已结束", "<br/>");
         assertThat(api.at("/paths").path(ROOT + "/my").path("get").path("summary").asText()).isEqualTo("分页查询我的报废待办任务");
+        assertThat(api.at("/paths").path(ROOT + "/{taskId}/workflow/withdraw").has("post")).isTrue();
+        assertThat(schemas.at("/Form/properties/statusCode/type").asText()).isEqualTo("string");
+        assertThat(schemas.at("/Form/properties/statusCode").has("enum")).isFalse();
+        assertThat(schemas.at("/Form/required").toString()).doesNotContain("projectName");
     }
 
     @Test

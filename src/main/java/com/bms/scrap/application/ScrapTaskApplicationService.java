@@ -6,6 +6,7 @@ import com.bms.file.domain.FileCategory;
 import com.bms.file.infrastructure.ReviewFileMapper;
 import com.bms.file.infrastructure.ReviewFileRecord;
 import com.bms.identity.infrastructure.UserCenterDictionaryClient;
+import com.bms.notification.infrastructure.OutboxEventMapper;
 import com.bms.scrap.domain.ScrapModels.Action;
 import com.bms.scrap.domain.ScrapModels.Advance;
 import com.bms.scrap.domain.ScrapModels.AttachmentView;
@@ -36,11 +37,12 @@ public class ScrapTaskApplicationService {
     private final ReviewFileMapper files;
     private final ScrapTaskDirectory directory;
     private final UserCenterDictionaryClient dictionary;
+    private final OutboxEventMapper outbox;
     private final String statusDictionary;
     private final String processingMethodDictionary;
 
     public ScrapTaskApplicationService(ScrapTaskMapper mapper, ReviewFileMapper files,
-                                       ScrapTaskDirectory directory, UserCenterDictionaryClient dictionary,
+                                       ScrapTaskDirectory directory, UserCenterDictionaryClient dictionary, OutboxEventMapper outbox,
                                        @Value("${scrap.dictionary.status:PCB-SCRAP-STATUS}") String statusDictionary,
                                        @Value("${scrap.dictionary.processing-method:PCB-SCRAP-PROCESSING-METHOD}")
                                        String processingMethodDictionary) {
@@ -48,6 +50,7 @@ public class ScrapTaskApplicationService {
         this.files = files;
         this.directory = directory;
         this.dictionary = dictionary;
+        this.outbox = outbox;
         this.statusDictionary = statusDictionary;
         this.processingMethodDictionary = processingMethodDictionary;
     }
@@ -56,11 +59,6 @@ public class ScrapTaskApplicationService {
     public long create(Form form, String employeeNo) {
         var creator = directory.requireCreatorRole(employeeNo);
         validateReasonSize(form);
-        if (form.statusCode() != null && form.statusCode() != ScrapStatus.PENDING_INITIATION
-                && form.statusCode() != ScrapStatus.RND_REVIEWING) {
-            throw validation("新增任务的状态须为待发起或研发审核");
-        }
-
         ScrapStatus status = ScrapStatus.RND_REVIEWING;
         List<String> recipients = directory.operators(status, employeeNo);
         ScrapTaskRecord task = new ScrapTaskRecord(form, status, employeeNo, creator.getDisplayName(), String.join(",", recipients));
@@ -82,9 +80,6 @@ public class ScrapTaskApplicationService {
         directory.requireOperator(task.status(), task.creatorEmployeeNo(), employeeNo);
         if (task.version() != version) {
             throw new BusinessException(ErrorCode.VERSION_CONFLICT, "任务已更新，请刷新后重试");
-        }
-        if (form.statusCode() != null && form.statusCode() != task.status()) {
-            throw validation("请通过流程接口修改任务状态");
         }
         validateReasonSize(form);
         mapper.updateForm(id, form);
@@ -134,6 +129,20 @@ public class ScrapTaskApplicationService {
         transition(task, request.targetStatus(), Action.RETURN, employeeNo, request.comment(), task.warehouseResult());
     }
 
+    /** 仅发起人可将进行中的报废单撤回待发起；保留表单、附件和历史日志。 */
+    @Transactional
+    public void withdraw(long id, String comment, String employeeNo) {
+        Task task = requireTask(mapper.lock(id));
+        if (!task.creatorEmployeeNo().equals(employeeNo)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅报废单发起人可以撤回任务");
+        }
+        if (task.status() == ScrapStatus.FINISHED || task.status() == ScrapStatus.PENDING_INITIATION) {
+            throw conflict("已结束或已处于待发起状态的报废单不允许撤回");
+        }
+        transition(task, ScrapStatus.PENDING_INITIATION, Action.WITHDRAW, employeeNo, comment, null);
+        outbox.cancelPendingMail("PCB_SCRAP", id);
+    }
+
     public List<DictionaryValue> returnTargets(long id, String employeeNo) {
         Task task = requireTask(mapper.find(id));
         if (task.status().returnTargets().isEmpty()) {
@@ -180,6 +189,7 @@ public class ScrapTaskApplicationService {
                 flow.warehouseResult(), flow.operatedAt())).toList();
         return new TaskDetail(id, task.pcbName(), task.boardPosition(), task.scrapReason(), task.inventoryQuantity(),
                 task.storageLocation(), task.projectNo(), task.projectName(), task.substrateVersion(),
+                task.statusCode(), dictionary.findName(statusDictionary, task.statusCode()),
                 names.computeIfAbsent(task.status(), this::status), task.substrateSupplier(),
                 new DictionaryValue(task.processingMethodCode(),
                         dictionary.findName(processingMethodDictionary, task.processingMethodCode())),
@@ -193,7 +203,7 @@ public class ScrapTaskApplicationService {
         mapper.transition(task.id(), next, result, String.join(",", operators));
         log(task.id(), action, employeeNo, comment, task.status(), next, operators,
                 action == Action.WAREHOUSE_SUBMIT ? result : null);
-        if (action != Action.RETURN) {
+        if (action != Action.RETURN && action != Action.WITHDRAW) {
             directory.notifyTransition(task.id(), task.pcbName(), task.creatorEmployeeNo(), next, operators);
         }
     }
@@ -204,8 +214,7 @@ public class ScrapTaskApplicationService {
     }
 
     private DictionaryValue status(ScrapStatus status) {
-        String name = dictionary.findName(statusDictionary, status.name());
-        return new DictionaryValue(status.name(), name == null ? status.displayName() : name);
+        return new DictionaryValue(status.name(), status.displayName());
     }
 
     private AttachmentView attachmentView(ReviewFileRecord file) {

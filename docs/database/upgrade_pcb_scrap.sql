@@ -4,6 +4,7 @@
 -- 再执行 migrate_scrap_tasks_from_review_task.sql 完成主表与流程日志迁移。
 -- 如果存在旧 scrap_task_attachment 表，最后执行 migrate_scrap_attachments_to_review_file.sql。
 -- 报废附件直接使用现有 review_file，类别为 OA_SCRAP_PROCESS 或 MATERIAL_RETURN_SLIP。
+-- 已有 scrap_task 表升级状态字典/项目名称可选时，执行 upgrade_scrap_form_status.sql。
 
 CREATE TABLE IF NOT EXISTS scrap_task (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -14,8 +15,9 @@ CREATE TABLE IF NOT EXISTS scrap_task (
     inventory_quantity INT NOT NULL COMMENT '库存数量，非负整数',
     storage_location VARCHAR(128) NOT NULL COMMENT '存放库位',
     project_no VARCHAR(100) NOT NULL DEFAULT '' COMMENT '项目编号',
-    project_name VARCHAR(200) NOT NULL COMMENT '项目名称',
+    project_name VARCHAR(200) NULL COMMENT '项目名称，非必填',
     substrate_version VARCHAR(128) NOT NULL COMMENT '基板版本',
+    status_code VARCHAR(64) NULL COMMENT '状态字典编码，与流程状态task_status独立；历史未维护时为空',
     substrate_supplier VARCHAR(200) NOT NULL COMMENT '基板供应商',
     processing_method_code VARCHAR(64) NOT NULL COMMENT '处理方式字典编码',
     pcb_type VARCHAR(64) NOT NULL COMMENT 'PCB板类型',
